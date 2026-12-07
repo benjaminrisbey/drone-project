@@ -1,0 +1,15 @@
+# Store text with LF line endings and check it out with LF on every OS, Windows included.
+# This stops whole-file diffs caused by CRLF/LF differences.
+* text=auto eol=lf
+
+# Windows scripts need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never touch binary files.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.bin binary
+*.elf binary
+*.hex binary

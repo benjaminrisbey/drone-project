@@ -1,0 +1,38 @@
+{
+  description = "Development shell for the drone project (NixOS and Nix users)";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+    in
+    {
+      # `nix develop` gives the same tools that scripts/install-tools-ubuntu.sh installs for the
+      # dev container and CI. Keep the two in step. Each part of the project adds its own tools
+      # here when it moves in.
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            # Build
+            cmake
+            ninja
+            pkg-config
+            gdb
+
+            # Formatting and static analysis: clang-format and clang-tidy, pinned to major
+            # version 21 on every platform so everyone's tools agree with CI.
+            llvmPackages_21.clang-tools
+            pre-commit
+          ];
+        };
+      });
+    };
+}

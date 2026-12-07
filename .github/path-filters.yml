@@ -1,0 +1,23 @@
+# Which files each CI job cares about. A job runs only when one of its paths changed, so a docs
+# change doesn't wait for the firmware build. When a part moves in, add its group here and gate
+# its job on `needs.changes.outputs.<group> == 'true'` in workflows/ci.yml.
+#
+# Changes to shared tooling run every job.
+tooling: &tooling
+  - ".github/workflows/ci.yml"
+  - ".github/path-filters.yml"
+  - "scripts/install-tools-ubuntu.sh"
+  - "flake.nix"
+  - "flake.lock"
+
+# C++: the libraries, the simulator, the firmware and their tests and build files.
+cpp:
+  - *tooling
+  - "CMakeLists.txt"
+  - "CMakePresets.json"
+  - "cmake/**"
+  - ".clang-tidy"
+  - "flight_core/**"
+  - "sim/**"
+  - "firmware/**"
+  - "tests/**"

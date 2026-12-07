@@ -1,0 +1,37 @@
+# Checks that run automatically before each commit. Set up once per clone:
+#
+#   pre-commit install
+#
+# Run everything by hand:  pre-commit run --all-files
+# CI runs the same hooks, so a commit that passes here passes the lint job.
+
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+
+  # Uses the clang-format on your PATH (version 21, from the setup in README.md), not a downloaded
+  # one, because downloaded binaries do not run on NixOS.
+  - repo: local
+    hooks:
+      - id: clang-format
+        name: clang-format
+        entry: clang-format -i
+        language: system
+        types_or: [c, c++]
+
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.5.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]

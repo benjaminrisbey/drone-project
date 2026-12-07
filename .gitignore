@@ -1,0 +1,27 @@
+# Build output
+/build/
+/out/
+CMakeUserPresets.json
+compile_commands.json
+
+# The built wiki (zensical build), and PDFs from the old Typst documents
+/site/
+/docs/*.pdf
+
+# Editors and tools
+.cache/
+.idea/
+.vs/
+*.swp
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/settings.json
+
+# Nix
+/result
+.direnv/
+
+# OS
+.DS_Store
+Thumbs.db

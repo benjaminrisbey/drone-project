@@ -1,0 +1,25 @@
+// Dev container for building the firmware, running the tests and linting.
+// The simulator and flashing run natively instead: see docs/development/setup.md.
+{
+  "name": "drone-project",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "ubuntu",
+  "postCreateCommand": "pre-commit install",
+  // zensical serve: the wiki preview
+  "forwardPorts": [8000],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cmake-tools",
+        "ms-vscode.cpptools",
+        "marus25.cortex-debug",
+        "myriad-dreamin.tinymist",
+        "EditorConfig.EditorConfig"
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+name: Task
+description: A piece of work to do (feature, driver, test, document).
+labels: [task]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should exist or work when this is done?
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: How will we check it? A test, a simulator scenario, a bench or rig measurement.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - flight_core (stabilisation, mixer, filters)
+        - sim (physics and raylib window)
+        - firmware (drivers, board support)
+        - configurator (settings website, models)
+        - docs (wiki)
+        - tools / CI
+        - hardware
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Links, datasheets, related issues, things already tried.
