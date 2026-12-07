@@ -1,0 +1,46 @@
+name: Bug
+description: Something does not behave as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Unit tests
+        - Simulator
+        - Settings website (configurator)
+        - Bench (props off)
+        - Rig
+        - Flight
+        - Build / CI / tooling
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Commit hash or release tag. For anything on real hardware, the firmware release that was flashed.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Error output, flight log link, photos. Do not attach large log files; link to the shared drive.

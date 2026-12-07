@@ -1,0 +1,30 @@
+# Pull requests are squash-merged, so the PR title becomes the commit message on main.
+# This checks the title follows Conventional Commits, e.g. "feat(sim): add a wind model".
+# The scopes are the folders listed in CONTRIBUTING.md.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventional-title:
+    name: Conventional title
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          scopes: |
+            flight_core
+            sim
+            firmware
+            tests
+            configurator
+            docs
+            tools
+          requireScope: false

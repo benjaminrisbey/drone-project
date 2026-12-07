@@ -1,0 +1,23 @@
+{
+  // Build with the shared presets in CMakePresets.json.
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": false,
+
+  // clangd does code completion; the Microsoft C++ extension is only used as a debugger.
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "clangd.arguments": [
+    "--header-insertion=never",
+    // Lets clangd ask the Arm compiler where its system headers are (for firmware/).
+    "--query-driver=**/arm-none-eabi-g*"
+  ],
+
+  "files.eol": "\n",
+  "[cpp]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
+    "editor.formatOnSave": true
+  },
+  "[c]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
+    "editor.formatOnSave": true
+  }
+}

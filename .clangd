@@ -1,0 +1,11 @@
+# clangd (code completion and navigation in VS Code, Neovim and others).
+# Tells clangd which build directory describes each file. Configure the presets first:
+#   cmake --preset host-debug
+#   cmake --preset firmware-nucleo-debug     (only needed when editing firmware/)
+CompileFlags:
+  CompilationDatabase: build/host-debug
+---
+If:
+  PathMatch: firmware/.*
+CompileFlags:
+  CompilationDatabase: build/firmware-nucleo-debug

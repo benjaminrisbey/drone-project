@@ -1,0 +1,13 @@
+# Opens pull requests when the GitHub Actions we use have new versions. Each part adds its own
+# package ecosystem here when it moves in (npm for the configurator).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
