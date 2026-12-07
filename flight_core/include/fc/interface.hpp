@@ -1,39 +1,22 @@
-// The contract between stabilisation (flight_core) and navigation (nav_core).
+// The command the angle loop flies: a tilt, a yaw rate and a throttle.
 //
-// Changing this file changes what both sides rely on. It is listed in
-// .github/CODEOWNERS so a change needs review from both workstreams.
-// The rules that go with these types are in docs/drone-fc-plan.typ, section
-// "Interface between stabilisation and navigation".
+// Today it always comes from the pilot's sticks (attitude_command_from_rc, angle.hpp). It is also
+// the hook for the possible GPS return-to-home extension: a navigation layer would send this same
+// command, under the rules on the wiki's GPS extension page (docs/design/gps-extension.md,
+// "Rules"), such as ignoring a command older than 100 ms. Nothing in flight_core applies those
+// rules yet.
 #pragma once
 
 #include <cstdint>
 
 namespace fc {
 
-// Produced by the pilot (via the radio) or by navigation; consumed by the angle loop.
 struct AttitudeCommand {
     float roll_deg{};     // target roll angle,  + = right side down
     float pitch_deg{};    // target pitch angle, + = nose up
     float yaw_rate_dps{}; // target yaw rate,    + = clockwise seen from above
     float throttle{};     // collective thrust, 0 .. 1
-    std::uint32_t t_us{}; // time the command was produced, microseconds
-};
-
-enum class NavState : std::uint8_t {
-    Idle,
-    Climb,
-    Turn,
-    Return,
-    Hover,
-    Descend,
-    Landed,
-    EmergencyDescent,
-};
-
-struct NavStatus {
-    bool wants_control{}; // navigation is in an active return-to-home state
-    bool healthy{};       // estimator converged, GPS fix good, home recorded
-    NavState state{NavState::Idle};
+    std::uint32_t t_us{}; // when the command was made, microseconds (0 from the sticks)
 };
 
 } // namespace fc

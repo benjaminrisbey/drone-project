@@ -11,13 +11,6 @@ TEST_CASE("a default attitude command asks for level flight and no thrust", "[in
     CHECK(cmd.throttle == 0.0F);
 }
 
-TEST_CASE("navigation starts idle and not asking for control", "[interface]") {
-    const fc::NavStatus status{};
-    CHECK_FALSE(status.wants_control);
-    CHECK_FALSE(status.healthy);
-    CHECK(status.state == fc::NavState::Idle);
-}
-
 TEST_CASE("default motor outputs are all off", "[types]") {
     const fc::MotorOutputs out{};
     for (const float m : out.m) {
