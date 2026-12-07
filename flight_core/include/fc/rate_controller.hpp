@@ -18,7 +18,8 @@ struct RateConfig {
 
     // Degrees per second of error in, mixer demand out. Tuned on the simulated 5-inch quad in the
     // roadmap's order, P first, then D, then I, against the step-response test
-    // (tests/sim/test_acro_loop.cpp). P alone rings: the motors' 30 ms lag delays its correction.
+    // (tests/sim/test_acro_loop.cpp). P alone rings at any gain quick enough to be useful: the
+    // motors' 30 ms lag delays its correction.
     // Yaw needs more gain because the props' drag gives it far less torque than roll and pitch.
     // A1.7 put a 50 Hz low-pass on D (and 60 Hz on the gyro): the same gains still pass, and the
     // motor commands at hover are ten times calmer than with no filtering.

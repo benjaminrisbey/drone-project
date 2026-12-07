@@ -20,8 +20,8 @@ enum class ArmBlock : std::uint8_t {
     NoLink,          // the radio link is down
     NotCalibrated,   // the gyro is still calibrating
     SwitchOff,       // nothing wrong: flip ARM on (with the throttle down) to arm
-    SwitchNotCycled, // ARM was already on (at power-up, or after a failsafe): turn it off first
     ThrottleHigh,    // ARM is on, but the throttle must be down to arm
+    SwitchNotCycled, // ARM on, but not turned on while all else was ready: turn it off first
 };
 
 [[nodiscard]] const char* to_string(ArmState state) noexcept;
@@ -36,7 +36,11 @@ struct ArmingConfig {
 //   Disarmed -> Armed     the link is up, ARM is on, the throttle is below throttle_low, `ready`
 //                         (the gyro is calibrated), and ARM has been seen *off* since the last
 //                         disarm, so a switch already on at power-up, or left on through a
-//                         failsafe, never arms until it is cycled.
+//                         failsafe, never arms until it is cycled. A flip that can't arm (the
+//                         throttle up, the gyro calibrating, no link) doesn't count either, and
+//                         nor does an "off" seen before the link dropped: ARM must be flipped
+//                         again once nothing else blocks it, so the quad never arms by itself
+//                         later (Betaflight's ARMSWITCH and NOT_DISARMED flags do the same).
 //   Armed    -> Disarmed  ARM off. At once, at any throttle.
 //   Armed    -> Failsafe  the link is lost.
 //   Failsafe -> Armed     the link is back within failsafe_hold_s, ARM still on.

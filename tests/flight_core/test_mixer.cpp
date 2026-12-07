@@ -51,8 +51,8 @@ float yaw_of(const fc::MotorOutputs& o) {
 // mixer_row: each motor's row, from the layout table
 // ---------------------------------------------------------------------------
 
-TEST_CASE("mixer rows match the plan's table for roll and yaw", "[mixer]") {
-    // The plan: roll -1 -1 +1 +1, yaw -1 +1 +1 -1, for motors 1 to 4.
+TEST_CASE("mixer rows match the wiki's table for roll and yaw", "[mixer]") {
+    // The wiki's mixer table: roll -1 -1 +1 +1, yaw -1 +1 +1 -1, for motors 1 to 4.
     const std::array<float, 4> roll{-1.0F, -1.0F, 1.0F, 1.0F};
     const std::array<float, 4> yaw{-1.0F, 1.0F, 1.0F, -1.0F};
     for (std::size_t i = 0; i < 4; ++i) {
@@ -62,9 +62,9 @@ TEST_CASE("mixer rows match the plan's table for roll and yaw", "[mixer]") {
     }
 }
 
-TEST_CASE("mixer pitch rows lift the front motors for nose up, the plan's column flipped",
+TEST_CASE("mixer pitch rows lift the front motors for nose up, unlike Betaflight's column",
           "[mixer]") {
-    // The plan copies Betaflight, where pitch + is nose down: +1 -1 +1 -1. Here + is nose up.
+    // Betaflight has pitch + nose down: +1 -1 +1 -1. Here, as in the wiki's table, + is nose up.
     const std::array<float, 4> pitch{-1.0F, 1.0F, -1.0F, 1.0F};
     for (std::size_t i = 0; i < 4; ++i) {
         CAPTURE(i);
@@ -136,18 +136,39 @@ TEST_CASE("mixer at zero throttle still lifts one side for a roll demand (air mo
     check_motors(fc::mix({.throttle = 0.0F, .roll = 0.3F}), 0.0, 0.0, 0.6, 0.6);
 }
 
-TEST_CASE("mixer shrinks roll and pitch together when they alone overflow", "[mixer]") {
+TEST_CASE("mixer gives a roll too big for the motors the whole range, 0 to 1", "[mixer]") {
     // Roll 1 alone wants the left and right motors 2 apart: everything is halved.
     const fc::MotorOutputs out = fc::mix({.throttle = 0.5F, .roll = 1.0F});
     check_motors(out, 0.0, 0.0, 1.0, 1.0);
     CHECK_THAT(spread(out), WithinAbs(1.0, 1e-6));
 }
 
+TEST_CASE("mixer shrinks roll and pitch together when they alone overflow", "[mixer]") {
+    // Roll 0.6 and pitch 0.2 give differences -0.8, -0.4, +0.4, +0.8: a spread of 1.6, so all
+    // shrink by 1.6, to -0.5, -0.25, +0.25, +0.5. Clipping instead would give 0, 0.4, 1, 1: 4 parts
+    // of roll to 1 of pitch instead of 3 to 1.
+    const fc::MotorOutputs out = fc::mix({.throttle = 0.5F, .roll = 0.6F, .pitch = 0.2F});
+    check_motors(out, 0.0, 0.25, 0.75, 1.0);
+    CHECK_THAT(roll_of(out), WithinAbs(0.6 / 1.6, 1e-6));
+    CHECK_THAT(pitch_of(out), WithinAbs(0.2 / 1.6, 1e-6));
+}
+
 TEST_CASE("mixer shrinking keeps the ratio of roll to pitch", "[mixer]") {
-    // Roll 0.8, pitch 0.4: the motors would spread 2.4, so both shrink by 2.4, to 1/3 and 1/6.
+    // Roll 0.8, pitch 0.4: differences -1.2, -0.4, +0.4, +1.2, a spread of 2.4, so both shrink by
+    // 2.4, to 1/3 and 1/6, and the motors span 0 to 1 in thirds.
     const fc::MotorOutputs out = fc::mix({.throttle = 0.5F, .roll = 0.8F, .pitch = 0.4F});
+    check_motors(out, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0);
     CHECK_THAT(roll_of(out), WithinAbs(0.8 / 2.4, 1e-6));
     CHECK_THAT(pitch_of(out), WithinAbs(0.4 / 2.4, 1e-6));
+}
+
+TEST_CASE("mixer gives yaw only the room pitch leaves", "[mixer]") {
+    // Pitch 0.4 spreads the motors 0.8. Yaw 0.2 would widen the gap between motor 2 (front right,
+    // already high) and motor 1 (rear right, already low) to 1.2, so yaw is cut to 0.1.
+    const fc::MotorOutputs out = fc::mix({.throttle = 0.5F, .pitch = 0.4F, .yaw = 0.2F});
+    check_motors(out, 0.0, 1.0, 0.2, 0.8);
+    CHECK_THAT(pitch_of(out), WithinAbs(0.4, 1e-6)); // all of the pitch
+    CHECK_THAT(yaw_of(out), WithinAbs(0.1, 1e-6));   // half of the yaw
 }
 
 TEST_CASE("mixer gives yaw only the room roll and pitch leave", "[mixer]") {
@@ -194,7 +215,10 @@ TEST_CASE("mixer outputs stay within 0 to 1 and keep the demanded directions, wh
         CHECK(m >= 0.0F);
         CHECK(m <= 1.0F);
     }
-    CHECK(spread(out) <= 1.0F + 1e-6F);
+    // Yaw never costs roll or pitch: they come out as they would with no yaw demand.
+    const fc::MotorOutputs no_yaw = fc::mix({.throttle = throttle, .roll = roll, .pitch = pitch});
+    CHECK_THAT(roll_of(out), WithinAbs(static_cast<double>(roll_of(no_yaw)), 1e-5));
+    CHECK_THAT(pitch_of(out), WithinAbs(static_cast<double>(pitch_of(no_yaw)), 1e-5));
     // Roll and pitch are never reversed, only shrunk.
     CHECK(roll_of(out) * roll >= 0.0F);
     CHECK(pitch_of(out) * pitch >= 0.0F);

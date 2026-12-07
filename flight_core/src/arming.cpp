@@ -27,7 +27,7 @@ const char* to_string(ArmBlock block) noexcept {
     case ArmBlock::SwitchNotCycled:
         return "ARM was already on: switch it off, then on";
     case ArmBlock::ThrottleHigh:
-        return "throttle down to arm";
+        return "throttle down, then switch ARM off and on";
     }
     return "?";
 }
@@ -46,11 +46,12 @@ ArmBlock Arming::block_for(const RcInput& rc, bool ready) const noexcept {
     if (!rc.arm_switch) {
         return ArmBlock::SwitchOff;
     }
-    if (!switch_seen_off_) {
-        return ArmBlock::SwitchNotCycled;
-    }
+    // The throttle before the switch: ARM is cycled once the throttle is down, so ask for it first.
     if (rc.throttle >= cfg_.throttle_low) {
         return ArmBlock::ThrottleHigh;
+    }
+    if (!switch_seen_off_) {
+        return ArmBlock::SwitchNotCycled;
     }
     return ArmBlock::None;
 }
@@ -64,12 +65,16 @@ void Arming::disarm(bool switch_seen_off) noexcept {
 ArmState Arming::update(const RcInput& rc, bool ready, float dt) noexcept {
     switch (state_) {
     case ArmState::Disarmed:
-        if (rc.link_ok && !rc.arm_switch) {
+        if (!rc.link_ok) {
+            switch_seen_off_ = false; // the switch can't be watched without the link
+        } else if (!rc.arm_switch) {
             switch_seen_off_ = true;
         }
         if (block_for(rc, ready) == ArmBlock::None) {
             state_ = ArmState::Armed;
             switch_seen_off_ = false; // the next arming needs the switch cycled again
+        } else if (rc.arm_switch) {
+            switch_seen_off_ = false; // a flip that can't arm doesn't count: it must be made again
         }
         break;
 

@@ -18,8 +18,9 @@ struct MixerRow {
 //   pitch + (nose up) needs more thrust at the front              pitch = +forward
 //   yaw   + (clockwise) needs more from the anticlockwise props,
 //         whose drag turns the body clockwise                     yaw   = -spin
-// Roll and yaw match the plan's mixer table. Its pitch column has the other sign because the plan
-// copied Betaflight, where pitch + is nose down; here pitch + is nose up, as in AttitudeCommand.
+// The rows match the wiki's mixer table (docs/design/mixer.md). Betaflight's own table has the
+// pitch column the other way round, because there pitch + is nose down; here pitch + is nose up,
+// as in AttitudeCommand.
 constexpr MixerRow mixer_row(const MotorPlacement& m) noexcept {
     return {.roll = -m.right, .pitch = m.forward, .yaw = -m.spin};
 }

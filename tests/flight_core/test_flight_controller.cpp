@@ -138,6 +138,11 @@ TEST_CASE("flight controller: won't arm until the gyro is calibrated", "[flight_
     CHECK(stopped(ctrl.state().motors));
     run(ctrl, still(), sticks(true), kCalibrationSamples / 2);
     CHECK(ctrl.state().calibrated);
+    // That flip was blocked, so it doesn't count: the calibration ending mustn't arm by itself.
+    CHECK(ctrl.state().arm_state == fc::ArmState::Disarmed);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::SwitchNotCycled);
+    ctrl.update(still(), sticks(false), kDt);
+    ctrl.update(still(), sticks(true), kDt);
     CHECK(ctrl.state().arm_state == fc::ArmState::Armed);
 }
 
@@ -271,7 +276,7 @@ TEST_CASE("flight controller: a roll rate error speeds up the motors that turn t
     }
 }
 
-TEST_CASE("flight controller: the rate loop measures the gyro through the configured filter",
+TEST_CASE("flight controller: the gyro in state() has gone through the configured filter",
           "[flight_controller]") {
     const float cutoff_hz = GENERATE(0.0F, 30.0F, 60.0F);
     CAPTURE(cutoff_hz);
@@ -306,6 +311,28 @@ TEST_CASE("flight controller: the rate PIDs' gains come from the config", "[flig
     CHECK_THAT(ctrl.state().pid[0].output, WithinAbs(0.002 * 90.0, 1e-5));
 }
 
+TEST_CASE("flight controller: the rate loop's P term is on the filtered gyro",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.gyro_cutoff_hz = 60.0F;
+    cfg.rates.roll = {.kp = 0.002F,
+                      .ki = 0.0F,
+                      .kd = 0.0F,
+                      .i_limit = 0.15F,
+                      .output_limit = 1.0F,
+                      .d_cutoff_hz = 0.0F};
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.5F;
+    fc::ImuSample rolling = still();
+    rolling.gyro_dps.x = 100.0F;
+    ctrl.update(rolling, rc, kDt);
+    // Sticks centred, so P = -kp x the measured rate. One step of the 60 Hz PT1 lets k of the
+    // 100 dps through; the raw gyro would give the whole -0.2.
+    const double k = 1.0 - std::exp(-2.0 * std::numbers::pi * 60.0 * static_cast<double>(kDt));
+    CHECK_THAT(ctrl.state().pid[0].p, WithinAbs(-0.002 * 100.0 * k, 1e-5));
+}
+
 // ---------------------------------------------------------------------------
 // Tuning in flight: set_config
 // ---------------------------------------------------------------------------
@@ -337,6 +364,41 @@ TEST_CASE("flight controller: set_config's gyro cut-off applies from the next st
     rolling.gyro_dps.x = 100.0F;
     ctrl.update(rolling, sticks(false), kDt);
     CHECK_THAT(ctrl.state().gyro_dps.x, WithinAbs(100.0, 1e-4));
+}
+
+TEST_CASE("flight controller: set_config in flight keeps the I terms and the gyro filter's output",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.gyro_cutoff_hz = 100.0F;
+    cfg.rates.roll = {.kp = 0.002F,
+                      .ki = 0.005F,
+                      .kd = 0.0F,
+                      .i_limit = 0.15F,
+                      .output_limit = 1.0F,
+                      .d_cutoff_hz = 0.0F};
+    cfg.rates.max_rate_dps.x = 360.0F;
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.5F;
+    rc.roll = 0.5F; // 180 dps
+    fc::ImuSample rolling = still();
+    rolling.gyro_dps.x = 100.0F;
+    // Asked for 180 dps and turning at 100: an error of 80, so the I term grows by about
+    // 0.005 x 80 = 0.4 a second, to about 0.12 in 0.3 s.
+    run(ctrl, rolling, rc, 300);
+    const float i_before = ctrl.state().pid[0].i;
+    REQUIRE(i_before > 0.1F);
+    REQUIRE_THAT(ctrl.state().gyro_dps.x, WithinAbs(100.0, 1e-3)); // the filter has settled
+
+    fc::Config tuned = ctrl.config();
+    tuned.rates.roll.kp = 0.001F;
+    tuned.gyro_cutoff_hz = 30.0F;
+    ctrl.set_config(tuned);
+    ctrl.update(rolling, rc, kDt);
+    // Tuning in flight must not drop the trim the I term is holding...
+    CHECK(ctrl.state().pid[0].i >= i_before);
+    // ...and the re-tuned filter carries on from 100: a new one would start again from 0.
+    CHECK_THAT(ctrl.state().gyro_dps.x, WithinAbs(100.0, 1e-3));
 }
 
 TEST_CASE("flight controller: set_config takes only the tuning; config() says what's in use",

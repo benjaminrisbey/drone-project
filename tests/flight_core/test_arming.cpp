@@ -73,13 +73,25 @@ TEST_CASE("arming: the throttle must be down", "[arming]") {
     CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
 }
 
-TEST_CASE("arming: lowering the throttle with ARM already on completes the arming", "[arming]") {
-    // The switch was seen off first, so it counts as cycled; the throttle was the only thing
-    // missing.
+TEST_CASE("arming: a flip the throttle blocked doesn't count when the throttle comes down",
+          "[arming]") {
+    // The switch was seen off first, but it went on with the throttle up. Lowering the throttle
+    // with ARM still on must not arm by itself: the pilot flips ARM again (Betaflight's ARMSWITCH).
     fc::Arming a;
     a.update(rc(false), true, kDt);
     a.update(rc(true, 0.5F), true, kDt);
-    CHECK(a.update(rc(true, 0.0F), true, kDt) == fc::ArmState::Armed);
+    CHECK(a.update(rc(true, 0.0F), true, kDt) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: the throttle is asked for before the switch", "[arming]") {
+    // On from power-up with the throttle up: the switch must be cycled once the throttle is down,
+    // so the throttle is the reason to show first.
+    fc::Arming a;
+    a.update(rc(true, 0.5F), true, kDt);
+    CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
 }
 
 TEST_CASE("arming: not while the gyro is calibrating", "[arming]") {
@@ -87,7 +99,28 @@ TEST_CASE("arming: not while the gyro is calibrating", "[arming]") {
     a.update(rc(false), false, kDt);
     CHECK(hold(a, rc(true), 0.5F, false) == fc::ArmState::Disarmed);
     CHECK(a.blocked_by() == fc::ArmBlock::NotCalibrated);
+    // The calibration ends with ARM still on: that flip was blocked, so it must not arm by itself.
+    CHECK(hold(a, rc(true), 1.0F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+    a.update(rc(false), true, kDt);
     CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: ARM off through the calibration counts as seen off", "[arming]") {
+    fc::Arming a;
+    hold(a, rc(false), 0.5F, false);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: ARM switched on during a link outage doesn't arm when the link returns",
+          "[arming]") {
+    // Seen off with the link up, then the link drops: the switch can't be watched, so the "off"
+    // is forgotten (Betaflight's NOT_DISARMED).
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    hold(a, rc(true, 0.0F, false), 0.1F);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
 }
 
 TEST_CASE("arming: not without the link, and an OFF switch read without it isn't trusted",

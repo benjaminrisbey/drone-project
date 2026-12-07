@@ -60,11 +60,12 @@ struct AttitudeConfig {
     // start or a fooled accelerometer, and learning it as a "bias" would leave a slow tail.
     float ki_max_error{0.1F};
     // The accelerometer is trusted fully when it reads exactly 1 g, less the further it is from
-    // that, and not at all accel_band_g away: then the quad is climbing or turning hard and the
-    // accelerometer is lying.
+    // that, and not at all accel_band_g away: then the quad is speeding up, slowing down or
+    // turning hard, and the accelerometer is lying.
     float accel_band_g{0.05F};
     // Trusted less the faster the quad rotates, and not at all from this rate up: in a flip the
-    // accelerometer feels centripetal acceleration. Not applied while `fast`.
+    // accelerometer reads the thrust swinging round with the quad, not which way is down. Not
+    // applied while `fast`.
     float accel_max_rate_dps{50.0F};
     float max_bias_dps{5.0F}; // the integral's bias estimate is held within this
 };
