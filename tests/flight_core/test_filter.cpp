@@ -1,0 +1,129 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <fc/filter.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+using Catch::Matchers::WithinAbs;
+
+// Roadmap A1.7. The PT1 rule from filter.hpp: out += k (in - out), k = 1 - e^(-dt / RC),
+// RC = 1 / (2 pi cutoff). Expected values come from that rule and from the continuous filter it
+// copies: a step reaches 1 - e^(-t / RC); a sine at the cut-off comes out at 1/sqrt 2.
+
+namespace {
+
+constexpr float kDt = 0.001F;
+
+// Feeds a unit-amplitude sine of `hz` through a fresh filter, long enough to settle, and returns
+// the output's amplitude over the last two seconds.
+float sine_gain(float cutoff_hz, float hz) {
+    fc::Pt1Filter f(cutoff_hz, kDt);
+    float peak = 0.0F;
+    for (int i = 0; i < 5000; ++i) {
+        const float t = static_cast<float>(i) * kDt;
+        const float out = f.apply(std::sin(2.0F * std::numbers::pi_v<float> * hz * t));
+        if (i >= 3000) {
+            peak = std::max(peak, std::fabs(out));
+        }
+    }
+    return peak;
+}
+
+} // namespace
+
+TEST_CASE("pt1 filter passes its input straight through until given a cut-off", "[filter]") {
+    fc::Pt1Filter f;
+    CHECK(f.apply(3.0F) == 3.0F);
+    CHECK(f.apply(-7.5F) == -7.5F);
+}
+
+TEST_CASE("pt1 filter with a cut-off of zero or less doesn't filter", "[filter]") {
+    const float cutoff = GENERATE(0.0F, -10.0F);
+    fc::Pt1Filter f(cutoff, kDt);
+    CHECK(f.gain() == 1.0F);
+    CHECK(f.apply(2.0F) == 2.0F);
+}
+
+TEST_CASE("pt1 filter gain is 1 - e^(-dt / RC) with RC = 1 / (2 pi cutoff)", "[filter]") {
+    const fc::Pt1Filter f(100.0F, kDt);
+    const double rc = 1.0 / (2.0 * std::numbers::pi * 100.0);
+    CHECK_THAT(f.gain(), WithinAbs(1.0 - std::exp(-0.001 / rc), 1e-6));
+}
+
+TEST_CASE("pt1 filter steps towards its input by the gain each sample", "[filter]") {
+    fc::Pt1Filter f(20.0F, kDt);
+    const auto k = static_cast<double>(f.gain());
+    CHECK_THAT(f.apply(1.0F), WithinAbs(k, 1e-6));
+    CHECK_THAT(f.apply(1.0F), WithinAbs(k + (k * (1.0 - k)), 1e-6));
+    float out = 0.0F;
+    for (int i = 0; i < 8; ++i) {
+        out = f.apply(1.0F);
+    }
+    CHECK_THAT(out, WithinAbs(1.0 - std::pow(1.0 - k, 10.0), 1e-5)); // 10 samples in all
+}
+
+TEST_CASE("pt1 filter step response reaches 63 % after one time constant", "[filter]") {
+    // A cut-off of 1 / (2 pi 0.02) Hz gives RC = 20 ms: 20 samples.
+    fc::Pt1Filter f(static_cast<float>(1.0 / (2.0 * std::numbers::pi * 0.02)), kDt);
+    float out = 0.0F;
+    for (int i = 0; i < 20; ++i) {
+        out = f.apply(1.0F);
+    }
+    CHECK_THAT(out, WithinAbs(1.0 - std::exp(-1.0), 1e-4));
+}
+
+TEST_CASE("pt1 filter settles on a constant input", "[filter]") {
+    fc::Pt1Filter f(30.0F, kDt);
+    float out = 0.0F;
+    for (int i = 0; i < 2000; ++i) {
+        out = f.apply(4.2F);
+    }
+    CHECK_THAT(out, WithinAbs(4.2, 1e-4));
+}
+
+TEST_CASE("pt1 filter brings a sine at the cut-off down to 1/sqrt 2", "[filter]") {
+    CHECK_THAT(sine_gain(20.0F, 20.0F), WithinAbs(1.0 / std::sqrt(2.0), 0.02));
+}
+
+TEST_CASE("pt1 filter lets a sine well below the cut-off through", "[filter]") {
+    CHECK(sine_gain(80.0F, 5.0F) > 0.99F);
+}
+
+TEST_CASE("pt1 filter cuts a sine ten times the cut-off to about a tenth", "[filter]") {
+    // First order: 1 / sqrt(1 + 10^2) = 0.0995 for the continuous filter.
+    CHECK_THAT(sine_gain(20.0F, 200.0F), WithinAbs(1.0 / std::sqrt(101.0), 0.02));
+}
+
+TEST_CASE("pt1 filter reset sets the output the next sample starts from", "[filter]") {
+    fc::Pt1Filter f(10.0F, kDt);
+    f.reset(5.0F);
+    CHECK(f.value() == 5.0F);
+    CHECK_THAT(f.apply(5.0F), WithinAbs(5.0, 1e-6));
+    f.reset();
+    CHECK(f.value() == 0.0F);
+}
+
+TEST_CASE("pt1 filter configure changes the cut-off but keeps the output", "[filter]") {
+    fc::Pt1Filter f(10.0F, kDt);
+    f.reset(2.0F);
+    f.configure(50.0F, kDt);
+    CHECK(f.value() == 2.0F);
+    CHECK_THAT(f.gain(), WithinAbs(1.0 - std::exp(-0.001 * 2.0 * std::numbers::pi * 50.0), 1e-6));
+}
+
+TEST_CASE("pt1 filter for three axes filters each one on its own", "[filter]") {
+    fc::Pt1Filter3 f(20.0F, kDt);
+    const fc::Pt1Filter single(20.0F, kDt);
+    const auto k = static_cast<double>(single.gain());
+    const fc::Vec3 out = f.apply({.x = 1.0F, .y = -2.0F, .z = 0.0F});
+    CHECK_THAT(out.x, WithinAbs(k, 1e-6));
+    CHECK_THAT(out.y, WithinAbs(-2.0 * k, 1e-6));
+    CHECK(out.z == 0.0F);
+    f.reset({.x = 3.0F, .y = 0.0F, .z = 1.0F});
+    CHECK(f.value().x == 3.0F);
+    CHECK(f.value().z == 1.0F);
+}

@@ -1,0 +1,118 @@
+#include "fc/attitude.hpp"
+
+#include "fc/math.hpp"
+#include "fc/vec3.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace fc {
+
+GyroCalibrator::GyroCalibrator() noexcept : GyroCalibrator(CalibrationConfig{}) {}
+
+GyroCalibrator::GyroCalibrator(const CalibrationConfig& cfg) noexcept : cfg_(cfg) {}
+
+void GyroCalibrator::add(Vec3 gyro_dps) noexcept {
+    if (done_) {
+        return;
+    }
+    if (count_ > 0) {
+        const Vec3 off = gyro_dps - (sum_dps_ / static_cast<float>(count_));
+        const float limit = cfg_.motion_threshold_dps;
+        if (std::fabs(off.x) > limit || std::fabs(off.y) > limit || std::fabs(off.z) > limit) {
+            restart(); // moved: this sample starts the next attempt
+        }
+    }
+    sum_dps_ += gyro_dps;
+    ++count_;
+    if (count_ >= cfg_.samples) {
+        bias_dps_ = sum_dps_ / static_cast<float>(count_);
+        done_ = true;
+    }
+}
+
+void GyroCalibrator::restart() noexcept {
+    sum_dps_ = {};
+    count_ = 0;
+    bias_dps_ = {};
+    done_ = false;
+}
+
+bool GyroCalibrator::done() const noexcept {
+    return done_;
+}
+
+Vec3 GyroCalibrator::bias_dps() const noexcept {
+    return bias_dps_;
+}
+
+Euler tilt_from_accel(Vec3 accel_g) noexcept {
+    // At rest the accelerometer reads 1 g up: (0, 0, -1) when level. Rolled right by r it reads
+    // (0, -sin r, -cos r); pitched up by p, (sin p, 0, -cos p).
+    return {.roll_rad = std::atan2(-accel_g.y, -accel_g.z),
+            .pitch_rad =
+                std::atan2(accel_g.x, std::sqrt((accel_g.y * accel_g.y) + (accel_g.z * accel_g.z))),
+            .yaw_rad = 0.0F};
+}
+
+AttitudeEstimator::AttitudeEstimator() noexcept : AttitudeEstimator(AttitudeConfig{}) {}
+
+AttitudeEstimator::AttitudeEstimator(const AttitudeConfig& cfg) noexcept : cfg_(cfg) {}
+
+void AttitudeEstimator::reset(Quat attitude) noexcept {
+    q_ = normalized(attitude);
+    integral_rps_ = {};
+}
+
+void AttitudeEstimator::update(Vec3 gyro_dps, Vec3 accel_g, float dt, bool fast) noexcept {
+    Vec3 rate_rps = gyro_dps / kDegPerRad;
+
+    // How far to trust the accelerometer this step.
+    const float accel_length_g = length(accel_g);
+    trust_ =
+        cfg_.accel_band_g > 0.0F
+            ? std::clamp(1.0F - (std::fabs(accel_length_g - 1.0F) / cfg_.accel_band_g), 0.0F, 1.0F)
+            : 1.0F;
+    if (!fast && cfg_.accel_max_rate_dps > 0.0F) {
+        trust_ *= std::clamp(1.0F - (length(gyro_dps) / cfg_.accel_max_rate_dps), 0.0F, 1.0F);
+    }
+
+    if (trust_ > 0.0F && accel_length_g > 0.0F) {
+        // Down as the accelerometer sees it (it reads 1 g *up*), and as our attitude says it is:
+        // world down (+z) seen from the body.
+        const Vec3 down_measured = -accel_g / accel_length_g;
+        const Vec3 down_estimated = rotate_inverse(q_, {.x = 0.0F, .y = 0.0F, .z = 1.0F});
+        // The small rotation that would carry the estimate onto the measurement.
+        const Vec3 error = cross(down_measured, down_estimated) * trust_;
+
+        if (!fast && length(error) < cfg_.ki_max_error) {
+            const float max_rps = cfg_.max_bias_dps / kDegPerRad;
+            integral_rps_ += error * (cfg_.ki * dt);
+            integral_rps_ = {.x = std::clamp(integral_rps_.x, -max_rps, max_rps),
+                             .y = std::clamp(integral_rps_.y, -max_rps, max_rps),
+                             .z = std::clamp(integral_rps_.z, -max_rps, max_rps)};
+        }
+        rate_rps += error * (fast ? cfg_.kp_fast : cfg_.kp);
+    }
+    rate_rps += integral_rps_;
+
+    q_ = integrate(q_, rate_rps, dt);
+}
+
+Quat AttitudeEstimator::attitude() const noexcept {
+    return q_;
+}
+
+Euler AttitudeEstimator::euler() const noexcept {
+    return to_euler(q_);
+}
+
+Vec3 AttitudeEstimator::bias_dps() const noexcept {
+    return -integral_rps_ * kDegPerRad;
+}
+
+float AttitudeEstimator::accel_trust() const noexcept {
+    return trust_;
+}
+
+} // namespace fc

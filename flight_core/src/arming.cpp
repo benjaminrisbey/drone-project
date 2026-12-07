@@ -1,0 +1,115 @@
+#include "fc/arming.hpp"
+
+namespace fc {
+
+const char* to_string(ArmState state) noexcept {
+    switch (state) {
+    case ArmState::Disarmed:
+        return "disarmed";
+    case ArmState::Armed:
+        return "armed";
+    case ArmState::Failsafe:
+        return "FAILSAFE";
+    }
+    return "?";
+}
+
+const char* to_string(ArmBlock block) noexcept {
+    switch (block) {
+    case ArmBlock::None:
+        return "";
+    case ArmBlock::NoLink:
+        return "no radio link";
+    case ArmBlock::NotCalibrated:
+        return "calibrating the gyro: keep still";
+    case ArmBlock::SwitchOff:
+        return "ARM on, throttle down, to arm";
+    case ArmBlock::SwitchNotCycled:
+        return "ARM was already on: switch it off, then on";
+    case ArmBlock::ThrottleHigh:
+        return "throttle down to arm";
+    }
+    return "?";
+}
+
+Arming::Arming() noexcept : Arming(ArmingConfig{}) {}
+
+Arming::Arming(const ArmingConfig& cfg) noexcept : cfg_(cfg) {}
+
+ArmBlock Arming::block_for(const RcInput& rc, bool ready) const noexcept {
+    if (!rc.link_ok) {
+        return ArmBlock::NoLink;
+    }
+    if (!ready) {
+        return ArmBlock::NotCalibrated;
+    }
+    if (!rc.arm_switch) {
+        return ArmBlock::SwitchOff;
+    }
+    if (!switch_seen_off_) {
+        return ArmBlock::SwitchNotCycled;
+    }
+    if (rc.throttle >= cfg_.throttle_low) {
+        return ArmBlock::ThrottleHigh;
+    }
+    return ArmBlock::None;
+}
+
+void Arming::disarm(bool switch_seen_off) noexcept {
+    state_ = ArmState::Disarmed;
+    failsafe_time_s_ = 0.0F;
+    switch_seen_off_ = switch_seen_off;
+}
+
+ArmState Arming::update(const RcInput& rc, bool ready, float dt) noexcept {
+    switch (state_) {
+    case ArmState::Disarmed:
+        if (rc.link_ok && !rc.arm_switch) {
+            switch_seen_off_ = true;
+        }
+        if (block_for(rc, ready) == ArmBlock::None) {
+            state_ = ArmState::Armed;
+            switch_seen_off_ = false; // the next arming needs the switch cycled again
+        }
+        break;
+
+    case ArmState::Armed:
+        if (!rc.link_ok) {
+            state_ = ArmState::Failsafe;
+            failsafe_time_s_ = 0.0F;
+        } else if (!rc.arm_switch) {
+            disarm(true);
+        }
+        break;
+
+    case ArmState::Failsafe:
+        failsafe_time_s_ += dt;
+        if (rc.link_ok) {
+            if (rc.arm_switch && failsafe_time_s_ < cfg_.failsafe_hold_s) {
+                state_ = ArmState::Armed;
+                failsafe_time_s_ = 0.0F;
+            } else {
+                disarm(!rc.arm_switch); // a switch still on must be cycled
+            }
+        } else if (failsafe_time_s_ >= cfg_.failsafe_hold_s) {
+            disarm(false); // the switch must be seen off before arming again
+        }
+        break;
+    }
+    block_ = state_ == ArmState::Disarmed ? block_for(rc, ready) : ArmBlock::None;
+    return state_;
+}
+
+ArmState Arming::state() const noexcept {
+    return state_;
+}
+
+ArmBlock Arming::blocked_by() const noexcept {
+    return block_;
+}
+
+float Arming::failsafe_time_s() const noexcept {
+    return failsafe_time_s_;
+}
+
+} // namespace fc

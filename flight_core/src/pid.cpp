@@ -1,0 +1,63 @@
+#include "fc/pid.hpp"
+
+#include <algorithm>
+
+namespace fc {
+
+Pid::Pid(const PidGains& gains) noexcept {
+    set_gains(gains);
+}
+
+void Pid::set_gains(const PidGains& gains) noexcept {
+    gains_ = gains;
+    integral_ = std::clamp(integral_, -gains_.i_limit, gains_.i_limit);
+}
+
+float Pid::update(float setpoint, float measurement, float dt, bool integrate) noexcept {
+    const float error = setpoint - measurement;
+
+    terms_.p = gains_.kp * error;
+
+    if (integrate) {
+        integral_ =
+            std::clamp(integral_ + (gains_.ki * error * dt), -gains_.i_limit, gains_.i_limit);
+    }
+    terms_.i = integral_;
+
+    terms_.d = 0.0F;
+    if (has_last_ && dt > 0.0F) {
+        if (gains_.d_cutoff_hz != d_filter_cutoff_hz_ || dt != d_filter_dt_) {
+            d_filter_.configure(gains_.d_cutoff_hz, dt); // keeps the filter's output
+            d_filter_cutoff_hz_ = gains_.d_cutoff_hz;
+            d_filter_dt_ = dt;
+        }
+        terms_.d = d_filter_.apply(-gains_.kd * (measurement - last_measurement_) / dt);
+    }
+    last_measurement_ = measurement;
+    has_last_ = true;
+
+    float out = terms_.p + terms_.i + terms_.d;
+    if (gains_.output_limit > 0.0F) {
+        out = std::clamp(out, -gains_.output_limit, gains_.output_limit);
+    }
+    terms_.output = out;
+    return out;
+}
+
+void Pid::reset() noexcept {
+    integral_ = 0.0F;
+    last_measurement_ = 0.0F;
+    has_last_ = false;
+    d_filter_.reset();
+    terms_ = PidTerms{};
+}
+
+const PidTerms& Pid::terms() const noexcept {
+    return terms_;
+}
+
+const PidGains& Pid::gains() const noexcept {
+    return gains_;
+}
+
+} // namespace fc

@@ -1,0 +1,94 @@
+// The flight controller (roadmap A1.11): all of A1's control in one object, which the simulator
+// runs now and the firmware will run on the drone. Each step takes an IMU sample and the sticks
+// and returns the four motor commands. Inside, in this order:
+//   - the gyro is calibrated at start-up (A1.8), then low-pass filtered (A1.7);
+//   - arming decides whether the motors may run, failsafe what to fly without the radio (A1.10);
+//   - the attitude estimate fuses the gyro and the accelerometer (A1.8);
+//   - in angle mode the angle loop turns the sticks' tilt into rate setpoints (A1.9), in acro the
+//     sticks set them directly, and the rate loop (A1.6) and the mixer (A1.5) make the commands.
+// What a step saw and decided is kept in State, for the display, telemetry and logs.
+#pragma once
+
+#include "fc/angle.hpp"
+#include "fc/arming.hpp"
+#include "fc/attitude.hpp"
+#include "fc/filter.hpp"
+#include "fc/interface.hpp"
+#include "fc/pid.hpp"
+#include "fc/quaternion.hpp"
+#include "fc/rate_controller.hpp"
+#include "fc/types.hpp"
+
+#include <array>
+
+namespace fc {
+
+// Every gain and limit, in one place.
+struct Config {
+    float loop_dt{0.001F};       // the step the gyro filter is set up for: 1 kHz
+    float gyro_cutoff_hz{60.0F}; // the gyro's low-pass filter; 0 means none
+    RateConfig rates{};          // acro rates, the rate PIDs and their D-term filters
+    AngleConfig angle{};         // angle mode's tilt limit and gain
+    AttitudeConfig attitude{};   // the estimator
+    CalibrationConfig calibration{};
+    ArmingConfig arming{};
+};
+
+// What the last step saw and decided.
+struct State {
+    ArmState arm_state{ArmState::Disarmed};
+    ArmBlock arm_block{ArmBlock::NoLink}; // why it won't arm, while disarmed
+    float failsafe_s{};                   // seconds in failsafe so far
+    Mode mode{Mode::Acro};                // the mode flown (failsafe flies angle)
+    bool calibrated{};                    // the gyro's start-up calibration is done
+    bool imu_fault{};                     // the last sample had a NaN or an infinity in it
+    Vec3 gyro_bias_dps{};                 // measured by the calibration
+    Vec3 gyro_dps{};                      // calibrated and filtered: what the rate loop measures
+    Quat attitude{};                      // the estimate
+    AttitudeCommand command{};            // from the sticks (in failsafe: level, last throttle)
+    Vec3 rate_setpoint_dps{};
+    std::array<PidTerms, 3> pid{}; // roll, pitch, yaw
+    MotorOutputs motors{};
+};
+
+class FlightController {
+public:
+    FlightController() noexcept; // with the default Config
+    explicit FlightController(const Config& cfg) noexcept;
+
+    // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1, and all
+    // 0 while disarmed. A sample with a NaN or an infinity in it is a sensor fault, which the
+    // plan's failsafe table answers with motors off: it is skipped, so it can't poison the
+    // calibration, the filter or the estimate, and the motors get 0 for the step (so a sensor
+    // that keeps failing keeps them stopped). The radio side still runs, so the ARM switch and
+    // the failsafe timer work as usual.
+    MotorOutputs update(const ImuSample& imu, const RcInput& rc, float dt) noexcept;
+
+    [[nodiscard]] const State& state() const noexcept;
+
+    // The settings in use.
+    [[nodiscard]] const Config& config() const noexcept;
+
+    // Takes the rate loop's and the angle loop's settings and the gyro cut-off from `cfg`, in
+    // flight, for tuning: the controllers keep their state. The rest of `cfg` is ignored;
+    // the step, the calibration, the estimator and arming are set once, by the constructor.
+    void set_config(const Config& cfg) noexcept;
+
+private:
+    Vec3 update_gyro(const ImuSample& imu) noexcept;
+    void update_arming(const RcInput& rc, float dt) noexcept;
+    void update_estimate(Vec3 gyro_dps, Vec3 accel_g, float dt) noexcept;
+    void update_loops(const RcInput& rc, float dt) noexcept;
+    void stop_motors() noexcept;
+
+    Config cfg_;
+    State state_{};
+    GyroCalibrator calibrator_;
+    AttitudeEstimator estimator_;
+    Pt1Filter3 gyro_filter_;
+    RateController rates_;
+    Arming arming_;
+    float last_good_throttle_{}; // while the link was last up: failsafe flies on it
+};
+
+} // namespace fc

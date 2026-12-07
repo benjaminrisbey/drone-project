@@ -1,0 +1,229 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <fc/arming.hpp>
+
+#include <cmath>
+#include <string>
+
+// Roadmap A1.10: at least one test per transition in arming.hpp's table, every way arming must
+// *not* happen, and the reasons it gives.
+
+namespace {
+
+constexpr float kDt = 0.001F;
+
+fc::RcInput rc(bool arm, float throttle = 0.0F, bool link = true) {
+    fc::RcInput r;
+    r.arm_switch = arm;
+    r.throttle = throttle;
+    r.link_ok = link;
+    return r;
+}
+
+// Runs `seconds` of updates with the same input; returns the state at the end.
+fc::ArmState hold(fc::Arming& a, const fc::RcInput& in, float seconds, bool ready = true) {
+    const auto steps = std::lround(seconds / kDt);
+    for (long i = 0; i < steps; ++i) {
+        a.update(in, ready, kDt);
+    }
+    return a.state();
+}
+
+// An Arming that has seen the switch off and is now armed.
+fc::Arming armed() {
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    a.update(rc(true), true, kDt);
+    REQUIRE(a.state() == fc::ArmState::Armed);
+    return a;
+}
+
+} // namespace
+
+TEST_CASE("arming starts disarmed", "[arming]") {
+    const fc::Arming a;
+    CHECK(a.state() == fc::ArmState::Disarmed);
+}
+
+// ---------------------------------------------------------------------------
+// Disarmed -> Armed, and every way it must not happen
+// ---------------------------------------------------------------------------
+
+TEST_CASE("arming: ARM off, then on with the throttle down, arms", "[arming]") {
+    fc::Arming a;
+    CHECK(a.update(rc(false), true, kDt) == fc::ArmState::Disarmed);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: a switch already on at power-up never arms until it is cycled", "[arming]") {
+    fc::Arming a;
+    CHECK(hold(a, rc(true), 2.0F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: the throttle must be down", "[arming]") {
+    const float throttle = GENERATE(0.05F, 0.2F, 1.0F);
+    CAPTURE(throttle);
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    CHECK(hold(a, rc(true, throttle), 0.5F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
+}
+
+TEST_CASE("arming: lowering the throttle with ARM already on completes the arming", "[arming]") {
+    // The switch was seen off first, so it counts as cycled; the throttle was the only thing
+    // missing.
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    a.update(rc(true, 0.5F), true, kDt);
+    CHECK(a.update(rc(true, 0.0F), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: not while the gyro is calibrating", "[arming]") {
+    fc::Arming a;
+    a.update(rc(false), false, kDt);
+    CHECK(hold(a, rc(true), 0.5F, false) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::NotCalibrated);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: not without the link, and an OFF switch read without it isn't trusted",
+          "[arming]") {
+    fc::Arming a;
+    a.update(rc(false, 0.0F, false), true, kDt); // "off", but the receiver's values are stale
+    CHECK(a.blocked_by() == fc::ArmBlock::NoLink);
+    CHECK(a.update(rc(true, 0.0F, false), true, kDt) == fc::ArmState::Disarmed);
+    // Link back with the switch on: it was never seen off, so it still doesn't arm.
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+}
+
+TEST_CASE("arming: with everything ready and ARM off it says so", "[arming]") {
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchOff);
+}
+
+// ---------------------------------------------------------------------------
+// Armed -> Disarmed
+// ---------------------------------------------------------------------------
+
+TEST_CASE("arming: ARM off disarms at once, at any throttle", "[arming]") {
+    const float throttle = GENERATE(0.0F, 0.5F, 1.0F);
+    CAPTURE(throttle);
+    fc::Arming a = armed();
+    a.update(rc(true, throttle), true, kDt);
+    CHECK(a.update(rc(false, throttle), true, kDt) == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("arming: after a disarm the switch can arm again straight away", "[arming]") {
+    fc::Arming a = armed();
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: raising the throttle while armed stays armed", "[arming]") {
+    fc::Arming a = armed();
+    CHECK(hold(a, rc(true, 0.8F), 5.0F) == fc::ArmState::Armed);
+    CHECK(a.blocked_by() == fc::ArmBlock::None);
+}
+
+// ---------------------------------------------------------------------------
+// Armed -> Failsafe -> Armed or Disarmed
+// ---------------------------------------------------------------------------
+
+TEST_CASE("arming: losing the link while armed enters failsafe", "[arming]") {
+    fc::Arming a = armed();
+    CHECK(a.update(rc(true, 0.5F, false), true, kDt) == fc::ArmState::Failsafe);
+    CHECK(a.blocked_by() == fc::ArmBlock::None);
+}
+
+TEST_CASE("arming: losing the link while disarmed changes nothing", "[arming]") {
+    fc::Arming a;
+    CHECK(hold(a, rc(true, 0.0F, false), 2.0F) == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("arming: the link back within a second with ARM on resumes armed flight", "[arming]") {
+    fc::Arming a = armed();
+    hold(a, rc(true, 0.5F, false), 0.5F);
+    REQUIRE(a.state() == fc::ArmState::Failsafe);
+    CHECK(a.failsafe_time_s() > 0.4F);
+    CHECK(a.update(rc(true, 0.5F), true, kDt) == fc::ArmState::Armed);
+    CHECK(a.failsafe_time_s() == 0.0F);
+}
+
+TEST_CASE("arming: the link back with ARM off disarms, and arming again is allowed", "[arming]") {
+    fc::Arming a = armed();
+    hold(a, rc(true, 0.5F, false), 0.3F);
+    CHECK(a.update(rc(false), true, kDt) == fc::ArmState::Disarmed);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: failsafe cuts the motors after a second", "[arming]") {
+    fc::Arming a = armed();
+    CHECK(hold(a, rc(true, 0.5F, false), 0.99F) == fc::ArmState::Failsafe);
+    CHECK(hold(a, rc(true, 0.5F, false), 0.02F) == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("arming: the switch ignored during failsafe: OFF without the link doesn't disarm",
+          "[arming]") {
+    fc::Arming a = armed();
+    CHECK(a.update(rc(false, 0.0F, false), true, kDt) == fc::ArmState::Failsafe);
+}
+
+TEST_CASE("arming: after a failsafe timeout ARM must be cycled before arming again", "[arming]") {
+    fc::Arming a = armed();
+    hold(a, rc(true, 0.5F, false), 1.5F);
+    REQUIRE(a.state() == fc::ArmState::Disarmed);
+    // The link is back, ARM still on, throttle down: it must not re-arm by itself.
+    CHECK(hold(a, rc(true), 1.0F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: the link back after the hold time, ARM still on, stays disarmed", "[arming]") {
+    fc::Arming a = armed();
+    hold(a, rc(true, 0.5F, false), 1.05F);
+    CHECK(a.update(rc(true, 0.0F), true, kDt) == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("arming: the link back on the very step the hold runs out is too late", "[arming]") {
+    // Steps of 1/8 s add up exactly in binary, so the boundary is sharp: the step that enters
+    // failsafe counts no time, seven more make 0.875 s, and the link returns on the eighth, as the
+    // second runs out.
+    constexpr float kStep = 0.125F;
+    fc::Arming a = armed();
+    a.update(rc(true, 0.5F, false), true, kStep);
+    for (int i = 0; i < 7; ++i) {
+        a.update(rc(true, 0.5F, false), true, kStep);
+    }
+    REQUIRE(a.state() == fc::ArmState::Failsafe);
+    CHECK(a.update(rc(true, 0.0F), true, kStep) == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("arming: the failsafe hold time comes from the config", "[arming]") {
+    fc::Arming a({.throttle_low = 0.05F, .failsafe_hold_s = 0.2F});
+    a.update(rc(false), true, kDt);
+    a.update(rc(true), true, kDt);
+    CHECK(hold(a, rc(true, 0.5F, false), 0.19F) == fc::ArmState::Failsafe);
+    CHECK(hold(a, rc(true, 0.5F, false), 0.02F) == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("arming: the throttle limit comes from the config", "[arming]") {
+    fc::Arming a({.throttle_low = 0.2F, .failsafe_hold_s = 1.0F});
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true, 0.15F), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: every state and reason has a name", "[arming]") {
+    CHECK(std::string(fc::to_string(fc::ArmState::Disarmed)) == "disarmed");
+    CHECK(std::string(fc::to_string(fc::ArmState::Armed)) == "armed");
+    CHECK(std::string(fc::to_string(fc::ArmState::Failsafe)) == "FAILSAFE");
+    CHECK(std::string(fc::to_string(fc::ArmBlock::None)).empty());
+    CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::NoLink)).empty());
+    CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::SwitchNotCycled)).empty());
+}
