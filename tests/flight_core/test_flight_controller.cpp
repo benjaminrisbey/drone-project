@@ -99,6 +99,13 @@ TEST_CASE("flight controller: starts disarmed and uncalibrated, motors stopped",
     CHECK(stopped(ctrl.state().motors));
 }
 
+TEST_CASE("flight controller: before the first step it reports the radio's default mode, angle",
+          "[flight_controller]") {
+    const fc::FlightController ctrl;
+    CHECK(ctrl.state().mode == fc::Mode::Angle);
+    CHECK(ctrl.state().mode == fc::RcInput{}.mode);
+}
+
 TEST_CASE("flight controller: calibrates the gyro while still, then takes its bias off",
           "[flight_controller]") {
     fc::ImuSample imu = still();

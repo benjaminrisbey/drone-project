@@ -39,7 +39,7 @@ struct State {
     ArmState arm_state{ArmState::Disarmed};
     ArmBlock arm_block{ArmBlock::NoLink}; // why it won't arm, while disarmed
     float failsafe_s{};                   // seconds in failsafe so far
-    Mode mode{Mode::Acro};                // the mode flown (failsafe flies angle)
+    Mode mode{Mode::Angle};               // the mode flown (failsafe flies angle)
     bool calibrated{};                    // the gyro's start-up calibration is done
     bool imu_fault{};                     // the last sample had a NaN or an infinity in it
     Vec3 gyro_bias_dps{};                 // measured by the calibration

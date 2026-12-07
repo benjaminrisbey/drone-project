@@ -11,7 +11,7 @@ Vec3 rate_setpoint_dps(const RcInput& rc, Vec3 max_rate_dps) noexcept {
 
 RateController::RateController() noexcept : RateController(RateConfig{}) {}
 
-RateController::RateController(const RateConfig& cfg) noexcept : cfg_(cfg) {
+RateController::RateController(const RateConfig& cfg) noexcept {
     set_config(cfg);
 }
 
