@@ -41,12 +41,62 @@ jobs:
   # Each part adds its jobs here when it moves in, with `needs: changes` and
   # `if: needs.changes.outputs.<group> == 'true'`, and lists them under `needs` below.
 
+  cpp-lint:
+    name: C++ lint (clang-tidy)
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: sudo scripts/install-tools-ubuntu.sh cpp
+      - name: Configure
+        run: cmake --preset host-debug
+      - name: clang-tidy
+        run: scripts/run-clang-tidy.sh build/host-debug
+
+  host-linux:
+    name: Host build and tests (Linux, ${{ matrix.preset }})
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [host-debug, host-asan]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: sudo scripts/install-tools-ubuntu.sh cpp
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DDRONE_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+  host-windows:
+    name: Host build and tests (Windows, MSVC)
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up the MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        run: cmake --preset host-msvc -DDRONE_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build --preset host-msvc
+      - name: Test
+        run: ctest --preset host-msvc
+
   # The one check that branch protection requires. It passes when every job above passed or was
   # skipped because its part didn't change, so adding a job never means editing the settings.
   ci-ok:
     name: CI ok
     if: always()
-    needs: [changes, lint]
+    needs: [changes, lint, cpp-lint, host-linux, host-windows]
     runs-on: ubuntu-24.04
     steps:
       - name: Fail if any job failed or was cancelled
