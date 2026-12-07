@@ -4,15 +4,15 @@
 namespace fc {
 
 // Returns value limited to the range -1 to +1.
-float clamp_unit(float value);
+[[nodiscard]] float clamp_unit(float value) noexcept;
 
 // Returns the stick value with the deadband removed, still reaching +-1 at full stick.
-float apply_deadband(float value, float deadband);
+[[nodiscard]] float apply_deadband(float value, float deadband) noexcept;
 
 // Returns the stick value bent by expo (0: unchanged, 1: cubed).
-float apply_expo(float value, float expo);
+[[nodiscard]] float apply_expo(float value, float expo) noexcept;
 
 // Returns the command for a raw stick reading: clamped, then deadband, then expo.
-float stick_to_command(float raw, float deadband, float expo);
+[[nodiscard]] float stick_to_command(float raw, float deadband, float expo) noexcept;
 
 } // namespace fc
