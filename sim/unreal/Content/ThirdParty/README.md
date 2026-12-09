@@ -18,13 +18,13 @@ name or advertise a game: hence the level's name, Arena.
 2. Copy it in, as it is (nothing inside is changed), and check the copy:
 
    ```bash
-   python3 unreal/Scripts/third_party.py copy --fab-staging "<FabStaging folder>"
-   python3 unreal/Scripts/third_party.py check
+   python3 sim/unreal/Scripts/third_party.py copy --fab-staging "<FabStaging folder>"
+   python3 sim/unreal/Scripts/third_party.py check
    ```
 
 `check` compares the pack's folder here with `files.txt`, the list of every file the pack should
 have and its size; it looks at nothing else in this folder. After adding or updating a pack,
-`python3 unreal/Scripts/third_party.py list` writes the list again.
+`python3 sim/unreal/Scripts/third_party.py list` writes the list again.
 
 The pack's files still name each other by the folders they had in its own project
 (`/Game/ParagonProps/...`). `Config/DefaultEngine.ini`'s `[CoreRedirects]` sends those names here, so

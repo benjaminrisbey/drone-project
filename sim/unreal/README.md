@@ -12,6 +12,8 @@ and the Boxer flies it as a joystick over USB or Bluetooth. Automation tests che
 build of our libraries flies exactly as CMake's does, and that the game shows what they compute.
 The screen shows only what the pilot needs, and there are no menus or settings.
 
+New here? [SETUP.md](SETUP.md) goes from a fresh install to flying, step by step.
+
 ## Install the engine
 
 We all use **Unreal Engine 5.9**: the preview for now, then 5.9.0 once it's out, all moving at
