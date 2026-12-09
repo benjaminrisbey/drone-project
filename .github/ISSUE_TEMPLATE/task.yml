@@ -24,9 +24,10 @@ body:
       label: Area
       options:
         - flight_core (stabilisation, mixer, filters)
-        - sim (physics and raylib window)
+        - protocols (CRSF, DShot, MSP)
+        - sim (physics, the raylib window, Unreal)
         - firmware (drivers, board support)
-        - configurator (settings website, models)
+        - configurator (the settings page)
         - docs (wiki)
         - tools / CI
         - hardware

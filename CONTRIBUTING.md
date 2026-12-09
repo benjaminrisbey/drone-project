@@ -72,9 +72,12 @@ Examples: `feat(flight_core): add the angle-mode controller`,
 ## Code style
 
 - **Formatting is automatic.** clang-format 21 runs on every commit (and on save in VS Code). Don't
-  hand-format. The settings page is TypeScript, formatted by Prettier: `npm run format` in
-  `configurator/`. Its own rules are on the wiki's
-  [settings page](docs/configurator/index.md#changing-it) page.
+  hand-format. VS Code formats through clangd, so it needs clangd 21 to agree with the commit
+  hook: `nix develop` has it, and on Ubuntu or in the dev container it's `clangd-21` from
+  [apt.llvm.org](https://apt.llvm.org). The one the extension offers to download is the newest,
+  which can format differently; the commit hook then puts it right. The settings page is
+  TypeScript, formatted by Prettier: `npm run format` in `configurator/`. Its own rules are on the
+  wiki's [settings page](docs/configurator/index.md#changing-it) page.
 - **clang-tidy** checks C++ in CI, with every finding treated as an error. If a check is wrong for
   us, turn it off in `.clang-tidy` with a comment saying why. It checks the code that builds on
   the PC: `flight_core/`, `protocols/`, `firmware/core/`, `sim/core/`, `sim/raylib/` and the

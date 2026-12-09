@@ -25,7 +25,7 @@ body:
       options:
         - Unit tests
         - Simulator
-        - Settings website (configurator)
+        - Settings page (configurator)
         - Bench (props off)
         - Rig
         - Flight

@@ -1,5 +1,6 @@
-# Opens pull requests when the GitHub Actions we use have new versions. Each part adds its own
-# package ecosystem here when it moves in (npm for the configurator).
+# Opens pull requests when the GitHub Actions we use, or the settings page's npm packages, have
+# new versions: one pull request a month for each, with every update in it. Each part adds its
+# own package ecosystem here when it moves in.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,3 +12,15 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+
+  # The prefix makes the pull request's title "build(configurator): bump ...", which the
+  # Conventional title check accepts.
+  - package-ecosystem: npm
+    directory: /configurator
+    schedule:
+      interval: monthly
+    groups:
+      npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: build(configurator)

@@ -1,5 +1,5 @@
 // Dev container for building the firmware, running the tests and linting.
-// The simulator and flashing run natively instead: see docs/development/setup.md.
+// The simulator and flashing run natively instead: see "Getting set up" in README.md.
 {
   "name": "drone-project",
   "build": {
@@ -17,7 +17,6 @@
         "ms-vscode.cmake-tools",
         "ms-vscode.cpptools",
         "marus25.cortex-debug",
-        "myriad-dreamin.tinymist",
         "esbenp.prettier-vscode",
         "EditorConfig.EditorConfig"
       ]
