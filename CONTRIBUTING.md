@@ -106,8 +106,9 @@ Examples: `feat(flight_core): add the angle-mode controller`,
 The wiki is the Markdown in `docs/`. To add a page, write a `.md` file there; that's all. A folder
 is a section of the sidebar, and its `index.md` is the section's own page. Pages are in
 alphabetical order, and each page's title is its first `# heading`. Preview with `zensical serve`
-(see the [README](README.md#the-wiki)); CI checks the links between the wiki's pages. Nothing
-checks the links in this file or the READMEs.
+(see the [README](README.md#the-wiki)); CI checks the links between the wiki's pages. One of the
+commit hooks, `scripts/check-links.py`, checks the rest: the links in this file and the READMEs,
+and the wiki's links to files in this repository. Nothing checks links to other websites.
 
 Keep it short, or nobody reads it:
 

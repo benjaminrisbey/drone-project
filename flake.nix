@@ -42,6 +42,9 @@
 
             # The settings page (configurator/): Node and npm
             nodejs_24
+
+            # The scripts written in Python (scripts/): they use only what comes with it
+            python3
           ];
 
           # Libraries CMake finds instead of downloading (see cmake/Dependencies.cmake).
