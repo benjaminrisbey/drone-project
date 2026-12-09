@@ -1,0 +1,31 @@
+# TBS Lucid H7 flight controller (STM32H743, Cortex-M7F, 2 MiB flash, 1 MiB RAM). Ours is a v2
+# board with two MPU6000 IMUs (SPI1 and SPI4). Debugged over its SWD pads (3V3, DIO, CLK, GND)
+# with the Nucleo's ST-Link. LEDs on PE3 (blue) and PE4 (green), both lit when the pin is low.
+#
+# Not built yet: the STM32H7's drivers (firmware/chip/stm32h7/) and this board's clock set-up and
+# motor outputs are still to be written. The plan is on the wiki, docs/firmware/5-lucid-h7.md.
+
+set(BOARD_NAME "TBS Lucid H7")
+
+set(BOARD_MCU_FAMILY h7) # selects cmsis_device_h7 in cmake/Dependencies.cmake
+set(BOARD_MCU_DEFINE STM32H743xx)
+set(BOARD_CPU_FLAGS -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard)
+
+set(BOARD_STARTUP_FILE startup_stm32h743xx.s)
+set(BOARD_SYSTEM_FILE system_stm32h7xx.c)
+set(BOARD_LINKER_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/stm32h743.ld")
+
+# The Lucid has an 8 MHz crystal on the HSE input (Betaflight's default, ArduPilot's OSCILLATOR_HZ).
+set(BOARD_HSE_VALUE 8000000U)
+
+# Makes ST's start-up code (ExitRun0Mode in system_stm32h7xx.c) choose the LDO power supply and
+# wait for it before it copies .data: the H743 doesn't allow writes to RAM until that is done.
+set(BOARD_DEFINES USE_PWR_LDO_SUPPLY)
+
+# ST-Link plus the dual-bank STM32H7 target, so OpenOCD can reach the settings' sector in flash
+# bank 2. A file of our own, because the flash target passes this value to a single `-f`.
+set(BOARD_OPENOCD_CONFIG "${CMAKE_CURRENT_LIST_DIR}/openocd.cfg")
+
+# The chip family's drivers (firmware/chip/<BOARD_CHIP>/). BOARD_SOURCES (board.cpp, motors.cpp)
+# joins this when those files exist.
+set(BOARD_CHIP stm32h7)

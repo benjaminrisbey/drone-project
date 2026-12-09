@@ -1,0 +1,109 @@
+// The firmware's side of the settings link (docs/firmware/3-settings-link.md): it answers the
+// settings page's requests, one MSP packet in, one packet out.
+//
+// It knows nothing about the serial port or the flash: the firmware feeds it bytes, sends what it
+// returns, and does what it asks through SettingsHost. So the unit tests can run it against the
+// same example packets the settings page's tests use (firmware/tests/settings_link/packets.txt).
+#pragma once
+
+#include "fw/fault_report.hpp"
+#include "fw/live_data.hpp"
+
+#include <fc/flight_controller.hpp>
+#include <proto/msp.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace fw {
+
+inline constexpr std::uint8_t kSettingsListVersion = 1;
+
+inline constexpr std::uint16_t kMsgHello = 0x5000;
+inline constexpr std::uint16_t kMsgLive = 0x5001;
+inline constexpr std::uint16_t kMsgFault = 0x5002;
+inline constexpr std::uint16_t kMsgSetting = 0x5010;
+inline constexpr std::uint16_t kMsgSet = 0x5011;
+inline constexpr std::uint16_t kMsgSave = 0x5012;
+inline constexpr std::uint16_t kMsgReset = 0x5013;
+inline constexpr std::uint16_t kMsgMotors = 0x5020;
+
+// What the settings link needs from the rest of the firmware.
+class SettingsHost {
+public:
+    SettingsHost(const SettingsHost&) = delete;
+    SettingsHost& operator=(const SettingsHost&) = delete;
+    SettingsHost(SettingsHost&&) = delete;
+    SettingsHost& operator=(SettingsHost&&) = delete;
+
+    // SET, SAVE, RESET and MOTORS are refused unless this is true: disarmed, and not in failsafe.
+    [[nodiscard]] virtual bool changes_allowed() const = 0;
+    // The settings in use.
+    [[nodiscard]] virtual const fc::Config& config() const = 0;
+    // Use these settings from now on.
+    virtual void apply(const fc::Config& cfg) = 0;
+    // Keep these settings over a restart. Returns false if storing them failed.
+    virtual bool save(const fc::Config& cfg) = 0;
+    // A sample of live data. `unsaved` is filled in by the link itself.
+    [[nodiscard]] virtual LiveData live() const = 0;
+    // What the fault handler wrote down before the restart that began this run, if the run before
+    // ended in a fault.
+    [[nodiscard]] virtual std::optional<FaultReport> fault() const = 0;
+    // The motor test: spin the motors at these values (0 .. 1 each, in motor order) for a moment
+    // (fw::MotorTest). Returns the values it will use. Only asked while changes_allowed().
+    virtual std::array<float, 4> test_motors(const std::array<float, 4>& values) = 0;
+
+protected:
+    // Not virtual, and not public: a host is never deleted through a SettingsHost*, and a virtual
+    // destructor would pull operator delete, and with it the heap, into the firmware.
+    SettingsHost() = default;
+    ~SettingsHost() = default;
+};
+
+class SettingsLink {
+public:
+    // `saved` is what is in flash now (or the defaults, if nothing is), so the link knows whether
+    // the settings in use have been changed since.
+    SettingsLink(SettingsHost& host, std::string_view firmware_version, std::string_view board_name,
+                 const fc::Config& saved) noexcept;
+
+    // Feeds in one byte from the serial port. When it completes a request, writes the answer
+    // into `out` and returns its size; otherwise returns 0. `out` should hold
+    // proto::kMspMaxPacket bytes.
+    std::size_t on_byte(std::uint8_t byte, std::span<std::uint8_t> out) noexcept;
+
+    // Answers one request (a packet that isn't a request gets no answer: returns 0).
+    std::size_t handle(const proto::MspPacket& request, std::span<std::uint8_t> out) noexcept;
+
+    // True if the settings in use differ from the saved ones.
+    [[nodiscard]] bool unsaved() const noexcept;
+
+    // Requests answered since start-up, so the firmware can tell a tool is talking.
+    [[nodiscard]] std::uint32_t requests() const noexcept {
+        return requests_;
+    }
+
+private:
+    // Each returns false to refuse.
+    bool hello(proto::ByteWriter& reply) const noexcept;
+    bool live(proto::ByteWriter& reply) const noexcept;
+    bool fault(proto::ByteWriter& reply) const noexcept;
+    bool setting(proto::ByteReader& request, proto::ByteWriter& reply) const noexcept;
+    bool set(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
+    bool save() noexcept;
+    bool reset() noexcept;
+    bool motors(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
+
+    SettingsHost& host_;
+    std::string_view firmware_version_;
+    std::string_view board_name_;
+    fc::Config saved_;
+    proto::MspParser parser_;
+    std::uint32_t requests_{};
+};
+
+} // namespace fw

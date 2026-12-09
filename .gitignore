@@ -4,9 +4,13 @@
 CMakeUserPresets.json
 compile_commands.json
 
-# The built wiki (zensical build), and PDFs from the old Typst documents
+# The wiki as built before it moved into build/site/, and PDFs from the old Typst documents
 /site/
 /docs/*.pdf
+
+# The settings page (configurator/): downloaded packages and the built page
+node_modules/
+/configurator/dist/
 
 # Editors and tools
 .cache/
@@ -17,6 +21,8 @@ compile_commands.json
 !.vscode/extensions.json
 !.vscode/launch.json
 !.vscode/settings.json
+# Claude Code's lock file (.claude/launch.json, the preview servers, stays in git)
+.claude/scheduled_tasks.lock
 
 # Nix
 /result

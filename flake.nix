@@ -31,10 +31,22 @@
             # version 21 on every platform so everyone's tools agree with CI.
             llvmPackages_21.clang-tools
             pre-commit
+
+            # The firmware: the Arm compiler (scripts/install-tools-ubuntu.sh pins the same
+            # release), and OpenOCD to flash the board
+            gcc-arm-embedded
+            openocd
+
+            # The wiki (docs/)
+            zensical
+
+            # The settings page (configurator/): Node and npm
+            nodejs_24
           ];
 
           # Libraries CMake finds instead of downloading (see cmake/Dependencies.cmake).
           buildInputs = with pkgs; [
+            raylib
             catch2_3
           ];
         };

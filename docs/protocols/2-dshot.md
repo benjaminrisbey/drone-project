@@ -1,0 +1,114 @@
+# DShot, to the ESC
+
+The ESC (electronic speed controller) turns each motor at the speed the flight controller asks
+for, and DShot is how it asks: a digital frame on each motor's signal wire, once a control step,
+so 1000 times a second.
+
+Older ESCs read a pulse whose length was the throttle, 1000 to 2000 µs ("PWM"). Each measured it
+a little differently, so each had to be calibrated. A DShot frame is a number with a checksum:
+the ESC reads exactly what was sent, and throws away a frame that arrives damaged.
+
+## A frame
+
+16 bits, the most significant first:
+
+| Bits | What |
+|---|---|
+| 15 to 5 | The value, 0 to 2047 |
+| 4 | Asks the ESC to report back on its telemetry wire. Always 0 from us |
+| 3 to 0 | The checksum: bits 15 to 4 in three 4-bit pieces, XORed together |
+
+| Value | Means |
+|---|---|
+| 0 | Stop |
+| 1 to 47 | Commands to the ESC, such as beeps and spin direction. We never send them |
+| 48 to 2047 | Throttle, from the lowest to flat out |
+
+A value of 1046, worked through:
+
+```text
+1046 in 11 bits              100 0001 0110
+and the telemetry bit, 0     1000 0010 1100       = 0x82C
+the checksum                 0x8 ^ 0x2 ^ 0xC      = 0x6
+the frame                    1000 0010 1100 0110  = 0x82C6
+```
+
+`dshot_throttle()` turns the flight controller's command for a motor, 0 to 1, into a value: 0
+stops the motor, and anything above 0 is spread over 48 to 2047, so 0.5 is 1048.
+`dshot_frame()` then adds the telemetry bit and the checksum.
+
+## Bits as pulses
+
+Every bit has a slot of the same length, and starts it high. How long it stays high says which
+bit it is:
+
+| | DShot600 | DShot300 |
+|---|---|---|
+| Bits a second | 600 000 | 300 000 |
+| A slot | 1.67 µs | 3.33 µs |
+| A 1: high for 3/4 of the slot | 1.25 µs | 2.5 µs |
+| A 0: high for 3/8 of it | 0.625 µs | 1.25 µs |
+| A frame's 16 bits | 26.7 µs | 53.3 µs |
+
+Both boards use DShot600, as Betaflight does on our ESC (`kMotorProtocol` in each board's
+`board.hpp`). DShot300 is the same at half the speed.
+
+A timer makes the pulses. In PWM mode its output goes high at the start of each period and low
+when the count reaches a compare value, so one period is one slot, and the compare value is that
+bit's pulse. `dshot_timing()` works the counts out from the timer's clock, rounding down:
+
+| Timer clock | Speed | A slot | A 1 | A 0 |
+|---|---|---|---|---|
+| 100 MHz (the Nucleo) | DShot600 | 166 counts | 124 | 62 |
+| 100 MHz (the Nucleo) | DShot300 | 333 | 249 | 124 |
+| 200 MHz (the Lucid H7 at 400 MHz) | DShot600 | 333 | 249 | 124 |
+
+A frame needs a new compare value every slot, every 1.67 µs. That's too fast for code, so the
+DMA writes them, from a buffer of pulse widths that `dshot_pulses()` fills.
+
+## Four motors at once
+
+On the Nucleo one timer drives all four motors, a channel each. At the end of each slot the
+timer's DMA burst writes all four channels' next widths, so the buffer holds the four motors'
+widths for slot 0, then for slot 1, and so on: slot k of motor m is `buffer[k * 4 + m]`.
+`dshot_pulses()` writes one motor's frame into every fourth place, its `stride`:
+
+```cpp
+for (std::size_t m = 0; m < 4; ++m) {
+    const std::uint16_t frame = proto::dshot_frame(proto::dshot_throttle(commands[m]));
+    (void)proto::dshot_pulses<std::uint32_t>(frame, timing, std::span{buffer}.subspan(m), 4);
+}
+```
+
+Two slots of 0 follow the 16, and hold the lines low until the next frame. The timer and the DMA
+are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first is
+in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
+Lucid H7 needs two timers, two motors each ([the plan](../firmware/5-lucid-h7.md)).
+
+## Never 0 while armed
+
+While armed, the mixer keeps every motor at least at the idle, `motor_idle`
+([Arming](../flight-controller/4-arming-and-failsafe.md#arming)). Its default, 0.055, goes out as
+158, the same value Betaflight sends at its default idle. So the motors keep turning with the
+throttle down, and a correction never has to start a stopped motor in flight. A 0, and so a stop
+frame, goes out only while disarmed, and for a step whose IMU reading was bad
+([A bad sensor reading](../flight-controller/4-arming-and-failsafe.md#a-bad-sensor-reading)).
+
+## Not done yet
+
+- **Bidirectional DShot.** The ESC can answer every frame on the same wire with its motor's
+  speed, which an RPM filter uses to take motor noise out of the gyro. It needs the signal and
+  the checksum inverted, and the pin turned round after each frame to hear the answer.
+- **Commands,** the values 1 to 47. Which way each motor spins is set in the ESC's own
+  settings instead.
+
+## Worth knowing
+
+- **Anything that isn't above 0 stops the motor,** NaN included, so a fault can't spin one.
+- **48 is the lowest throttle.** Whether a motor turns at all that low depends on the ESC, which
+  is why the idle sits above it.
+- **The ESC sees stop frames from the first step,** because every command is 0 while disarmed.
+  An ESC won't turn a motor until it has had a steady run of them.
+- **One frame per step.** If the last frame is still going out, the new one is skipped and
+  counted (`Motors::skipped()`). A DShot600 frame takes under 40 µs, so in a 1 ms step it
+  shouldn't happen.

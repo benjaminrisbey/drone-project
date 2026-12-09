@@ -21,7 +21,7 @@ Checks: >
   -readability-magic-numbers,
   -readability-uppercase-literal-suffix
 
-HeaderFilterRegex: '.*/(flight_core|sim)/.*'
+HeaderFilterRegex: '.*/(flight_core|protocols|firmware/core|sim)/.*'
 
 CheckOptions:
   # Naming: see CONTRIBUTING.md.

@@ -1,0 +1,95 @@
+#include <fw/imu_convert.hpp>
+#include <fw/link_watchdog.hpp>
+#include <fw/rc_mapping.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <array>
+#include <cstdint>
+
+using Catch::Matchers::WithinAbs;
+
+TEST_CASE("Channel microseconds map onto -1 .. +1") {
+    CHECK(fw::channel_to_unit(1000) == -1.0F);
+    CHECK(fw::channel_to_unit(1500) == 0.0F);
+    CHECK(fw::channel_to_unit(2000) == 1.0F);
+    CHECK(fw::channel_to_unit(988) == -1.0F);
+    CHECK(fw::channel_to_unit(2012) == 1.0F);
+}
+
+TEST_CASE("Sticks, throttle and switches come from AETR channels") {
+    // Roll full right, pitch centred, throttle low, yaw full left, ARM on, mode low (acro).
+    const std::array<std::uint16_t, 8> ch{2000, 1500, 1000, 1000, 2000, 1000, 1500, 1500};
+    const auto rc = fw::rc_from_channels(ch, true);
+    CHECK(rc.roll == 1.0F);
+    CHECK(rc.pitch == 0.0F);
+    CHECK(rc.yaw == -1.0F);
+    CHECK(rc.throttle == 0.0F);
+    CHECK(rc.arm_switch);
+    CHECK(rc.mode == fc::Mode::Acro);
+    CHECK_FALSE(rc.rth_switch);
+    CHECK(rc.link_ok);
+}
+
+TEST_CASE("The mode switch's middle is angle, and its top adds RTH") {
+    std::array<std::uint16_t, 6> ch{1500, 1500, 1500, 1500, 1000, 1500};
+    auto rc = fw::rc_from_channels(ch, true);
+    CHECK(rc.mode == fc::Mode::Angle);
+    CHECK_FALSE(rc.rth_switch);
+    CHECK_FALSE(rc.arm_switch);
+    CHECK_THAT(rc.throttle, WithinAbs(0.5, 1e-6));
+    ch[5] = 2000;
+    rc = fw::rc_from_channels(ch, true);
+    CHECK(rc.mode == fc::Mode::Angle);
+    CHECK(rc.rth_switch);
+}
+
+TEST_CASE("Missing channels are safe: throttle low, ARM off") {
+    const auto rc = fw::rc_from_channels({}, false);
+    CHECK(rc.throttle == 0.0F);
+    CHECK_FALSE(rc.arm_switch);
+    CHECK_FALSE(rc.link_ok);
+}
+
+TEST_CASE("The link watchdog times out after 250 ms, across the counter's wrap too") {
+    fw::LinkWatchdog dog;
+    CHECK_FALSE(dog.link_ok(0));
+    dog.frame(0xFFFFFF00U);
+    CHECK(dog.link_ok(0xFFFFFF00U + 249U));
+    CHECK_FALSE(dog.link_ok(0xFFFFFF00U + 250U));
+}
+
+TEST_CASE("A chip flat and face up, at rest, reads (0, 0, -1) g in body axes") {
+    fw::ImuRaw raw;
+    raw.accel = {0, 0, 2048}; // +1 g on the chip's Z, which points up
+    const auto s = fw::imu_sample(raw, fw::kGyroCountsPerDps2000, fw::kAccelCountsPerG16,
+                                  fw::kChipFlatXForward, 7);
+    CHECK(s.accel_g.x == 0.0F);
+    CHECK(s.accel_g.y == 0.0F);
+    CHECK(s.accel_g.z == -1.0F);
+    CHECK(s.t_us == 7);
+}
+
+TEST_CASE("Gyro counts become degrees a second in body axes") {
+    fw::ImuRaw raw;
+    raw.gyro = {164, 328, -164}; // chip X +10, Y +20, Z -10 deg/s
+    const auto s = fw::imu_sample(raw, fw::kGyroCountsPerDps2000, fw::kAccelCountsPerG16,
+                                  fw::kChipFlatXForward, 0);
+    CHECK_THAT(s.gyro_dps.x, WithinAbs(10.0, 1e-4));
+    CHECK_THAT(s.gyro_dps.y, WithinAbs(-20.0, 1e-4));
+    CHECK_THAT(s.gyro_dps.z, WithinAbs(10.0, 1e-4));
+}
+
+TEST_CASE("An axis map can swap axes") {
+    const fw::AxisMap yaw90{.from = {1, 0, 2}, .sign = {1, -1, 1}};
+    const auto v = fw::to_body({1.0F, 2.0F, 3.0F}, yaw90);
+    CHECK(v.x == 2.0F);
+    CHECK(v.y == -1.0F);
+    CHECK(v.z == 3.0F);
+}
+
+TEST_CASE("Big-endian bytes make a signed 16-bit number") {
+    CHECK(fw::be_i16(0x12, 0x34) == 0x1234);
+    CHECK(fw::be_i16(0xFF, 0xFE) == -2);
+}

@@ -1,0 +1,167 @@
+# The settings link
+
+How the settings page and the firmware talk over USB, agreed on 8 December 2026.
+[The settings page](../configurator/index.md) speaks it on one end and the firmware on the
+other (`firmware/core/`: `settings_link.hpp` answers the messages, `settings.hpp` is the list of
+settings).
+
+They use MSP, the packet format Betaflight uses with its app, with messages of our own. MSP
+brings a checksum the firmware needs anyway (the radio's CRSF protocol uses the same one), and
+text for the goggles' screen would be MSP too.
+
+## Packets
+
+Every message is one packet of MSP version 2:
+
+| Part | Bytes | Value |
+|---|---|---|
+| Start | 2 | `$X` |
+| Direction | 1 | `<` a request, `>` its reply, `!` a refusal |
+| Flag | 1 | 0 |
+| Message | 2 | Its number |
+| Size | 2 | How many bytes of data follow, at most 128 |
+| Data | size | The message's fields |
+| Checksum | 1 | CRC-8/DVB-S2 (polynomial `0xD5`, starting at 0) over the flag, message, size and data |
+
+- Numbers are little-endian, and `f32` is a 32-bit float.
+- Text is a length byte, then that many ASCII characters.
+- Asking who's there is `24 58 3C 00 00 50 00 00 7D`.
+- A packet with a wrong checksum, or a size over 128, is dropped.
+- How the code writes and reads them: [MSP, with the settings page](../protocols/3-msp.md).
+
+## Rules
+
+- **The page asks and the firmware answers**, one request at a time. The answer carries the
+  same message number: a reply, or a refusal with no data when the firmware doesn't know the
+  message, can't use the value, or won't do it now.
+- **No answer in 250 ms** and the page asks once more, then counts the link as broken. Saving
+  may take 3 s.
+- **Every request is safe to send twice.** A message sets a value; it never adds to one.
+- **HELLO first.** The page stops if that's refused or the version isn't one it knows.
+- **Changes are in memory until saved.** A changed setting takes effect at once, and is kept
+  over a restart only after SAVE.
+- **Nothing changes unless disarmed.** SET, SAVE, RESET and MOTORS are refused while armed or
+  in failsafe.
+- **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
+  whatever the page does.
+- **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
+  it while a motor should turn, and a page that stops asking stops the motors.
+
+## Messages
+
+Our numbers start at `0x5000`, which neither Betaflight nor INAV uses, so their tools can't
+mistake our firmware for theirs.
+
+| Number | Name | Request | Reply |
+|---|---|---|---|
+| `0x5000` | HELLO | nothing | `u8` version of this list (1), `u16` how many settings, the firmware's version as text, the board's name as text |
+| `0x5001` | LIVE | nothing | One sample of [live data](#live-data) |
+| `0x5002` | FAULT | nothing | `u8` 1 if the run before this start ended in a [fault](#faults), else 0; then seven `u32`: PC, LR, xPSR, CFSR, HFSR, MMFAR, BFAR, as the fault handler read them (all 0 after no fault) |
+| `0x5010` | SETTING | `u16` which setting, from 0 | `u16` which setting, `f32` value, `f32` lowest, `f32` highest, `f32` default, its name as text, its unit as text |
+| `0x5011` | SET | `u16` which setting, `f32` value | `u16` which setting, `f32` the value kept: one outside the limits is moved to the nearest limit |
+| `0x5012` | SAVE | nothing | nothing, once the settings are stored |
+| `0x5013` | RESET | nothing | nothing: every setting is back at its default, in memory |
+| `0x5020` | MOTORS | 4 × `u16` motors 1 to 4, in 0.1 % | 4 × `u16` the values used: one over 15.0 % is held at 15.0 %. See [the motor test](#the-motor-test) |
+
+The firmware lists the settings it has, so the page keeps no list of its own: a new setting in
+the firmware shows up on the page. The names are `fc::Config`'s, such as `rates.roll.kp`
+([Settings](../flight-controller/3-settings.md)). Every setting is a number.
+
+A reply about a setting starts with the setting's number, so a reply that arrives late can't be
+taken for the next setting's.
+
+## Live data
+
+LIVE's reply, field after field. Angles and rates have the signs on
+[Frames, units and signs](../flight-controller/1-conventions.md).
+
+| Field | Type | Unit |
+|---|---|---|
+| Time since start | `u32` | ms |
+| State | `u8` | 0 disarmed, 1 armed, 2 failsafe |
+| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking |
+| Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved |
+| Roll, pitch, yaw | 3 × `i16` | 0.1° |
+| Gyro roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
+| Rate target roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
+| Motors 1 to 4 | 4 × `u16` | 0.1 % |
+| Battery | `u16` | mV |
+| Slowest step | `u16` | µs |
+| Missed steps | `u16` | steps |
+| Channel count | `u8` | how many follow |
+| Channels | count × `u16` | µs, channel 1 first, as the radio sent them |
+
+A field the board can't measure yet is 0. Slowest step and missed steps count from start-up and
+stop at 65 535.
+
+The time since start goes back only when the firmware has restarted. The page takes that as a
+restart and closes the link, because the settings may be the saved ones again.
+
+## Faults
+
+When the program crashes, its fault handler stops the motors, writes down what the chip says
+went wrong, and restarts the program ([When the program crashes](index.md#when-the-program-crashes)).
+FAULT's reply is what it wrote down, as the chip's registers held it:
+
+| Register | What it holds |
+|---|---|
+| PC | The address of the instruction that faulted. `arm-none-eabi-addr2line -e drone_firmware.elf 0x08001234` names its line |
+| LR | Where the function that faulted would have returned to: an address in its caller |
+| xPSR | What was running, in its lowest 9 bits: 0 the main loop, 15 the millisecond tick, 16 + n the chip's interrupt n |
+| CFSR | What went wrong: a bit for each kind of fault, below |
+| HFSR | Bit 30, FORCED: a fault of another kind was passed on to the hard fault handler. All of ours are, because the other fault handlers aren't switched on |
+| MMFAR, BFAR | The address it tried to reach, if CFSR's bit 7 (for MMFAR) or bit 15 (for BFAR) is set. Otherwise they hold nothing useful. On a Cortex-M4 they are one register |
+
+CFSR's bits, from Arm's *Cortex-M4 Devices Generic User Guide* (section 4.3.10):
+
+| Bit | Name | What happened |
+|---|---|---|
+| 0 | IACCVIOL | An instruction was fetched from an address that can't hold code |
+| 1 | DACCVIOL | A read or write that the memory protection forbids |
+| 3 | MUNSTKERR | Restoring the registers at the end of an exception broke the memory protection |
+| 4 | MSTKERR | Saving the registers for an exception broke the memory protection: the stack has probably overflowed |
+| 5 | MLSPERR | Saving the floating-point registers for an exception broke the memory protection (that save is put off until the handler's first floating-point instruction) |
+| 8 | IBUSERR | An instruction was fetched from an address with nothing there |
+| 9 | PRECISERR | A read or write of an address with nothing there. PC is the instruction, BFAR the address |
+| 10 | IMPRECISERR | A write to an address with nothing there, noticed late: PC is a little past the instruction |
+| 11 | UNSTKERR | Restoring the registers at the end of an exception failed |
+| 12 | STKERR | Saving the registers for an exception failed: the stack has probably overflowed |
+| 13 | LSPERR | Saving the floating-point registers for an exception failed (that save is put off until the handler's first floating-point instruction) |
+| 16 | UNDEFINSTR | An instruction the chip doesn't have |
+| 17 | INVSTATE | A jump to an address without its lowest bit set: usually a broken function pointer |
+| 18 | INVPC | A return from an exception went wrong |
+| 19 | NOCP | A floating-point instruction with the floating-point unit off |
+| 24 | UNALIGNED | A read or write at an address that isn't a multiple of its size, by an instruction that can't (such as LDRD) |
+| 25 | DIVBYZERO | A division by zero, if the chip is set to trap them. Ours isn't: it gives 0 |
+
+## The motor test
+
+MOTORS spins the motors a little with the quad disarmed, to check each motor's place and
+direction with the propellers off (roadmap A3 and A4.2). The settings page's motor test sends
+it.
+
+- **Each request holds its values for 0.5 s.** The page sends it again every 0.1 s while a
+  motor should turn, so a page that is closed, crashes or loses its cable stops the motors
+  within half a second.
+- **A value over 15.0 % is held at 15.0 %:** enough to see which way a motor turns, and well
+  under what lifts the quad if a propeller was left on.
+- **Disarmed only.** It's refused while armed or in failsafe, and ends if the quad arms. (It
+  can't arm meanwhile anyway: a tool is talking.)
+- **SAVE ends it** before it erases the flash, because the program stops for the erase.
+- **LIVE's motors are what the motors are sent,** test or not.
+
+## Where it runs
+
+- **Nucleo:** the board's own USB cable, which carries a serial port at 115 200 baud (the
+  chip's USART2).
+- **Flight controller:** its USB port.
+
+## Testing both sides
+
+The page's tests and the firmware's tests check the same example packets, in
+`firmware/tests/settings_link/packets.txt`. A mistake both sides share would pass any test
+where one side only talks to itself, and fixed packets catch it.
+
+`scripts/check-settings-link.sh` goes further, with no board: it builds the firmware's link into
+a small program for the PC and runs the settings page's own code against it. CI runs it
+whenever either side changes, so a change that only one side got doesn't get merged.

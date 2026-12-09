@@ -1,0 +1,38 @@
+# Pushing a tag like v0.3.0 runs the tests, builds the firmware and attaches it to a GitHub
+# release. Only firmware from a release goes on a quad with its props on (CONTRIBUTING.md, Safety).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release the firmware
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: sudo scripts/install-tools-ubuntu.sh cpp firmware
+      - name: Run the tests
+        run: |
+          cmake --preset host-release -DDRONE_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset host-release
+          ctest --preset host-release
+      - name: Build the firmware
+        run: |
+          cmake --preset firmware-nucleo-release -DDRONE_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset firmware-nucleo-release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          out=build/firmware-nucleo-release/firmware
+          for ext in elf bin hex; do
+            cp "$out/drone_firmware.$ext" "drone_firmware-nucleo_f411re-$TAG.$ext"
+          done
+          gh release create "$TAG" --verify-tag --generate-notes drone_firmware-nucleo_f411re-"$TAG".*

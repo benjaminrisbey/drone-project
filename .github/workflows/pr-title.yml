@@ -21,9 +21,9 @@ jobs:
         with:
           scopes: |
             flight_core
+            protocols
             sim
             firmware
-            tests
             configurator
             docs
             tools

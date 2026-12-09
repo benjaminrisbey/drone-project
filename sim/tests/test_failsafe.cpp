@@ -1,0 +1,142 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <fc/arming.hpp>
+#include <fc/math.hpp>
+#include <fc/quaternion.hpp>
+
+#include "flight_helpers.hpp"
+#include <sim/simulation.hpp>
+
+// Arming and failsafe, flown in the whole simulation: the motors only spin on purpose, and they
+// stop when the radio link is lost.
+
+namespace {
+
+bool motors_off(const sim::SimState& s) {
+    for (const float m : s.controller.state().motors.m) {
+        if (m != 0.0F) {
+            return false;
+        }
+    }
+    return true;
+}
+
+float tilt_deg(const sim::SimState& s) {
+    return fc::rad_to_deg(fc::tilt_rad(s.quad.state().attitude));
+}
+
+} // namespace
+
+TEST_CASE("failsafe: with ARM on from power-up the motors never start", "[failsafe]") {
+    sim::SimState s;
+    fc::RcInput rc = flight_test::idle();
+    rc.arm_switch = true;
+    for (int i = 0; i < 5000; ++i) {
+        sim::step(s, rc, flight_test::kDt);
+        REQUIRE(motors_off(s));
+    }
+    CHECK(s.controller.state().arm_block == fc::ArmBlock::SwitchNotCycled);
+    CHECK(s.quad.state().on_ground);
+}
+
+TEST_CASE("failsafe: arming with the throttle up doesn't start the motors", "[failsafe]") {
+    sim::SimState s;
+    fc::RcInput rc = flight_test::idle();
+    flight_test::run(s, rc, 1.5F);
+    rc.arm_switch = true;
+    rc.throttle = 0.5F;
+    for (int i = 0; i < 2000; ++i) {
+        sim::step(s, rc, flight_test::kDt);
+        REQUIRE(motors_off(s));
+    }
+    CHECK(s.controller.state().arm_block == fc::ArmBlock::ThrottleHigh);
+}
+
+TEST_CASE("failsafe: without the radio link the motors never start", "[failsafe]") {
+    sim::SimState s;
+    fc::RcInput rc = flight_test::idle();
+    rc.link_ok = false;
+    flight_test::run(s, rc, 1.5F);
+    rc.arm_switch = true;
+    for (int i = 0; i < 2000; ++i) {
+        sim::step(s, rc, flight_test::kDt);
+        REQUIRE(motors_off(s));
+    }
+    CHECK(s.controller.state().arm_block == fc::ArmBlock::NoLink);
+}
+
+TEST_CASE("failsafe: losing the link levels the quad on the last throttle, then stops the motors",
+          "[failsafe]") {
+    sim::SimState s;
+    fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 50.0F);
+    rc.roll = 0.3F;
+    flight_test::run(s, rc, 0.2F); // tilted, in acro
+    REQUIRE(tilt_deg(s) > 10.0F);
+
+    // The link drops; whatever the receiver last said is ignored.
+    rc.link_ok = false;
+    rc.throttle = 1.0F;
+    rc.roll = -1.0F;
+    flight_test::run(s, rc, 0.8F);
+    CHECK(s.controller.state().arm_state == fc::ArmState::Failsafe);
+    CHECK(s.controller.state().mode == fc::Mode::Angle);
+    CHECK(tilt_deg(s) < 3.0F); // levelled itself
+    CHECK(s.controller.state().command.throttle ==
+          flight_test::hover_throttle(s)); // the last good throttle
+    CHECK_FALSE(s.quad.state().on_ground);
+
+    int stopped_after_ms = -1;
+    for (int i = 0; i < 450; ++i) {
+        sim::step(s, rc, flight_test::kDt);
+        if (motors_off(s)) {
+            stopped_after_ms = 800 + i + 1;
+            break;
+        }
+    }
+    INFO("motor commands went to zero " << stopped_after_ms << " ms after the link dropped");
+    CHECK(stopped_after_ms >= 1000); // flew on, levelling, for the hold time
+    CHECK(stopped_after_ms <= 1250); // and stopped within the 1.25 s target
+    CHECK(s.controller.state().arm_state == fc::ArmState::Disarmed);
+}
+
+TEST_CASE("failsafe: the link back within a second gives the pilot control again", "[failsafe]") {
+    sim::SimState s;
+    fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 50.0F);
+    rc.link_ok = false;
+    flight_test::run(s, rc, 0.5F);
+    REQUIRE(s.controller.state().arm_state == fc::ArmState::Failsafe);
+    rc.link_ok = true;
+    rc.roll = 0.3F; // acro again: the quad rolls on the pilot's stick
+    flight_test::run(s, rc, 0.3F);
+    CHECK(s.controller.state().arm_state == fc::ArmState::Armed);
+    CHECK(s.controller.state().mode == fc::Mode::Acro);
+    CHECK(tilt_deg(s) > 10.0F);
+}
+
+TEST_CASE("failsafe: after it stops the motors, ARM must be cycled to fly again", "[failsafe]") {
+    sim::SimState s;
+    fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 50.0F);
+    rc.link_ok = false;
+    flight_test::run(s, rc, 1.5F);
+    REQUIRE(s.controller.state().arm_state == fc::ArmState::Disarmed);
+    // The link back, ARM still on and the throttle down: all set to arm but for the switch.
+    rc.link_ok = true;
+    rc.throttle = 0.0F;
+    flight_test::run(s, rc, 1.0F);
+    CHECK(s.controller.state().arm_state == fc::ArmState::Disarmed);
+    CHECK(motors_off(s));
+}
+
+TEST_CASE("failsafe: ARM off stops the motor commands on the very next step", "[failsafe]") {
+    // The target is 10 ms: this is one 1 ms step.
+    const fc::Mode mode = GENERATE(fc::Mode::Acro, fc::Mode::Angle);
+    sim::SimState s;
+    fc::RcInput rc = flight_test::take_off(s, mode, 50.0F);
+    rc.throttle = 0.6F;
+    flight_test::run(s, rc, 0.2F);
+    rc.arm_switch = false;
+    sim::step(s, rc, flight_test::kDt);
+    CHECK(motors_off(s));
+    CHECK(s.controller.state().arm_state == fc::ArmState::Disarmed);
+}

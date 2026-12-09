@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import { liveRows, showLive } from '../../src/page/live-view.ts'
+import type { Live } from '../../src/link/messages.ts'
+
+const LIVE: Live = {
+  timeMs: 12345,
+  state: 'disarmed',
+  armBlock: 'no radio link',
+  radioLinkUp: false,
+  angleMode: true,
+  sensorFault: false,
+  unsaved: false,
+  attitudeDeg: { roll: 1.5, pitch: -2, yaw: 90 },
+  gyroDps: { roll: 12.3, pitch: -4.5, yaw: 0.7 },
+  rateTargetDps: { roll: 10, pitch: -5, yaw: 0 },
+  motorsPercent: [12.5, 13, 12, 12.8],
+  batteryV: 16.8,
+  slowestStepUs: 180,
+  missedSteps: 0,
+  channelsUs: [1500, 1500, 1000, 1500],
+}
+
+describe('liveRows', () => {
+  it('gives every reading a label and text with its unit', () => {
+    expect(liveRows(LIVE)).toEqual([
+      ['State', 'disarmed'],
+      ["Why it won't arm", 'no radio link'],
+      ['Radio link', 'down'],
+      ['Mode', 'angle'],
+      ['Sensors', 'ok'],
+      ['Roll, pitch, yaw', '1.5, -2.0, 90.0 deg'],
+      ['Gyro', '12.3, -4.5, 0.7 deg/s'],
+      ['Rate target', '10.0, -5.0, 0.0 deg/s'],
+      ['Motors 1 to 4', '12.5, 13.0, 12.0, 12.8 %'],
+      ['Battery', '16.80 V'],
+      ['Slowest step', '180 us'],
+      ['Missed steps', '0'],
+      ['Radio channels', '1500, 1500, 1000, 1500 us'],
+      ['Running for', '12.3 s'],
+    ])
+  })
+
+  it('words the other side of each yes-or-no reading', () => {
+    const rows = new Map(
+      liveRows({
+        ...LIVE,
+        state: 'armed',
+        armBlock: 'nothing',
+        radioLinkUp: true,
+        angleMode: false,
+        sensorFault: true,
+      }),
+    )
+    expect(rows.get('State')).toBe('armed')
+    expect(rows.get('Radio link')).toBe('up')
+    expect(rows.get('Mode')).toBe('acro')
+    expect(rows.get('Sensors')).toBe('fault')
+  })
+
+  it('says none when the radio has sent no channels', () => {
+    const rows = new Map(liveRows({ ...LIVE, channelsUs: [] }))
+    expect(rows.get('Radio channels')).toBe('none')
+  })
+})
+
+describe('showLive', () => {
+  it('fills an empty list with a label and a reading for each row', () => {
+    const list = document.createElement('dl')
+    showLive(list, LIVE)
+
+    const labels = [...list.querySelectorAll('dt')].map((dt) => dt.textContent)
+    const readings = [...list.querySelectorAll('dd')].map(
+      (dd) => dd.textContent,
+    )
+    expect(labels).toEqual(liveRows(LIVE).map(([label]) => label))
+    expect(readings).toEqual(liveRows(LIVE).map(([, text]) => text))
+  })
+
+  it('refills the same rows the next time, so the page doesn’t jump', () => {
+    const list = document.createElement('dl')
+    showLive(list, LIVE)
+    const firstReading = list.querySelector('dd')
+
+    showLive(list, { ...LIVE, state: 'armed' })
+    expect(list.querySelector('dd')).toBe(firstReading)
+    expect(firstReading?.textContent).toBe('armed')
+    expect(list.children).toHaveLength(liveRows(LIVE).length * 2)
+  })
+})

@@ -1,0 +1,33 @@
+// TDK InvenSense MPU-6000 over SPI: the IMUs on our Lucid H7 (docs/hardware/overview.md, "Our
+// board: two MPU6000s"). Register numbers are from its register map (RM-MPU-6000A).
+//
+// Its registers may only be written at 1 MHz or less; the sensor and interrupt registers can be
+// read at up to 20 MHz, so the driver speeds the bus up once the chip is set up.
+#pragma once
+
+#include "devices/imu.hpp"
+#include "hal/spi.hpp"
+
+namespace devices {
+
+class Mpu6000 final : public Imu {
+public:
+    explicit Mpu6000(hal::SpiDevice& spi) noexcept : spi_{spi} {}
+
+    bool init() override;
+    bool read(fw::ImuRaw& raw) override;
+    [[nodiscard]] std::string_view name() const override {
+        return "MPU-6000";
+    }
+    [[nodiscard]] std::uint8_t who_am_i() const override {
+        return who_am_i_;
+    }
+
+    static constexpr std::uint8_t kWhoAmI = 0x68;
+
+private:
+    hal::SpiDevice& spi_;
+    std::uint8_t who_am_i_{};
+};
+
+} // namespace devices

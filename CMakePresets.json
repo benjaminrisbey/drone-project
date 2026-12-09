@@ -40,13 +40,33 @@
         "CMAKE_CXX_COMPILER": "cl.exe"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "firmware-base",
+      "hidden": true,
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake"
+    },
+    {
+      "name": "firmware-nucleo-debug",
+      "displayName": "Firmware: Nucleo-F411RE, debug",
+      "inherits": "firmware-base",
+      "cacheVariables": { "DRONE_BOARD": "nucleo_f411re", "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "firmware-nucleo-release",
+      "displayName": "Firmware: Nucleo-F411RE, release",
+      "inherits": "firmware-base",
+      "cacheVariables": { "DRONE_BOARD": "nucleo_f411re", "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
     { "name": "host-debug", "configurePreset": "host-debug" },
     { "name": "host-release", "configurePreset": "host-release" },
     { "name": "host-asan", "configurePreset": "host-asan" },
-    { "name": "host-msvc", "configurePreset": "host-msvc" }
+    { "name": "host-msvc", "configurePreset": "host-msvc" },
+    { "name": "firmware-nucleo-debug", "configurePreset": "firmware-nucleo-debug" },
+    { "name": "firmware-nucleo-release", "configurePreset": "firmware-nucleo-release" }
   ],
   "testPresets": [
     {

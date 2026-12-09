@@ -1,0 +1,28 @@
+# What Unreal writes as it builds and runs.
+/Binaries/
+/Intermediate/
+/Saved/
+/DerivedDataCache/
+/Plugins/*/Binaries/
+/Plugins/*/Intermediate/
+
+# Project files Unreal generates for editors and IDEs (Tools > Refresh project files, or
+# GenerateProjectFiles): each of us makes our own.
+/*.sln
+/*.code-workspace
+/.vscode/
+/Makefile
+/CMakeLists.txt
+/*.pro
+/*.pri
+/*.kdev4
+/.kdev4/
+/*.xcworkspace
+/.vsconfig
+*.VC.db
+
+# Packs downloaded from Fab: far too big for Git, and each of us holds our own licence. See
+# Content/ThirdParty/README.md, which Git keeps with its list of files.
+/Content/ThirdParty/*
+!/Content/ThirdParty/README.md
+!/Content/ThirdParty/files.txt

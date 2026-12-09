@@ -1,0 +1,62 @@
+# Arming and failsafe
+
+The motors only spin on purpose, and they stop when the radio link is lost.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Disarmed
+    Disarmed --> Armed: ARM switched on, all else ready
+    Armed --> Disarmed: ARM off
+    Armed --> Failsafe: radio link lost
+    Failsafe --> Armed: link back within 1 s, ARM still on
+    Failsafe --> Disarmed: 1 s passes, or link back with ARM off
+```
+
+## Arming
+
+To arm, switch ARM on while all of these are true:
+
+- the radio link is up;
+- the gyro has calibrated, which takes the first second after power-up, sitting still;
+- the throttle is below 5 %.
+
+The switch has to be turned on *while* they're true. An ARM switch that was already on at
+power-up, or was turned on while something blocked it, doesn't count: switch it off and on
+again. That way the quad never arms by itself later, when the throttle comes down or the
+calibration finishes.
+
+While disarmed, `state().arm_block` says what's in the way:
+
+| `arm_block` | What it means |
+|---|---|
+| `NoLink` | The radio link is down |
+| `NotCalibrated` | The gyro is still calibrating: keep the quad still |
+| `SwitchOff` | Nothing is wrong: lower the throttle and switch ARM on |
+| `ThrottleHigh` | ARM is on but the throttle is up: lower it, then switch ARM off and on |
+| `SwitchNotCycled` | ARM was on before everything was ready: switch it off and on |
+
+Once armed, every motor turns at least at the idle, `motor_idle` in the
+[settings](3-settings.md#motors), even with the throttle down, as on Betaflight. So an armed quad
+is never silent, and no motor ever has to start again from standstill in flight.
+
+## Disarming
+
+Switching ARM off stops the motors at once, at any throttle. While disarmed all four motor
+commands are 0 and the rate loop is reset, so nothing carries over into the next flight.
+
+## Failsafe
+
+When the radio link is lost while armed:
+
+1. The sticks are ignored. The quad flies in angle mode, level, on the last throttle it had
+   while the link was up.
+2. If the link comes back within 1 s with ARM still on, the pilot has control again.
+3. If not, the motors stop and the quad is disarmed. ARM has to be switched off and on to fly
+   again.
+
+The 1 s is `arming.failsafe_hold_s` in the [settings](3-settings.md#arming).
+
+## A bad sensor reading
+
+An IMU reading with a NaN or an infinity in it is thrown away, and the motors get 0 for that
+step. A sensor that keeps failing keeps them stopped.

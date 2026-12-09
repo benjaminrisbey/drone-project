@@ -36,7 +36,7 @@ struct RcInput {
     bool link_ok{};
 };
 
-// Normalised motor commands, 0 .. 1 each, in Betaflight motor order
+// Normalised motor commands, 0 .. 1 each (0 stops the motor), in Betaflight motor order
 // (1 rear right, 2 front right, 3 rear left, 4 front left).
 struct MotorOutputs {
     std::array<float, 4> m{};

@@ -39,8 +39,9 @@ Nobody pushes straight to `main`; GitHub blocks it.
 | `build`, `ci` | Build system, dependencies, CI |
 | `chore` | Anything else that is not code behaviour |
 
-The scope is the folder you changed: `flight_core`, `sim`, `firmware`, `tests`, `configurator`,
-`docs`, or `tools` for scripts and repository setup. Leave it out if the change spans several.
+The scope is the folder you changed: `flight_core`, `protocols`, `sim`, `firmware`,
+`configurator`, `docs`, or `tools` for scripts and repository setup. A change to a part's tests
+takes that part's scope. Leave it out if the change spans several.
 
 Examples: `feat(flight_core): add the angle-mode controller`,
 `fix(firmware): clamp the integral term while disarmed`, `docs: add the rig design page`.
@@ -48,15 +49,42 @@ Examples: `feat(flight_core): add the angle-mode controller`,
 ## Code style
 
 - **Formatting is automatic.** clang-format 21 runs on every commit (and on save in VS Code). Don't
-  hand-format.
+  hand-format. The settings page is TypeScript, formatted by Prettier: `npm run format` in
+  `configurator/`. Its own rules are on the wiki's
+  [settings page](docs/configurator/index.md#changing-it) page.
 - **clang-tidy** checks C++ in CI, with every finding treated as an error. If a check is wrong for
   us, turn it off in `.clang-tidy` with a comment saying why.
 - **Naming:** `CamelCase` types, `lower_case` functions and variables, private members end in `_`,
   constants start with `k` (`kMaxThrottle`). clang-tidy enforces this.
-- **Code that runs on the microcontroller** (`flight_core/`, `firmware/`): no heap allocation, no
-  exceptions, no RTTI. The build turns exceptions and RTTI off for these folders on the PC too, so
-  a mistake fails your local build, not just the firmware.
+- **Where files go:**
+  - A **library**, code other parts use (`flight_core`, `protocols`, `firmware/core`, `sim/core`,
+    the Unreal bridge), keeps what others use in `include/<name>/` and the code behind it in
+    `src/`. Others include it with its name in front: `#include <fc/pid.hpp>`,
+    `#include <sim/quad.hpp>`. Inside the library, its own headers are `#include "sim/quad.hpp"`.
+  - A **program** (the raylib simulator and the firmware) keeps each header next to its
+    source, in a folder for each of its parts, and includes them by folder:
+    `#include "hud/style.hpp"`.
+  - **Tests** go in the part's own `tests/` folder (`flight_core/tests/`, `firmware/tests/`,
+    `sim/tests/`, `configurator/tests/`), each file named after what it tests.
+- **Code that runs on the microcontroller** (`flight_core/`, `protocols/`, `firmware/`): no heap
+  allocation, no exceptions, no RTTI. The build turns exceptions and RTTI off for these folders on
+  the PC too, so a mistake fails your local build, not just the firmware.
 - **Tests:** new behaviour comes with a test, or the pull request says why it can't have one.
+
+## Writing the wiki
+
+The wiki is the Markdown in `docs/`. To add a page, write a `.md` file there; that's all. A folder
+is a section of the sidebar, and its `index.md` is the section's own page. Pages are in
+alphabetical order, and each page's title is its first `# heading`. Preview with `zensical serve`
+(see the [README](README.md#the-wiki)); CI checks every link.
+
+Keep it short, or nobody reads it:
+
+- **One page, one topic,** and the most useful thing first.
+- **Say each thing once.** If another page already covers it, link to that page.
+- **Leave out what the code already says.** Explain what it doesn't: why it's built this way, how
+  to use it, what to watch out for.
+- **Nothing private:** the wiki is public. No names, order numbers or addresses.
 
 ## Safety
 

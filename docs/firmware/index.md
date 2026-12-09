@@ -1,0 +1,147 @@
+# How the firmware works
+
+The firmware is the program on the microcontroller. A thousand times a second it reads the IMU,
+runs the [flight controller](../flight-controller/index.md) and sends its four motor commands to
+the ESC. In between it listens to the radio receiver and answers
+[the settings page](3-settings-link.md).
+
+It runs on [ST's Nucleo-F411RE on the breadboard](4-the-nucleo.md). The drone's Lucid H7 flight
+controller [comes next](5-lucid-h7.md).
+
+The code is in
+[`firmware/`](https://github.com/benjaminrisbey/drone-project/tree/main/firmware) and
+[`protocols/`](https://github.com/benjaminrisbey/drone-project/tree/main/protocols).
+
+## The loop
+
+```mermaid
+flowchart LR
+    imu["IMU"] -->|"SPI, 1000 samples a second"| step["One step:<br>FlightController"]
+    receiver["Receiver"] -->|CRSF| step
+    step -->|DShot| esc["ESC"]
+    page["Settings page"] <-->|MSP| step
+```
+
+After start-up, `main()` goes round one loop for ever:
+
+1. **The receiver.** Take the bytes that have arrived, find the
+   [CRSF](../protocols/1-crsf.md) frames in them and keep the newest channels. No good frame for
+   250 ms means the radio link is lost.
+2. **The settings page.** Take its bytes. When they complete a request, answer it.
+3. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks, run
+   `FlightController::update`, and send the motor commands as one
+   [DShot](../protocols/2-dshot.md) frame.
+
+The IMU sets the pace. It raises its data-ready pin for every sample, and that interrupt notes
+the time and sets a flag for the loop.
+
+Interrupt handlers only move bytes and set flags. Each serial port's handler puts received bytes
+in a queue and sends queued bytes, so the loop never waits for a serial port. Everything else
+happens in the loop, so nothing in the flight controller has to be safe against interruption.
+
+## Start-up
+
+1. **Reset.** ST's start-up code sets the stack pointer, turns the floating-point unit on, copies
+   the starting values of global variables from flash into RAM, and runs the constructors of
+   global objects.
+2. **Clocks.** The chip starts on a slow internal clock. The board's `init()` switches it to its
+   full speed.
+3. **Motors.** The outputs start, sending "stop", so the ESC sees a valid signal early.
+4. **What the last run left.** If it ended in a [crash](#when-the-program-crashes), the fault
+   handler's record is taken from RAM, for the settings page to ask about.
+5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
+   a firmware with a different list of settings, the defaults are used.
+6. **Serial ports,** then **the IMU:** its identity is checked and it is set up for 1000 samples a
+   second.
+
+## Where things are
+
+| Path | What's in it |
+|---|---|
+| `protocols/` | [The formats on the wires](../protocols/index.md), as plain C++: CRSF, MSP, DShot and their checksums |
+| `firmware/core/` | The firmware's logic that needs no hardware: the list of settings, the settings link, the settings as kept in flash, channels into sticks, IMU counts into units, the motor test's rules, the record a crash leaves |
+| `firmware/app/main.cpp` | The program: start-up and the loop |
+| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports, SPI, pin interrupts, the settings' flash, motor outputs, the fault handler's record. Headers only |
+| `firmware/chip/<family>/` | Those headers' code for one family of chips, written to the chip's registers, and its fault handler |
+| `firmware/devices/` | Drivers for chips on the board: the two IMUs, the receiver |
+| `firmware/bsp/<board>/` | One board: its pins (`board.hpp`), clock set-up, motor outputs, linker script and self-test |
+
+`protocols/` and `firmware/core/` also build for the PC, where their unit tests run them (in
+`protocols/tests/` and `firmware/tests/`). The rest only builds for the microcontroller, and each
+board's [self-test](4-the-nucleo.md#the-self-test) checks it on the chip.
+
+ST's register definitions and start-up code (CMSIS) are downloaded at build time.
+
+## What the LED says
+
+| LED | Meaning |
+|---|---|
+| Slow blink, once a second | Disarmed |
+| On | Armed |
+| Fast flicker | Failsafe: the radio link is lost |
+| Two short blinks a second | No IMU answered at start-up |
+
+## Worth knowing
+
+- **No IMU, no motors.** If the IMU doesn't answer at start-up, every step counts as a sensor
+  fault and the motors stay stopped. The settings link and the receiver still work, so the
+  settings page can show what is wrong.
+- **Saving stops the program for a second or two.** The chip can't fetch code from flash while it
+  erases a sector, so the loop and the interrupts pause, and so do DShot frames. The timers don't:
+  a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and settings
+  can only be saved while disarmed.
+- **A tool on the link keeps the quad disarmed.** After each request from the settings page the
+  firmware won't arm for 2 s, and then only once the ARM switch has been off. The end of the
+  wait can't arm the quad by itself.
+- **A step's time is measured.** Each step is given the time since the last sample, kept between
+  0.5 and 4 ms in case a sample goes missing.
+- **Time comes from one counter.** A hardware timer counts microseconds, and the millisecond
+  count follows it, so the second lost to a save isn't lost from the clock.
+- **The motor test spins motors while disarmed.** The settings page's
+  [motor test](3-settings-link.md#the-motor-test) sends values straight to the motors, at most
+  15 % and for half a second a request. It needs neither the IMU nor the radio, so it works on a
+  bare board.
+
+## When the program crashes
+
+A crash is a *fault*: the CPU meets something it can't do (an instruction it doesn't have, an
+address with nothing there, a jump through a broken function pointer) and runs the fault
+handler, in `firmware/chip/<family>/fault.cpp`. ST's own handler only loops for ever, and that
+is dangerous: the CPU stops, but the motor timer runs on by itself, so with PWM the motors keep
+their last speed. Ours
+
+1. **stops the motors** first: every motor pin becomes a plain output held low
+   (`hal::Motors::stop_now()`);
+2. **writes down what the chip says went wrong:** the address of the instruction that faulted,
+   what was running, and the fault status registers. It keeps them in RAM that start-up doesn't
+   clear;
+3. **restarts the chip,** which comes back disarmed with the motors stopped.
+
+The next run picks the record up at start-up, and the settings page asks for it
+([FAULT](3-settings-link.md#faults)) and says what happened and where. A power cut loses it,
+because RAM keeps nothing without power. The self-test makes a fault on purpose and checks the
+record.
+
+To find the line, give the address to `addr2line` with the build that was on the board:
+
+```bash
+arm-none-eabi-addr2line -e build/firmware-nucleo-debug/firmware/drone_firmware.elf 0x08001234
+```
+
+To stop in the debugger instead of restarting, `break HardFault_Handler` before `continue`.
+
+In the air, a crash means a fall either way: the restart can't arm the quad again. What the
+handler buys is on the bench: the motors stop, and you find out where it went wrong.
+
+## Rules
+
+- **No vendor HAL.** The code writes the chip's registers through ST's CMSIS header.
+- **No heap and no `printf`.** The build leaves the C library's system calls out on purpose, so
+  code that needs them fails to link instead of quietly adding a heap. A link error naming
+  `_sbrk`, `_write` or `_fstat` means something pulled one in.
+- **No virtual destructors.** One would bring `operator delete`, and the heap with it. An
+  interface that drivers implement has a protected destructor instead.
+- **Hardware code stays thin.** Anything that can be tested without the chip goes in `protocols/`
+  or `firmware/core/`, with a unit test.
+- Everything that runs on the microcontroller keeps to the rules in
+  [CONTRIBUTING](https://github.com/benjaminrisbey/drone-project/blob/main/CONTRIBUTING.md#code-style).

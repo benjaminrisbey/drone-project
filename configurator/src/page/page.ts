@@ -1,0 +1,509 @@
+// The page: what each button does, and what is shown when.
+
+import { backupText, readBackup } from './backup.ts'
+import { byId, make } from './dom.ts'
+import { describeFault } from './fault.ts'
+import {
+  readFault,
+  readLive,
+  readSettings,
+  resetToDefaults,
+  save,
+  sayHello,
+  setValue,
+  testMotors,
+  WrongVersionError,
+} from '../link/flight-controller.ts'
+import { Link, LinkError, type Transport } from '../link/link.ts'
+import { showLive } from './live-view.ts'
+import {
+  LIST_VERSION,
+  type FaultReport,
+  type Hello,
+  type Live,
+  type Setting,
+} from '../link/messages.ts'
+import {
+  buildSettingsForm,
+  inputFor,
+  readForm,
+  showValues,
+} from './settings-form.ts'
+import { showValue, showWithUnit, type Change } from './values.ts'
+
+/** What the page is given from outside, so the tests can give it something else. */
+export interface PageParts {
+  /** Opens the USB port the user picks. Null in a browser that can't. */
+  openUsb: (() => Promise<Transport>) | null
+  openPretend: () => Transport
+  saveTextFile: (fileName: string, text: string) => void
+}
+
+interface Connection {
+  link: Link
+  hello: Hello
+  /** The settings as the flight controller held them when last read. */
+  settings: Setting[]
+}
+
+const LIVE_EVERY_MS = 100
+const BACKUP_FILE_NAME = 'drone-settings.txt'
+/**
+ * How often the motor test asks again while a motor should turn. The flight controller holds
+ * each request for 500 ms, which leaves room for a few answers that are slow to come.
+ */
+const MOTORS_EVERY_MS = 100
+const MOTORS_STOPPED = [0, 0, 0, 0]
+
+export function startPage(parts: PageParts): void {
+  const status = byId('status', HTMLElement)
+  const note = byId('note', HTMLElement)
+  const connectUsb = byId('connect-usb', HTMLButtonElement)
+  const connectPretend = byId('connect-pretend', HTMLButtonElement)
+  const disconnectButton = byId('disconnect', HTMLButtonElement)
+  const connected = byId('connected', HTMLElement)
+  const locked = byId('locked', HTMLElement)
+  const form = byId('settings', HTMLFormElement)
+  const groups = byId('setting-groups', HTMLFieldSetElement)
+  const noChanges = byId('no-changes', HTMLElement)
+  const changesTable = byId('changes', HTMLTableElement)
+  const changeRows = byId('change-rows', HTMLElement)
+  const writeButton = byId('write', HTMLButtonElement)
+  const discardButton = byId('discard', HTMLButtonElement)
+  const unsavedNote = byId('unsaved', HTMLElement)
+  const saveButton = byId('save', HTMLButtonElement)
+  const resetButton = byId('reset', HTMLButtonElement)
+  const backupButton = byId('backup', HTMLButtonElement)
+  const restoreInput = byId('restore', HTMLInputElement)
+  const liveList = byId('live', HTMLElement)
+  const faultNotice = byId('fault', HTMLElement)
+  const propsOff = byId('props-off', HTMLInputElement)
+  const motorSliders = [1, 2, 3, 4].map((motor) =>
+    byId(`motor-${motor}`, HTMLInputElement),
+  )
+  const motorsKept = [1, 2, 3, 4].map((motor) =>
+    byId(`motor-${motor}-kept`, HTMLOutputElement),
+  )
+  const stopMotorsButton = byId('stop-motors', HTMLButtonElement)
+
+  let connection: Connection | null = null
+  /** Something the user asked for is running, so the controls are held still. */
+  let busy = false
+  /** The drone is armed or in failsafe, when the firmware refuses every change. */
+  let armed = false
+  /** The changes the page lists now: exactly what Write sends. */
+  let listed: Change[] = []
+  /** The connection whose motor test is sending MOTORS, while one is. */
+  let motorsDriven: Connection | null = null
+
+  /** Shows what follows from the state above: the list of changes, and what can be pressed. */
+  function refresh(): void {
+    connectUsb.hidden = connectPretend.hidden = connection !== null
+    disconnectButton.hidden = connected.hidden = connection === null
+    if (!connection) {
+      listed = []
+      return
+    }
+
+    const { changes, problemCount } = readForm(groups, connection.settings)
+    listed = changes
+    changeRows.replaceChildren(...changes.map(changeRow))
+    changesTable.hidden = changes.length === 0
+    noChanges.hidden = changes.length > 0
+    writeButton.textContent =
+      changes.length === 0
+        ? 'Write changes'
+        : `Write ${count(changes.length, 'change')}`
+
+    const frozen = busy || armed
+    const edited = changes.length + problemCount > 0
+    groups.disabled = frozen
+    writeButton.disabled = frozen || changes.length === 0 || problemCount > 0
+    discardButton.disabled = busy || !edited
+    // Saving and the backup file take what the flight controller holds, not what is typed.
+    saveButton.disabled = frozen || edited
+    backupButton.disabled = busy || edited
+    resetButton.disabled = frozen
+    restoreInput.disabled = frozen
+    disconnectButton.disabled = busy
+    locked.hidden = !armed
+
+    propsOff.disabled = frozen
+    for (const slider of motorSliders) slider.disabled = !motorTestOpen()
+    // Whatever closed it, the motors stop: the test is sending the sliders' values.
+    if (!motorTestOpen()) zeroSliders()
+  }
+
+  /** The motor test may spin motors only while this holds. */
+  function motorTestOpen(): boolean {
+    return connection !== null && !busy && !armed && propsOff.checked
+  }
+
+  async function connect(open: () => Transport | Promise<Transport>) {
+    connectUsb.disabled = connectPretend.disabled = true
+    status.textContent = 'Connecting...'
+    note.textContent = ''
+    let link: Link | null = null
+    try {
+      link = new Link(await open())
+      const hello = await sayHello(link)
+      // It is about the run before this one, so it can't change while connected.
+      const fault = await readFault(link)
+      // Read before the settings, so that a restart while they are being read still shows
+      // up as the clock going back.
+      const live = await readLive(link)
+      const settings = await readSettings(link, hello.settingCount)
+      buildSettingsForm(groups, settings)
+      connection = { link, hello, settings }
+      armed = false
+      status.textContent = `Connected to ${hello.board}, firmware ${hello.firmwareVersion}.`
+      showFault(fault)
+      resetMotorTest()
+      showReading(live)
+      refresh()
+      void watchLive(connection, live.timeMs)
+    } catch (error) {
+      await link?.close().catch(() => {})
+      status.textContent = whyNotConnected(error)
+    } finally {
+      connectUsb.disabled = parts.openUsb === null
+      connectPretend.disabled = false
+    }
+  }
+
+  async function disconnect(why: string): Promise<void> {
+    const old = connection
+    connection = null
+    status.textContent = why
+    showFault(null)
+    // A motor still turning stops by itself within half a second, once no more requests come.
+    resetMotorTest()
+    refresh()
+    await old?.link.close().catch(() => {})
+  }
+
+  function showFault(fault: FaultReport | null): void {
+    faultNotice.textContent = fault ? describeFault(fault) : ''
+    faultNotice.hidden = fault === null
+  }
+
+  /**
+   * Keeps the live readings up to date for as long as this connection lasts. It is also what
+   * closes the connection when the link breaks: once a request has gone unanswered, every
+   * later one fails at once, this loop's next among them.
+   */
+  async function watchLive(watched: Connection, firstTimeMs: number) {
+    let lastTimeMs = firstTimeMs
+    for (;;) {
+      await sleep(LIVE_EVERY_MS)
+      if (connection !== watched) return
+      try {
+        const live = await readLive(watched.link)
+        if (connection !== watched) return
+        if (live.timeMs < lastTimeMs) {
+          // Its clock went back, so it restarted, and it may hold its saved settings again.
+          await disconnect(
+            'The flight controller restarted. Connect again to see its settings.',
+          )
+          return
+        }
+        lastTimeMs = live.timeMs
+        showReading(live)
+      } catch (error) {
+        if (connection === watched) {
+          await disconnect(`${explain(error)} The link is closed.`)
+        }
+        return
+      }
+    }
+  }
+
+  /** Shows a live reading, and locks or unlocks the settings when the drone arms or disarms. */
+  function showReading(live: Live): void {
+    showLive(liveList, live)
+    unsavedNote.hidden = !live.unsaved
+    const nowArmed = live.state !== 'disarmed'
+    if (nowArmed !== armed) {
+      armed = nowArmed
+      refresh()
+    }
+  }
+
+  /**
+   * Runs one thing the user asked for and shows how it went. The controls are held still
+   * meanwhile, so nothing else can be started or typed until it is over.
+   */
+  async function run(
+    action: (connection: Connection) => Promise<string>,
+  ): Promise<void> {
+    const current = connection
+    if (!current || busy) return
+    busy = true
+    refresh()
+    try {
+      note.textContent = await action(current)
+    } catch (error) {
+      note.textContent = explain(error)
+    } finally {
+      busy = false
+      refresh()
+    }
+  }
+
+  function write(): Promise<void> {
+    return run(async (current) => {
+      const changes = listed
+      const moved: string[] = []
+      try {
+        for (const { setting, value } of changes) {
+          const kept = await setValue(current.link, setting.index, value)
+          if (kept !== value) {
+            moved.push(`${setting.name} was kept as ${showValue(kept)}.`)
+          }
+        }
+      } finally {
+        // Whatever happened, show what the flight controller holds now.
+        await showWhatItHolds(current)
+      }
+      return [`Wrote ${count(changes.length, 'change')}.`, ...moved].join(' ')
+    })
+  }
+
+  function saveSettings(): Promise<void> {
+    return run(async (current) => {
+      await save(current.link)
+      return 'Saved. The settings are kept when the power goes off.'
+    })
+  }
+
+  async function reset(): Promise<void> {
+    if (!window.confirm('Put every setting back to its default?')) return
+    await run(async (current) => {
+      await resetToDefaults(current.link)
+      await showWhatItHolds(current)
+      return 'Every setting is back at its default.'
+    })
+  }
+
+  /** Starts sending the sliders' values, unless that is already going on for this connection. */
+  function driveMotors(): void {
+    const current = connection
+    if (!current || motorsDriven === current) return
+    motorsDriven = current
+    void sendMotors(current).finally(() => {
+      if (motorsDriven === current) motorsDriven = null
+    })
+  }
+
+  /**
+   * Sends the sliders' values as MOTORS every MOTORS_EVERY_MS for as long as any is above 0, then
+   * once more with all of them at 0, and stops. The flight controller holds each request for half
+   * a second, so if they stop coming for any reason, the motors stop by themselves.
+   */
+  async function sendMotors(watched: Connection): Promise<void> {
+    for (;;) {
+      if (connection !== watched) return
+      // Nothing but 0 goes out unless the test is open, whatever the sliders say.
+      const percent = motorTestOpen() ? sliderValues() : MOTORS_STOPPED
+      let kept: number[]
+      try {
+        kept = await testMotors(watched.link, percent)
+      } catch (error) {
+        if (connection === watched) motorTestFailed(error)
+        return
+      }
+      if (connection !== watched) return
+      showKept(kept)
+      const sentStop = percent.every((value) => value === 0)
+      // A slider may have been moved while the answer was on its way.
+      if (sentStop && sliderValues().every((value) => value === 0)) return
+      if (!sentStop) await sleep(MOTORS_EVERY_MS)
+    }
+  }
+
+  /** The motor test can't go on. Why is noted, unless the link broke: the status says that. */
+  function motorTestFailed(error: unknown): void {
+    zeroSliders()
+    showKept(MOTORS_STOPPED)
+    if (error instanceof LinkError && error.failure === 'no answer') return
+    note.textContent =
+      error instanceof LinkError
+        ? 'The flight controller refused the motor test. It runs it only while disarmed.'
+        : explain(error)
+  }
+
+  function sliderValues(): number[] {
+    return motorSliders.map((slider) => Number(slider.value))
+  }
+
+  function zeroSliders(): void {
+    for (const slider of motorSliders) slider.value = '0'
+  }
+
+  /** Shows what each motor is being sent, as the flight controller answered. */
+  function showKept(percent: number[]): void {
+    motorsKept.forEach((kept, motor) => {
+      kept.textContent = `${(percent[motor] ?? 0).toFixed(1)} %`
+    })
+  }
+
+  /** Each connection starts with the motors stopped, and asks again about the propellers. */
+  function resetMotorTest(): void {
+    propsOff.checked = false
+    zeroSliders()
+    showKept(MOTORS_STOPPED)
+  }
+
+  async function showWhatItHolds(current: Connection): Promise<void> {
+    const howMany = current.settings.length
+    current.settings = await readSettings(current.link, howMany)
+    showValues(groups, current.settings)
+  }
+
+  function discard(): void {
+    if (!connection) return
+    showValues(groups, connection.settings)
+    note.textContent = ''
+    refresh()
+  }
+
+  function backup(): void {
+    if (!connection) return
+    const text = backupText(connection.hello, connection.settings)
+    parts.saveTextFile(BACKUP_FILE_NAME, text)
+  }
+
+  /** Puts a backup file's values in the boxes, as changes that are still to be written. */
+  async function restore(): Promise<void> {
+    const file = restoreInput.files?.[0]
+    if (!file) return
+    let backup
+    try {
+      backup = readBackup(await file.text())
+    } catch {
+      note.textContent = `${file.name} couldn't be read.`
+      return
+    }
+    if (!connection) return
+
+    const loaded = new Set<string>()
+    for (const setting of connection.settings) {
+      const text = backup.values.get(setting.name)
+      if (text === undefined) continue
+      inputFor(groups, setting).value = text
+      loaded.add(setting.name)
+    }
+    const unknown = [...backup.values.keys()].filter(
+      (name) => !loaded.has(name),
+    )
+
+    const report = [
+      `Loaded ${count(loaded.size, 'setting')} from ${file.name}.`,
+      'Nothing is sent until you press Write.',
+    ]
+    if (unknown.length > 0) {
+      report.push(`The flight controller has no ${unknown.join(', ')}.`)
+    }
+    if (backup.unreadable.length > 0) {
+      report.push(
+        `These lines couldn't be read: ${backup.unreadable.join('; ')}.`,
+      )
+    }
+    note.textContent = report.join(' ')
+    // Cleared so that choosing the same file again is noticed.
+    restoreInput.value = ''
+    refresh()
+  }
+
+  connectUsb.addEventListener('click', () => {
+    if (parts.openUsb) void connect(parts.openUsb)
+  })
+  connectPretend.addEventListener(
+    'click',
+    () => void connect(parts.openPretend),
+  )
+  disconnectButton.addEventListener('click', () => {
+    note.textContent = ''
+    void disconnect('Not connected.')
+  })
+  groups.addEventListener('input', refresh)
+  // Pressing Enter in a box must not send the form anywhere.
+  form.addEventListener('submit', (event) => event.preventDefault())
+  writeButton.addEventListener('click', () => void write())
+  discardButton.addEventListener('click', discard)
+  saveButton.addEventListener('click', () => void saveSettings())
+  resetButton.addEventListener('click', () => void reset())
+  backupButton.addEventListener('click', backup)
+  restoreInput.addEventListener('change', () => void restore())
+  propsOff.addEventListener('change', refresh)
+  for (const slider of motorSliders) {
+    slider.addEventListener('input', () => {
+      if (!motorTestOpen()) {
+        zeroSliders()
+        return
+      }
+      if (sliderValues().some((value) => value > 0)) driveMotors()
+    })
+  }
+  // The sending goes on, and sends the 0s.
+  stopMotorsButton.addEventListener('click', zeroSliders)
+
+  if (!parts.openUsb) {
+    connectUsb.disabled = true
+    status.textContent =
+      "This browser can't open USB serial ports: use Chrome or Edge. " +
+      'The pretend flight controller works anywhere.'
+  }
+  refresh()
+}
+
+function changeRow({ setting, value }: Change): HTMLElement {
+  const row = make('tr')
+  row.append(
+    make('td', setting.name),
+    make('td', showWithUnit(setting.value, setting.unit)),
+    make('td', showWithUnit(value, setting.unit)),
+  )
+  return row
+}
+
+/** A sentence for the user about what went wrong. */
+function explain(error: unknown): string {
+  if (error instanceof LinkError) {
+    return error.failure === 'refused'
+      ? 'The flight controller refused. It refuses changes unless it is disarmed.'
+      : "The flight controller didn't answer."
+  }
+  if (error instanceof WrongVersionError) {
+    return (
+      `This page speaks version ${LIST_VERSION} of the message list, ` +
+      `and the firmware speaks version ${error.listVersion}.`
+    )
+  }
+  if (error instanceof RangeError) {
+    return "The flight controller's answer couldn't be read."
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
+function whyNotConnected(error: unknown): string {
+  if (error instanceof LinkError) {
+    return error.failure === 'refused'
+      ? "What is on that port doesn't know our messages. Is it running our firmware?"
+      : 'Nothing answered on that port. Is it running our firmware?'
+  }
+  // What the browser throws when its list of ports is closed without a choice.
+  if (error instanceof DOMException && error.name === 'NotFoundError') {
+    return 'No port was chosen.'
+  }
+  return explain(error)
+}
+
+/** "1 change", "2 changes". */
+function count(howMany: number, thing: string): string {
+  return `${howMany} ${thing}${howMany === 1 ? '' : 's'}`
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}

@@ -8,8 +8,8 @@
   },
   "remoteUser": "ubuntu",
   "postCreateCommand": "pre-commit install",
-  // zensical serve: the wiki preview
-  "forwardPorts": [8000],
+  // zensical serve: the wiki preview. npm run dev: the settings page.
+  "forwardPorts": [8000, 5173],
   "customizations": {
     "vscode": {
       "extensions": [
@@ -18,6 +18,7 @@
         "ms-vscode.cpptools",
         "marus25.cortex-debug",
         "myriad-dreamin.tinymist",
+        "esbenp.prettier-vscode",
         "EditorConfig.EditorConfig"
       ]
     }

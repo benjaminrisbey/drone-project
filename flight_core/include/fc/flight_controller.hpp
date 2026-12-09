@@ -32,6 +32,10 @@ struct Config {
     AttitudeConfig attitude{};   // the estimator
     CalibrationConfig calibration{};
     ArmingConfig arming{};
+    // While armed, no motor's command goes below this, so every motor keeps turning, even with
+    // the throttle down, and none ever has to start again from standstill in flight. 0.055 is
+    // Betaflight's default idle, 5.5 %, and comes out as the same DShot value, 158.
+    float motor_idle{0.055F};
 };
 
 // What the last step saw and decided.
@@ -56,12 +60,12 @@ public:
     FlightController() noexcept; // with the default Config
     explicit FlightController(const Config& cfg) noexcept;
 
-    // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1, and all
-    // 0 while disarmed. A sample with a NaN or an infinity in it is a sensor fault, which the
-    // plan's failsafe table answers with motors off: it is skipped, so it can't poison the
-    // calibration, the filter or the estimate, and the motors get 0 for the step (so a sensor
-    // that keeps failing keeps them stopped). The radio side still runs, so the ARM switch and
-    // the failsafe timer work as usual.
+    // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1: all 0
+    // while disarmed, and none below Config::motor_idle while armed. A sample with a NaN or an
+    // infinity in it is a sensor fault, which the plan's failsafe table answers with motors off:
+    // it is skipped, so it can't poison the calibration, the filter or the estimate, and the
+    // motors get 0 for the step (so a sensor that keeps failing keeps them stopped). The radio
+    // side still runs, so the ARM switch and the failsafe timer work as usual.
     MotorOutputs update(const ImuSample& imu, const RcInput& rc, float dt) noexcept;
 
     [[nodiscard]] const State& state() const noexcept;
@@ -69,9 +73,10 @@ public:
     // The settings in use.
     [[nodiscard]] const Config& config() const noexcept;
 
-    // Takes the rate loop's and the angle loop's settings and the gyro cut-off from `cfg`, in
-    // flight, for tuning: the controllers keep their state. The rest of `cfg` is ignored;
-    // the step, the calibration, the estimator and arming are set once, by the constructor.
+    // Takes the rate loop's and the angle loop's settings, the gyro cut-off and the motor idle
+    // from `cfg`, in flight, for tuning: the controllers keep their state. The rest of `cfg` is
+    // ignored; the step, the calibration, the estimator and arming are set once, by the
+    // constructor.
     void set_config(const Config& cfg) noexcept;
 
 private:
