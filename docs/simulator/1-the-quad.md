@@ -65,7 +65,7 @@ accelerometer reads):
 - **Rounding and clipping** like our board's MPU6000: 16-bit, ±2,000° a second and ±16 g.
 - **A noise switch:** off, the readings are true, neither rounded nor clipped. Tests use it
   ([settings](3-using-it.md#the-map-and-the-settings)); neither window does.
-- **Repeatable random numbers,** our own in `random.hpp` ([why](6-changing-it.md)). Each run and
+- **Repeatable random numbers,** our own in `random.hpp` ([why](7-changing-it.md)). Each run and
   reset starts from seed 1: the same bias and, in one build, the same flight for the same inputs.
 
 ## What it leaves out

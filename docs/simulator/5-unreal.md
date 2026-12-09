@@ -5,6 +5,9 @@ The Unreal project flies the same quad in a real-looking scene: our own `flight_
 on [the same fixed step](index.md#the-fixed-step). The game's one level, the Arena, is a free
 Epic sample scene on water.
 
+New to it? [Setting up the Unreal simulator](6-unreal-setup.md) goes from a fresh install to
+flying, step by step.
+
 The code is in
 [`sim/unreal/`](https://github.com/benjaminrisbey/drone-project/tree/main/sim/unreal). Its
 [README](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/README.md) covers
@@ -21,7 +24,7 @@ and [what each file and folder is](https://github.com/benjaminrisbey/drone-proje
 The `DroneSimCore` module compiles `flight_core` and `sim_core` from source: Unreal can't link what
 CMake builds, as on Linux it brings its own clang and C++ library. In `Private/Generated/`, a
 wrapper for each library `#include`s all its `.cpp` files, so each compiles as one file
-([what that asks of our code](6-changing-it.md)).
+([what that asks of our code](7-changing-it.md)).
 
 **The game calls our code through one class, `FDroneSimulation`** (`Public/DroneSimulation.h`),
 which wraps a [`sim::SimRunner`](3-using-it.md). In the editor each module is a library of its

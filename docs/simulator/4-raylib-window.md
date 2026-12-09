@@ -33,7 +33,7 @@ Every frame, `main.cpp`:
 
 ## The parts
 
-raylib stays in these: `sim_core` has [no window code](6-changing-it.md).
+raylib stays in these: `sim_core` has [no window code](7-changing-it.md).
 
 | Part | What it answers for |
 |---|---|
