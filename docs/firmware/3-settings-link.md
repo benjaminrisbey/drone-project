@@ -2,8 +2,15 @@
 
 How the settings page and the firmware talk over USB, agreed on 8 December 2026.
 [The settings page](../configurator/index.md) speaks it on one end and the firmware on the
-other (`firmware/core/`: `settings_link.hpp` answers the messages, `settings.hpp` is the list of
-settings).
+other, in `firmware/core/`:
+
+| Header | What it holds |
+|---|---|
+| `settings_link.hpp` | `SettingsLink`, which answers the messages |
+| `settings.hpp` | The list of settings: names, units, limits |
+| `live_data.hpp` | LIVE's reply, field by field |
+| `motor_test.hpp` | The motor test's rules: the 15 % cap and the half-second hold |
+| `fault_report.hpp` | The fault handler's record, and FAULT's reply |
 
 They use MSP, the packet format Betaflight uses with its app, with messages of our own. MSP
 brings a checksum the firmware needs anyway (the radio's CRSF protocol uses the same one), and
@@ -33,7 +40,9 @@ Every message is one packet of MSP version 2:
 
 - **The page asks and the firmware answers**, one request at a time. The answer carries the
   same message number: a reply, or a refusal with no data when the firmware doesn't know the
-  message, can't use the value, or won't do it now.
+  message, can't use the value (a setting that doesn't exist, a value that isn't a number,
+  MOTORS without four values), or won't do it now. A packet that is a reply or a refusal gets no
+  answer at all.
 - **No answer in 250 ms** and the page asks once more, then counts the link as broken. Saving
   may take 3 s.
 - **Every request is safe to send twice.** A message sets a value; it never adds to one.
@@ -43,7 +52,7 @@ Every message is one packet of MSP version 2:
 - **Nothing changes unless disarmed.** SET, SAVE, RESET and MOTORS are refused while armed or
   in failsafe.
 - **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
-  whatever the page does.
+  whatever the page does, and after that only once the ARM switch has been off.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
   it while a motor should turn, and a page that stops asking stops the motors.
 
@@ -64,8 +73,12 @@ mistake our firmware for theirs.
 | `0x5020` | MOTORS | 4 × `u16` motors 1 to 4, in 0.1 % | 4 × `u16` the values used: one over 15.0 % is held at 15.0 %. See [the motor test](#the-motor-test) |
 
 The firmware lists the settings it has, so the page keeps no list of its own: a new setting in
-the firmware shows up on the page. The names are `fc::Config`'s, such as `rates.roll.kp`
-([Settings](../flight-controller/3-settings.md)). Every setting is a number.
+the firmware shows up on the page. The names follow `fc::Config`'s, such as `rates.roll.kp`
+([Settings](../flight-controller/3-settings.md)), with `roll`, `pitch` and `yaw` for a vector's
+`x`, `y` and `z` (`rates.max_rate_dps.roll`). Every setting is a number.
+
+The page treats a refused FAULT as "no fault", so it still works with a firmware from before
+FAULT.
 
 A reply about a setting starts with the setting's number, so a reply that arrives late can't be
 taken for the next setting's.
@@ -92,7 +105,11 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Channels | count × `u16` | µs, channel 1 first, as the radio sent them |
 
 A field the board can't measure yet is 0. Slowest step and missed steps count from start-up and
-stop at 65 535.
+stop at 65 535. The channel count is 0 until the first channels frame arrives from the receiver.
+
+The page stops with an error on a state or "why it won't arm" number it doesn't know, so a new
+one needs both sides changed, and a new
+[version of the list](../configurator/index.md#changing-it).
 
 The time since start goes back only when the firmware has restarted. The page takes that as a
 restart and closes the link, because the settings may be the saved ones again.
@@ -154,7 +171,8 @@ it.
 
 - **Nucleo:** the board's own USB cable, which carries a serial port at 115 200 baud (the
   chip's USART2).
-- **Flight controller:** its USB port.
+- **Lucid H7, planned:** a spare serial port first, then its own USB port, which needs a USB
+  driver we haven't written ([the plan](5-lucid-h7.md#the-order)).
 
 ## Testing both sides
 

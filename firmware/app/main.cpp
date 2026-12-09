@@ -268,7 +268,7 @@ int main() {
             if (size > 0) {
                 (void)g_settings_uart.write(std::span{reply}.first(size));
                 // The loop's `now`, not a fresh hal::millis(): this pass's step compares with
-                // the same `now`, so the hold starts at once, even if the count just ticked over.
+                // the same `now`, so the hold starts at once, even if the count just ticked on.
                 g_last_tool_ms = now;
                 g_tool_seen = true;
             }

@@ -1,6 +1,6 @@
 # Using it in code
 
-For whoever calls the flight controller: the simulators today, the firmware next.
+For whoever calls the flight controller: both simulators and the firmware.
 
 ```cpp
 #include <fc/flight_controller.hpp>
@@ -25,10 +25,22 @@ can run inside the firmware's control loop.
 ## What comes out
 
 - **`fc::MotorOutputs`:** four commands from 0 to 1, in [motor order](1-conventions.md#motors).
-  All four are 0 unless armed, and while armed none is below `motor_idle`.
-- **`controller.state()`:** what the step saw and decided, for a display, telemetry or a log.
-  It has whether the quad is armed and what's stopping it, the mode flown, the attitude estimate,
-  the rates aimed for, each PID term and the motor commands.
+  All four are 0 unless armed, and while armed none is below `motor_idle`, except in a step
+  with a [bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading), which gets 0.
+- **`controller.state()`:** what the step saw and decided, for a display, telemetry or a log:
+
+| Field | What it holds |
+|---|---|
+| `arm_state`, `arm_block` | Disarmed, armed or failsafe, and [what's stopping it arming](4-arming-and-failsafe.md#arming) |
+| `failsafe_s` | Seconds in failsafe so far |
+| `mode` | The mode flown: failsafe always flies angle mode |
+| `calibrated`, `gyro_bias_dps` | Whether the start-up calibration is done, and the bias it measured |
+| `imu_fault` | The last sample had a NaN or an infinity in it, so the motors got 0 |
+| `gyro_dps` | The gyro after calibration and the filter: what the rate loop sees |
+| `attitude` | The attitude estimate |
+| `command` | The tilt, yaw rate and throttle asked for (in failsafe: level, on the last throttle) |
+| `rate_setpoint_dps`, `pid` | The rates aimed for, and each axis's P, I and D terms |
+| `motors` | The motor commands, as returned |
 
 ## The caller's jobs
 
@@ -36,10 +48,11 @@ can run inside the firmware's control loop.
    up for the step in `Config::loop_dt`, 1 ms.
 2. **Keep the quad still for the first second.** The gyro calibrates then, and nothing arms
    until it has.
-3. **Shape the sticks first** with `fc::stick_to_command()` from `rc.hpp`. The simulator uses a
-   deadband of 0.03 and an expo of 0.7.
+3. **Shape roll, pitch and yaw first** with `fc::stick_to_command()` from `rc.hpp`. The
+   simulator and the firmware use a deadband of 0.03 and an expo of 0.7. Throttle isn't
+   shaped, but keep it within 0 to 1: the controller doesn't check.
 4. **Clear `link_ok` when the radio link is lost.** [Failsafe](4-arming-and-failsafe.md#failsafe)
    depends on it.
-5. **Tune in flight with `set_config()`.** It takes new rates, angle-loop settings and gyro
-   cut-off, and the controllers keep what they've built up. Everything else in the
+5. **Tune in flight with `set_config()`.** It takes new rates, angle-loop settings, gyro
+   cut-off and `motor_idle`, and the controllers keep what they've built up. Everything else in the
    [settings](3-settings.md) is fixed when the controller is made.

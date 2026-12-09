@@ -45,7 +45,7 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    the starting values of global variables from flash into RAM, and runs the constructors of
    global objects.
 2. **Clocks.** The chip starts on a slow internal clock. The board's `init()` switches it to its
-   full speed.
+   full speed, then `hal::time_init()` starts the microsecond counter and the millisecond tick.
 3. **Motors.** The outputs start, sending "stop", so the ESC sees a valid signal early.
 4. **What the last run left.** If it ended in a [crash](#when-the-program-crashes), the fault
    handler's record is taken from RAM, for the settings page to ask about.
@@ -61,7 +61,7 @@ happens in the loop, so nothing in the flight controller has to be safe against 
 | `protocols/` | [The formats on the wires](../protocols/index.md), as plain C++: CRSF, MSP, DShot and their checksums |
 | `firmware/core/` | The firmware's logic that needs no hardware: the list of settings, the settings link, the settings as kept in flash, channels into sticks, IMU counts into units, the motor test's rules, the record a crash leaves |
 | `firmware/app/main.cpp` | The program: start-up and the loop |
-| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports, SPI, pin interrupts, the settings' flash, motor outputs, the fault handler's record. Headers only |
+| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports, SPI, pin interrupts, the settings' flash, motor outputs, the fault handler's record. Headers, and `spi_device.cpp`, which works the same on any chip |
 | `firmware/chip/<family>/` | Those headers' code for one family of chips, written to the chip's registers, and its fault handler |
 | `firmware/devices/` | Drivers for chips on the board: the two IMUs, the receiver |
 | `firmware/bsp/<board>/` | One board: its pins (`board.hpp`), clock set-up, motor outputs, linker script and self-test |
@@ -71,6 +71,23 @@ happens in the loop, so nothing in the flight controller has to be safe against 
 board's [self-test](4-the-nucleo.md#the-self-test) checks it on the chip.
 
 ST's register definitions and start-up code (CMSIS) are downloaded at build time.
+
+## What has run on real hardware
+
+All of it builds and passes its unit tests, but only some has met the real part. As of
+9 December 2026:
+
+| Part | On the Nucleo |
+|---|---|
+| Clock, time, serial ports, settings in flash, fault handler | Proven: the [self-test](4-the-nucleo.md#the-self-test) passes, and saved settings survive a restart |
+| Settings link | Proven: the settings page over the ST-Link's USB, every message |
+| Motor test | Proven over the settings link, with nothing on the motor pins: held at 15 %, ends half a second after the last request, and SAVE ends it |
+| Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
+| DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
+| IMU (ICM-42688) | **Never run:** the module hasn't arrived. `kImuAxes` is a guess until it has |
+| Lucid H7, its MPU6000 driver | **Never run:** [the plan](5-lucid-h7.md) |
+
+When something new first works on the bench, change this table.
 
 ## What the LED says
 
@@ -83,13 +100,21 @@ ST's register definitions and start-up code (CMSIS) are downloaded at build time
 
 ## Worth knowing
 
-- **No IMU, no motors.** If the IMU doesn't answer at start-up, every step counts as a sensor
-  fault and the motors stay stopped. The settings link and the receiver still work, so the
-  settings page can show what is wrong.
+- **No IMU, no motors.** If the IMU doesn't answer at start-up, the millisecond tick paces the
+  steps instead, 1000 a second, and every step counts as a sensor fault, so the motors stay
+  stopped. The settings link and the receiver still work, so the settings page can show what is
+  wrong.
+- **Interrupts, most urgent first:** the IMU's data-ready pin (priority 1), the receiver's
+  serial port (3), the settings link's (5) and the millisecond tick (6). The receiver's port is
+  the fast one: its queue overflows if the bytes wait too long.
 - **Saving stops the program for a second or two.** The chip can't fetch code from flash while it
   erases a sector, so the loop and the interrupts pause, and so do DShot frames. The timers don't:
   a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and settings
   can only be saved while disarmed.
+- **Saved settings belong to one list of settings.** The record in flash is a marker (`DRST`),
+  a hash of every setting's name in order, the count, the values and a CRC-32
+  (`settings_store.hpp`). Add, remove, rename or reorder a setting and the next firmware ignores
+  what was saved and starts on the defaults: say so in the release notes.
 - **A tool on the link keeps the quad disarmed.** After each request from the settings page the
   firmware won't arm for 2 s, and then only once the ARM switch has been off. The end of the
   wait can't arm the quad by itself.
@@ -118,9 +143,16 @@ their last speed. Ours
 3. **restarts the chip,** which comes back disarmed with the motors stopped.
 
 The next run picks the record up at start-up, and the settings page asks for it
-([FAULT](3-settings-link.md#faults)) and says what happened and where. A power cut loses it,
-because RAM keeps nothing without power. The self-test makes a fault on purpose and checks the
-record.
+([FAULT](3-settings-link.md#faults)) and says what happened and where. Start-up clears it as it
+reads it, so it lasts until the next reset; in the debugger it is `g_fault_record`. A power cut
+loses it, because RAM keeps nothing without power: the record carries a marker and a check sum,
+so what's left in RAM after power-up isn't taken for a fault. The self-test makes a fault on
+purpose and checks the record.
+
+Only the hard fault handler is ours. The other fault handlers aren't switched on, so every
+fault ends up there, but an interrupt with no handler of its own, or an NMI, still goes to ST's
+`Default_Handler`, which loops for ever with the timers running. Nothing in our code turns one
+on.
 
 To find the line, give the address to `addr2line` with the build that was on the board:
 

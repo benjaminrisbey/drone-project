@@ -5,8 +5,8 @@ plain HTML and TypeScript with no libraries in the page, and how it looks is a j
 done. The code is in
 [`configurator/`](https://github.com/benjaminrisbey/drone-project/tree/main/configurator).
 
-Until the firmware has its side of [the settings link](../firmware/3-settings-link.md), the page
-talks to a pretend flight controller.
+It talks to our firmware over [the settings link](../firmware/3-settings-link.md), or, with
+nothing plugged in, to a [pretend flight controller](#the-pretend-flight-controller).
 
 ## Running it
 
@@ -25,15 +25,39 @@ needs Chrome or Edge, because only they can open a serial port.
 | `npm test` | Runs the tests |
 | `npm run build` | Checks the types and builds the page into `dist/` |
 | `npm run format` | Formats the code with Prettier |
+| `npm run format:check` | Fails if Prettier would change anything: CI runs it, and the pre-commit hooks don't |
+
+## Connecting
+
+**Connect over USB** asks the browser for a serial port: on the Nucleo, the ST-Link's. The page
+then asks HELLO, and the status line shows the board's name and the firmware's version. It
+stops, and says why, when:
+
+- **The browser has no Web Serial:** the USB button is turned off, with a note.
+- **No port was chosen** in the browser's list.
+- **Nothing answered on that port,** or **what answered doesn't know our messages.** Is it
+  running our firmware?
+- **The firmware speaks another version of the message list** (HELLO's first field). The page
+  knows only its own, and won't guess.
+
+On Linux, opening the port needs permission: on most distributions, membership of the
+`dialout` group.
 
 ## What it does
 
-- **It asks the flight controller for its settings** and makes a box for each.
+- **It asks the flight controller for its settings** and makes a box for each, grouped by the
+  start of their names (`rates.roll`, `angle`, ...), with its limits, unit and default beside
+  it.
 - **Nothing is sent until you press Write.** The Changes list shows each value now beside the
-  new one first, and Write sends exactly that list.
-- **After writing, it reads everything back** and shows what the flight controller holds.
+  new one first, and Write sends exactly that list. A box that isn't a number, or is outside its
+  limits, stops Write until it's fixed. **Discard** puts every box back to what the flight
+  controller holds.
+- **After writing, it reads everything back** and shows what the flight controller holds. If
+  the firmware moved a value to a limit, the page says what it kept.
 - **A written setting is lost at power-off** until you press Save. The page warns for as long
   as the flight controller says it holds unsaved settings.
+- **Reset all to defaults** asks first, then puts every setting back at its default in the
+  flight controller's memory. Like a write, it needs Save to last.
 - **Save and the backup file take what the flight controller holds,** so they wait until what
   you have typed is written or discarded.
 - **While the drone is armed or in failsafe, the settings are locked.** The firmware refuses
@@ -41,8 +65,15 @@ needs Chrome or Edge, because only they can open a serial port.
 - **If an answer is lost, or the flight controller restarts, the page closes the link,**
   because it can no longer be sure what the flight controller holds. Connecting again shows
   it.
-- **A backup file** is one `name = value` line for each setting. Loading one only fills in the
-  boxes.
+- **A backup file,** `drone-settings.txt`, is a `#` line naming the board and firmware, then
+  one `name = value` line for each setting. Loading one only fills in the boxes, and lists any
+  name the flight controller doesn't have and any line it couldn't read. It can't be loaded
+  while armed.
+- **The live view** shows LIVE's readings ([Live data](../firmware/3-settings-link.md#live-data)),
+  asked for ten times a second: the state and why it won't arm, the radio link, the mode,
+  whether the sensors are faulty, the attitude, the gyro, the rates aimed for, the motors, the
+  battery, the radio's channels, the slowest step, the missed steps and how long it's been
+  running.
 - **If the firmware crashed before this start, the page says so** as it connects: what went
   wrong, where in the program, and the command that names the line in the code
   ([Faults](../firmware/3-settings-link.md#faults)).
@@ -61,9 +92,21 @@ way. **Take the propellers off first.** It uses
 - **The motors stop by themselves.** The page asks again every 0.1 s while a slider is above
   0, and the firmware stops a motor half a second after the last request. So closing the page,
   pulling the cable or a crash in the browser all stop them.
-- **Stop all motors, unticking the box, a write, arming or disconnecting** put every slider
-  back to 0.
+- **Anything that locks the test puts every slider back to 0:** unticking the box, a write,
+  save or reset, arming or failsafe. So do **Stop all motors** and disconnecting.
 - **The firmware decides.** It refuses the test unless it is disarmed, and the page says so.
+
+## The pretend flight controller
+
+**Use a pretend flight controller** answers the same messages the firmware does, from
+`src/link/pretend.ts`, and the tests talk to it too. It isn't the firmware:
+
+- **It has the firmware's settings and defaults, but made-up limits.** The real limits are
+  whatever the firmware sends.
+- **It never arms, has no radio link and never reports a fault,** so the lock and the fault
+  notice can't be seen with it. Its live readings are a quad rocking gently on the bench.
+- **It keeps its settings over a disconnect,** as if it stayed powered, but not over reloading
+  the page.
 
 ## Where things are
 
@@ -108,3 +151,6 @@ builds what it needs and runs it.
 - **A new message or field** starts on [The settings link](../firmware/3-settings-link.md),
   then goes in `firmware/tests/settings_link/packets.txt`, then in the code on both sides.
   Then run `scripts/check-settings-link.sh`.
+- **A change an older page would misread,** such as a field moved, or a new state or "why it
+  won't arm" number (the page stops on one it doesn't know), also changes the list's version on
+  both sides: `kSettingsListVersion` in the firmware and `LIST_VERSION` in `messages.ts`.

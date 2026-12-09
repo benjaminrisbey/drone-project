@@ -78,6 +78,22 @@ Each step ends with something to see. Propellers off throughout.
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
 9. **USB** for the settings link, last: it's the biggest driver and nothing else waits for it.
 
+## To decide before starting
+
+What the code as it stands would trip over:
+
+- **A microsecond timer.** The F4's `time.cpp` counts microseconds on TIM5, and on the Lucid
+  TIM5 drives motors 3 and 4. Pick another 32-bit timer (TIM2 is the H7's other one) before
+  step 1, or step 5 breaks the clock.
+- **A program small enough for step 1.** The build compiles all six chip files and `main.cpp`,
+  which needs every `board.hpp` constant, including a `kSettingsUart` the Lucid's doesn't have
+  yet. Either stub the chip files that don't exist yet, or build a blink-only program first.
+- **Pins to drive at start-up.** Nothing drives PC13 (the 9 V supply, `kVtxPower`), IMU 2's
+  chip-select (`kImu2Cs`) or the other chip-selects (`kUnusedChipSelects`) yet: the Lucid's
+  `board::init()` must.
+- **The power supply.** `board.cmake` already sets `USE_PWR_LDO_SUPPLY`, so ST's start-up code
+  chooses the LDO; check that against the board before writing step 1's power set-up.
+
 ## To check on the board
 
 - **Which serial port the receiver is on.** Not written down when the drone was built.

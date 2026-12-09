@@ -56,8 +56,12 @@ again, and an ARM switch left on must be
 `rc_input_from_axes()` (`radio.hpp`) turns a joystick's axes, each -1 to +1 and positive as for
 the [sticks](../flight-controller/1-conventions.md#sticks), into `fc::RcInput`. Throttle too
 runs -1 (down) to +1, coming out 0 to 1. Roll, pitch and yaw get the simulator's
-[deadband and expo](../flight-controller/2-using-it.md#the-callers-jobs). ARM is on above 0; MODE
-flies [acro](../flight-controller/index.md#the-two-modes) below -0.5, angle mode otherwise.
+[deadband and expo](../flight-controller/2-using-it.md#the-callers-jobs), 0.03 and 0.7, which
+with the default 670° a second at full stick turn about 200° a second per unit of stick near the
+centre, like the FPV simulators' default rates. Both windows share them, as constants in
+`radio.cpp`: change the stick feel there. ARM is on above 0; MODE flies
+[acro](../flight-controller/index.md#the-two-modes) below -0.5, angle mode otherwise, and above
++0.5 also sets `rth_switch`, which nothing uses yet.
 
 `AxisLayout` says which axis is which. A missing axis reads 0, the centre: half throttle (so the
 quad won't arm), ARM off, angle mode.

@@ -16,6 +16,9 @@ Before you change the code:
 - **Adding a `.cpp` file to `sim_core` or taking one out** means changing
   [Unreal's wrapper](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/Source/DroneSimCore/Private/Generated/sim_core.cpp)
   by hand for now: see the warning on [The Unreal simulator](5-unreal.md).
+- **Nothing checks the one-file and no-RTTI, no-exceptions rules yet.** Until the Unreal build works from this
+  repository ([the warning](5-unreal.md)), neither CMake nor CI compiles `sim_core` the way
+  Unreal does, so a break shows only in an Unreal build.
 - **Unreal code includes `sim_core`'s headers after its own,** so they can't use a name Unreal
   defines as a macro, such as `check`, `verify` or `PI`.
 - **Use our own random numbers,** `sim::Random`: the standard library's distributions turn the

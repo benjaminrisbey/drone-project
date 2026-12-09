@@ -51,9 +51,13 @@ surface, or the quad touches down on the ground or a floor tilted more than 45°
 reported, in `SimEvents::hard_hit` ([each frame](3-using-it.md#each-frame)): the quad isn't
 disarmed or reset.
 
+When a frame has several, the one reported is the hardest: the one with the largest of its
+speed over 3 m/s and its tilt over 45°.
+
 ## Foliage
 
-Leaves and bushes slow and shake the quad but never stop it (`foliage.hpp`, `FoliageParams`):
+Leaves and bushes slow and shake the quad but never stop it (`foliage.hpp`, `FoliageParams`).
+A quad resting on the ground is left alone.
 
 - **A drag:** flown straight through, the quad loses 2 m/s for every metre of the thickest
   leaves, whatever its speed. The accelerometer feels it.
@@ -65,7 +69,8 @@ Leaves and bushes slow and shake the quad but never stop it (`foliage.hpp`, `Fol
 
 A runner can have edges: north and east limits, in metres from the pad (`set_bounds()`). A quad
 past one after a frame's steps, at any height, goes back on the pad, disarmed, as after a
-[reset](3-using-it.md#the-map-and-the-settings); `SimEvents::left_map` says so.
+[reset](3-using-it.md#the-map-and-the-settings); `SimEvents::left_map` says so, and the Unreal
+game shows "Left the map: back on the pad" for 3 s.
 
 ## A map of your own
 

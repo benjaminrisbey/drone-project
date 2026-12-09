@@ -56,7 +56,19 @@ When the radio link is lost while armed:
 
 The 1 s is `arming.failsafe_hold_s` in the [settings](3-settings.md#arming).
 
+**While the link is down, the ARM switch isn't trusted,** because the receiver's values are
+stale. Switching ARM off during failsafe doesn't disarm; the link coming back with ARM off does.
+And a switch seen "on" during an outage doesn't arm: a lost link never arms or disarms anything
+by itself, except through failsafe.
+
 ## A bad sensor reading
 
 An IMU reading with a NaN or an infinity in it is thrown away, and the motors get 0 for that
 step. A sensor that keeps failing keeps them stopped.
+
+- **The quad stays armed.** The motors start again with the next good reading, with no need
+  to switch ARM off and on.
+- **The rate loop is reset,** so the I terms start again from 0.
+- **The radio side still runs:** switching ARM off disarms, and the failsafe timer counts.
+- **A bad reading never reaches the calibration,** the gyro filter or the estimate.
+- `state().imu_fault` says it happened.

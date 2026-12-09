@@ -58,7 +58,8 @@ the frame rate, so 16 or 17 a frame at 60 frames a second. See
 
 - **Nothing crashes.** The quad bounces off whatever it hits and flies on. A hit that would have
   crashed a real quad is only reported: the raylib window shows it for 3 s, the Unreal game not
-  at all ([hard hits](2-what-it-hits.md#hard-hits)).
+  at all ([hard hits](2-what-it-hits.md#hard-hits)). Leaving the Arena's edges puts the quad back
+  on the pad, and the Unreal game says so for 3 s.
 - **No radio, no flying.** No key flies the quad. With no radio the link counts as lost, so the
   quad won't arm ([the radio](3-using-it.md#the-radio)).
 - **The noise repeats.** The IMU's noise and the foliage shake come from our own seeded random

@@ -15,8 +15,9 @@ the same pull request.
 
 ## The rate loop
 
-One set of gains for each axis, in `rates.roll`, `rates.pitch` and `rates.yaw`. A correction of
-±1 is all the motors can give.
+One set of gains for each axis, in `rates.roll`, `rates.pitch` and `rates.yaw`. A correction
+goes up on some motors and down on the others, so on one axis alone about ±0.47 already spreads
+them from the idle to full; past that, [the mixer](index.md#worth-knowing) scales it down.
 
 | Setting | Roll and pitch | Yaw | What it does |
 |---|---|---|---|
@@ -24,11 +25,14 @@ One set of gains for each axis, in `rates.roll`, `rates.pitch` and `rates.yaw`. 
 | `ki` | 0.0030 | 0.0030 | I: correction per °/s of error, for each second it lasts |
 | `kd` | 0.000060 | 0.000150 | D: correction per °/s² of change in the gyro reading |
 | `i_limit` | 0.15 | 0.15 | The most the I term can reach |
-| `output_limit` | 1.0 | 1.0 | The most the three terms together can ask for |
-| `d_cutoff_hz` | 50 Hz | 50 Hz | Low-pass filter on the D term. 0 turns it off |
+| `output_limit` | 1.0 | 1.0 | The most the three terms together can ask for. 0 means no limit |
+| `d_cutoff_hz` | 50 Hz | 50 Hz | Low-pass filter on the D term, set up from each step's real `dt`. 0 turns it off |
 
 Yaw's gains are higher because the props' drag turns the quad far more weakly than their thrust
 rolls and pitches it. Below `rates.i_throttle_min`, 0.05, the I terms hold still.
+
+`angle.max_rate_dps` limits roll and pitch only: in angle mode, yaw still turns at up to
+`rates.max_rate_dps`.
 
 ## Sensing
 
@@ -36,15 +40,15 @@ rolls and pitches it. Below `rates.i_throttle_min`, 0.05, the I terms hold still
 |---|---|---|
 | `loop_dt` | 0.001 s | The step the gyro filter is set up for: 1 kHz |
 | `gyro_cutoff_hz` | 60 Hz | Low-pass filter on the gyro, for the rate loop. 0 turns it off |
-| `calibration.samples` | 1000 | Gyro readings averaged at start-up: 1 s |
+| `calibration.samples` | 1000 | Gyro readings averaged at start-up: 1 s at 1 kHz. It counts readings, so at another rate change it with `loop_dt` |
 | `calibration.motion_threshold_dps` | 8 °/s | A reading this far from the average means the quad moved: calibration starts again |
 | `attitude.kp` | 0.2 | How hard the accelerometer pulls the estimate towards "down" in flight: a 5 s time constant |
-| `attitude.kp_fast` | 5.0 | The same while disarmed, so the estimate settles in 0.2 s before take-off |
+| `attitude.kp_fast` | 5.0 | The same while disarmed, so the estimate settles in 0.2 s before take-off. Disarmed, the estimate also ignores `accel_max_rate_dps` and learns no bias |
 | `attitude.ki` | 0.01 | How fast the estimate learns a gyro bias the calibration missed |
 | `attitude.ki_max_error` | 0.1 | It only learns while the error is small, about 6° |
 | `attitude.max_bias_dps` | 5 °/s | The most bias it will learn |
 | `attitude.accel_band_g` | 0.05 g | The accelerometer is trusted fully at exactly 1 g, and not at all this far from it |
-| `attitude.accel_max_rate_dps` | 50 °/s | The accelerometer isn't trusted at all when the quad rotates this fast |
+| `attitude.accel_max_rate_dps` | 50 °/s | The accelerometer is trusted less the faster the quad rotates, on all three axes together (yaw included), and not at all from this rate up |
 
 ## Arming
 

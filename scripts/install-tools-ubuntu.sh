@@ -32,13 +32,13 @@ CLANG_TIDY_VERSION=21.1.6
 PRE_COMMIT_VERSION=4.7.0
 ZENSICAL_VERSION=0.1.2 # same version as flake.nix (nixpkgs)
 
-# The Arm compiler comes from Arm's own release rather than apt (Ubuntu's is GCC 13), the release
-# nixpkgs builds gcc-arm-embedded from in flake.lock, so CI, the dev container and `nix develop`
-# all build the firmware with the same compiler. When flake.lock moves to a newer one, update the
-# version to match (`nix eval --inputs-from . nixpkgs#gcc-arm-embedded.src`) and take the
-# checksums from the .sha256asc file Arm publishes next to each tarball. They can differ from
-# nixpkgs': Arm uploaded 15.3.rel2 again on 2026-10-12, three days after nixpkgs pinned the first
-# upload, which only nixpkgs' cache still has.
+# The Arm compiler comes from Arm's own release rather than apt (Ubuntu's is GCC 13), pinned to the
+# release nixpkgs builds gcc-arm-embedded from in flake.lock, so CI, the dev container and
+# `nix develop` all build the firmware with the same release. When flake.lock moves to a newer
+# one, update the version to match (`nix eval --inputs-from . nixpkgs#gcc-arm-embedded.src`) and
+# take the checksums from the .sha256asc file Arm publishes next to each tarball. They can differ
+# from nixpkgs': Arm uploaded 15.3.rel2 again on 2026-10-12, three days after nixpkgs pinned the
+# first upload, which only nixpkgs' cache still has.
 ARM_TOOLCHAIN_VERSION=15.3.rel2
 ARM_TOOLCHAIN_SHA256_X86_64=463df9665c246fa13bab2102115bbf83440661b6eb70b44f3dfd4712ca30037a
 ARM_TOOLCHAIN_SHA256_AARCH64=a0dc18893171d39dec82fd8d57eeab3da836fd3df4b61978db3eccbf4a6bb948
