@@ -1,0 +1,129 @@
+// What the page asks the flight controller for: one function for each message.
+
+import { Link, LinkError } from './link.ts'
+import {
+  encodeIndex,
+  encodeMotors,
+  encodeSet,
+  FAULT,
+  HELLO,
+  LIST_VERSION,
+  LIVE,
+  MOTORS,
+  parseFault,
+  parseHello,
+  parseIndex,
+  parseLive,
+  parseMotors,
+  parseSet,
+  parseSetting,
+  RESET,
+  SAVE,
+  SET,
+  SETTING,
+  type FaultReport,
+  type Hello,
+  type Live,
+  type Setting,
+} from './messages.ts'
+import { NO_DATA } from './msp.ts'
+
+/** Storing the settings in the chip's flash may take this long. */
+const SAVE_TIMEOUT_MS = 3000
+
+/** The firmware speaks a version of the message list that this page doesn't. */
+export class WrongVersionError extends Error {
+  readonly listVersion: number
+
+  constructor(listVersion: number) {
+    super(`the firmware speaks version ${listVersion} of the message list`)
+    this.listVersion = listVersion
+  }
+}
+
+/** Asks who's there. Throws a WrongVersionError for a message list this page doesn't know. */
+export async function sayHello(link: Link): Promise<Hello> {
+  const hello = parseHello(await link.ask(HELLO))
+  if (hello.listVersion !== LIST_VERSION) {
+    throw new WrongVersionError(hello.listVersion)
+  }
+  return hello
+}
+
+/** Reads every setting the flight controller has, with its value now. */
+export async function readSettings(
+  link: Link,
+  count: number,
+): Promise<Setting[]> {
+  const settings: Setting[] = []
+  for (let index = 0; index < count; index++) {
+    const data = await link.ask(SETTING, encodeIndex(index), {
+      isReply: isAbout(index),
+    })
+    settings.push(parseSetting(data))
+  }
+  return settings
+}
+
+/** Changes one setting. Resolves with the value the flight controller kept. */
+export async function setValue(
+  link: Link,
+  index: number,
+  value: number,
+): Promise<number> {
+  const data = await link.ask(SET, encodeSet({ index, value }), {
+    isReply: isAbout(index),
+  })
+  return parseSet(data).value
+}
+
+/** Stores the settings, so they are kept over a restart. */
+export async function save(link: Link): Promise<void> {
+  await link.ask(SAVE, NO_DATA, { timeoutMs: SAVE_TIMEOUT_MS })
+}
+
+/** Puts every setting back to its default, in memory. */
+export async function resetToDefaults(link: Link): Promise<void> {
+  await link.ask(RESET)
+}
+
+export async function readLive(link: Link): Promise<Live> {
+  return parseLive(await link.ask(LIVE))
+}
+
+/**
+ * How the run before this start ended. Resolves with the fault handler's report if it ended in a
+ * fault, and with null if it didn't, or if the firmware refuses FAULT because it doesn't know it:
+ * either way there is nothing to report.
+ */
+export async function readFault(link: Link): Promise<FaultReport | null> {
+  let data: Uint8Array
+  try {
+    data = await link.ask(FAULT)
+  } catch (error) {
+    if (error instanceof LinkError && error.failure === 'refused') return null
+    throw error
+  }
+  const fault = parseFault(data)
+  return fault.happened ? fault : null
+}
+
+/**
+ * Asks for motors 1 to 4 to spin at these percentages, for the motor test. The flight controller
+ * holds them for half a second, so this must be sent again while they should go on turning.
+ * Resolves with the percentages it kept: it holds each at most at 15 %.
+ */
+export async function testMotors(
+  link: Link,
+  percent: number[],
+): Promise<number[]> {
+  return parseMotors(await link.ask(MOTORS, encodeMotors(percent)))
+}
+
+/**
+ * A reply about a setting starts with the setting's number. Checking it stops a late reply
+ * about one setting from being taken for the next one's.
+ */
+function isAbout(index: number): (data: Uint8Array) => boolean {
+  return (data) => data.length >= 2 && parseIndex(data) === index
+}

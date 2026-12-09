@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "settings-page",
+      "runtimeExecutable": "nix",
+      "runtimeArgs": [
+        "develop",
+        "--command",
+        "npm",
+        "--prefix",
+        "configurator",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5173",
+        "--strictPort"
+      ],
+      "port": 5173
+    }
+  ]
+}

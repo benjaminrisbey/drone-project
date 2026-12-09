@@ -1,0 +1,115 @@
+#include "fw/settings.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace fw {
+
+namespace {
+
+// One row of the table: what the settings page is told about a setting, and a function that
+// finds the setting's number inside a Config.
+struct Row {
+    using Field = float& (*)(fc::Config&);
+
+    constexpr Row(std::string_view name, std::string_view unit, float lowest, float highest,
+                  Field field_of) noexcept
+        : info{.name = name, .unit = unit, .lowest = lowest, .highest = highest}, field{field_of} {}
+
+    SettingInfo info;
+    Field field;
+};
+
+// The function for one member of a Config, however deeply it is nested: FW_FIELD(rates.roll.kp)
+// is a function that returns `c.rates.roll.kp` by reference. (A lambda that captures nothing
+// turns into a plain function pointer.) Returning `float&` means a member that isn't a float
+// doesn't compile, instead of being quietly converted.
+#define FW_FIELD(path) ([](fc::Config& c) -> float& { return c.path; })
+
+// The order is the settings' numbers on the link. The limits are what the settings page lets a
+// pilot type: wide enough to tune with, narrow enough that a slip of the finger is refused.
+constexpr std::array kRows{
+    // Flying
+    Row{"rates.max_rate_dps.roll", "deg/s", 100.0F, 2000.0F, FW_FIELD(rates.max_rate_dps.x)},
+    Row{"rates.max_rate_dps.pitch", "deg/s", 100.0F, 2000.0F, FW_FIELD(rates.max_rate_dps.y)},
+    Row{"rates.max_rate_dps.yaw", "deg/s", 100.0F, 2000.0F, FW_FIELD(rates.max_rate_dps.z)},
+    Row{"angle.max_tilt_deg", "deg", 10.0F, 80.0F, FW_FIELD(angle.max_tilt_deg)},
+    Row{"angle.kp", "", 0.0F, 20.0F, FW_FIELD(angle.kp)},
+    Row{"angle.max_rate_dps", "deg/s", 50.0F, 1000.0F, FW_FIELD(angle.max_rate_dps)},
+    // The rate loop
+    Row{"rates.roll.kp", "", 0.0F, 0.05F, FW_FIELD(rates.roll.kp)},
+    Row{"rates.roll.ki", "", 0.0F, 0.05F, FW_FIELD(rates.roll.ki)},
+    Row{"rates.roll.kd", "", 0.0F, 0.001F, FW_FIELD(rates.roll.kd)},
+    Row{"rates.roll.i_limit", "", 0.0F, 1.0F, FW_FIELD(rates.roll.i_limit)},
+    Row{"rates.roll.output_limit", "", 0.0F, 1.0F, FW_FIELD(rates.roll.output_limit)},
+    Row{"rates.roll.d_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(rates.roll.d_cutoff_hz)},
+    Row{"rates.pitch.kp", "", 0.0F, 0.05F, FW_FIELD(rates.pitch.kp)},
+    Row{"rates.pitch.ki", "", 0.0F, 0.05F, FW_FIELD(rates.pitch.ki)},
+    Row{"rates.pitch.kd", "", 0.0F, 0.001F, FW_FIELD(rates.pitch.kd)},
+    Row{"rates.pitch.i_limit", "", 0.0F, 1.0F, FW_FIELD(rates.pitch.i_limit)},
+    Row{"rates.pitch.output_limit", "", 0.0F, 1.0F, FW_FIELD(rates.pitch.output_limit)},
+    Row{"rates.pitch.d_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(rates.pitch.d_cutoff_hz)},
+    Row{"rates.yaw.kp", "", 0.0F, 0.05F, FW_FIELD(rates.yaw.kp)},
+    Row{"rates.yaw.ki", "", 0.0F, 0.05F, FW_FIELD(rates.yaw.ki)},
+    Row{"rates.yaw.kd", "", 0.0F, 0.001F, FW_FIELD(rates.yaw.kd)},
+    Row{"rates.yaw.i_limit", "", 0.0F, 1.0F, FW_FIELD(rates.yaw.i_limit)},
+    Row{"rates.yaw.output_limit", "", 0.0F, 1.0F, FW_FIELD(rates.yaw.output_limit)},
+    Row{"rates.yaw.d_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(rates.yaw.d_cutoff_hz)},
+    Row{"rates.i_throttle_min", "", 0.0F, 0.5F, FW_FIELD(rates.i_throttle_min)},
+    // Sensing
+    Row{"gyro_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(gyro_cutoff_hz)},
+    // The motors
+    Row{"motor_idle", "", 0.0F, 0.2F, FW_FIELD(motor_idle)},
+};
+
+#undef FW_FIELD
+
+constexpr fc::Config kDefaults{};
+
+} // namespace
+
+std::size_t setting_count() noexcept {
+    return kRows.size();
+}
+
+std::optional<SettingInfo> setting_info(std::size_t index) noexcept {
+    if (index >= kRows.size()) {
+        return std::nullopt;
+    }
+    return kRows[index].info;
+}
+
+float setting_value(const fc::Config& cfg, std::size_t index) noexcept {
+    if (index >= kRows.size()) {
+        return 0.0F;
+    }
+    // A row's function takes a Config it could change, so that set_setting can use it too. Here
+    // it is only read from, so handing it a const Config is safe.
+    return kRows[index].field(const_cast<fc::Config&>(cfg));
+}
+
+float setting_default(std::size_t index) noexcept {
+    return setting_value(kDefaults, index);
+}
+
+std::optional<float> set_setting(fc::Config& cfg, std::size_t index, float value) noexcept {
+    if (index >= kRows.size() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    const Row& row = kRows[index];
+    const float kept = std::clamp(value, row.info.lowest, row.info.highest);
+    row.field(cfg) = kept;
+    return kept;
+}
+
+bool same_settings(const fc::Config& a, const fc::Config& b) noexcept {
+    for (std::size_t i = 0; i < kRows.size(); ++i) {
+        if (setting_value(a, i) != setting_value(b, i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace fw

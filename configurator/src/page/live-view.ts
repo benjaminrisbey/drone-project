@@ -1,0 +1,49 @@
+// The live readings, as rows of a label and text.
+
+import { make } from './dom.ts'
+import type { Axes, Live } from '../link/messages.ts'
+
+/** Each reading's label and text, in the order shown. */
+export function liveRows(live: Live): [label: string, text: string][] {
+  return [
+    ['State', live.state],
+    ["Why it won't arm", live.armBlock],
+    ['Radio link', live.radioLinkUp ? 'up' : 'down'],
+    ['Mode', live.angleMode ? 'angle' : 'acro'],
+    ['Sensors', live.sensorFault ? 'fault' : 'ok'],
+    ['Roll, pitch, yaw', `${axes(live.attitudeDeg)} deg`],
+    ['Gyro', `${axes(live.gyroDps)} deg/s`],
+    ['Rate target', `${axes(live.rateTargetDps)} deg/s`],
+    ['Motors 1 to 4', `${tenths(live.motorsPercent)} %`],
+    ['Battery', `${live.batteryV.toFixed(2)} V`],
+    ['Slowest step', `${live.slowestStepUs} us`],
+    ['Missed steps', String(live.missedSteps)],
+    [
+      'Radio channels',
+      live.channelsUs.length > 0 ? `${live.channelsUs.join(', ')} us` : 'none',
+    ],
+    ['Running for', `${(live.timeMs / 1000).toFixed(1)} s`],
+  ]
+}
+
+/** Shows the readings in a <dl>. Its rows are made the first time and only refilled after. */
+export function showLive(list: HTMLElement, live: Live): void {
+  const rows = liveRows(live)
+  if (list.children.length !== rows.length * 2) {
+    list.replaceChildren(
+      ...rows.flatMap(([label]) => [make('dt', label), make('dd')]),
+    )
+  }
+  rows.forEach(([, text], row) => {
+    const reading = list.children[row * 2 + 1]
+    if (reading) reading.textContent = text
+  })
+}
+
+function axes({ roll, pitch, yaw }: Axes): string {
+  return tenths([roll, pitch, yaw])
+}
+
+function tenths(values: number[]): string {
+  return values.map((value) => value.toFixed(1)).join(', ')
+}

@@ -1,0 +1,66 @@
+# How the flight controller works
+
+`flight_core` is the flight controller's brain. A thousand times a second it takes one reading
+from the IMU (the gyro and the accelerometer) and the pilot's sticks, and gives back four motor
+commands. It has no hardware code in it, so the same files run in the unit tests, in both
+simulators and in the firmware: what we tune in the simulator is what flies.
+
+The code is in
+[`flight_core/`](https://github.com/benjaminrisbey/drone-project/tree/main/flight_core), with
+its headers in `include/fc/`.
+
+## One step
+
+```mermaid
+flowchart TD
+    imu["IMU reading"] --> cal["Gyro calibration"]
+    cal --> filter["Gyro filter"]
+    cal --> est["Attitude estimate"]
+    imu -->|accelerometer| est
+    sticks["Sticks"] --> angle["Angle loop"]
+    est --> angle
+    angle -->|angle mode| rate["Rate loop"]
+    sticks -->|acro mode| rate
+    filter --> rate
+    rate --> mixer["Mixer"]
+    mixer --> arming["Arming and failsafe"]
+    sticks --> arming
+    arming --> motors["4 motor commands"]
+```
+
+| Stage | What it does | Header |
+|---|---|---|
+| Stick shaping | Before the step, the caller limits each stick, takes out a small dead zone at the centre and softens the middle (expo) | `rc.hpp` |
+| Gyro calibration | Averages the gyro for a second at start-up, sitting still, and takes that bias off every reading | `attitude.hpp` |
+| Gyro filter | A 60 Hz low-pass filter that takes motor vibration out of the gyro | `filter.hpp` |
+| Attitude estimate | Works out which way is up by blending the gyro (quick, but drifts) with the accelerometer (noisy, but knows where down is) | `attitude.hpp` |
+| Angle loop | Angle mode only: the sticks set a tilt, and the tilt error sets how fast to rotate | `angle.hpp` |
+| Rate loop | A PID controller for each axis drives the measured rotation rate to the rate asked for | `rate_controller.hpp`, `pid.hpp` |
+| Mixer | Turns the throttle and the roll, pitch and yaw corrections into four motor commands | `mixer.hpp` |
+| Arming and failsafe | Keeps the motors off unless armed, and takes over when the radio link is lost | `arming.hpp` |
+
+`flight_controller.hpp` holds the `FlightController`, which runs these in order each step:
+see [Using it in code](2-using-it.md).
+
+## The two modes
+
+The MODE switch picks one.
+
+- **Acro:** the sticks set how fast the quad rotates, up to 670° a second. Centre them and it
+  stops turning, but stays tilted.
+- **Angle:** the sticks set a tilt, up to 55°, and the quad levels itself when they're let go.
+  The yaw stick still sets a rate.
+
+## Worth knowing
+
+- **The D term works on the gyro reading, not the error,** so a flick of the stick doesn't kick
+  the motors.
+- **The I term holds still below 5 % throttle** and clears when the motors are off, so it can't
+  wind up on the ground and flip the quad on take-off.
+- **When the motors run out of room, attitude beats throttle, and roll and pitch beat yaw.**
+- **Armed, no motor stops.** Each gets at least the idle, so none has to start again from
+  standstill in flight.
+- **The accelerometer is ignored in hard turns and flips,** when it's wrong about where down is.
+- **Heading drifts slowly,** because there's no compass.
+- **Angle mode is for flying the right way up.** Its angles stop making sense with the nose
+  pointing straight up or down.

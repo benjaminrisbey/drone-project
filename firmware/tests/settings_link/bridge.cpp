@@ -1,0 +1,178 @@
+// A stand-in for the firmware's main loop, for scripts/check-settings-link.sh: bytes from
+// standard input go to the firmware's settings link, and its answers go to standard output. The
+// settings page's own code talks to it (configurator/tests/firmware.test.ts), which checks the two
+// ends of the link against each other on the PC.
+//
+//   settings_link_bridge [--armed | --failsafe] [--no-save] [--changed]
+//                        [--live-example-1 | --live-example-2 | --live-example-3]
+//                        [--fault-undefined-instruction | --fault-bus-error]
+
+#include <fw/fault_report.hpp>
+#include <fw/live_data.hpp>
+#include <fw/motor_test.hpp>
+#include <fw/settings_link.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace {
+
+// The two faults in packets.txt's FAULT replies.
+constexpr fw::FaultReport kUndefinedInstruction{.pc = 0x08001234U,
+                                                .lr = 0x08000F57U,
+                                                .xpsr = 0x01000000U,
+                                                .cfsr = 0x00010000U,
+                                                .hfsr = 0x40000000U};
+constexpr fw::FaultReport kBusError{.pc = 0x08002468U,
+                                    .lr = 0x080024ABU,
+                                    .xpsr = 0x0100000FU,
+                                    .cfsr = 0x00008200U,
+                                    .hfsr = 0x40000000U,
+                                    .mmfar = 0x60000000U,
+                                    .bfar = 0x60000000U};
+
+// The samples in the three live replies of packets.txt, before the link encodes them.
+fw::LiveData example_sample(int which) {
+    fw::LiveData d;
+    if (which == 1) { // "live reply"
+        d.time_ms = 12345;
+        d.arm_block = fw::LiveArmBlock::NoLink;
+        d.angle_mode = true;
+        d.attitude_deg = {.x = 1.5F, .y = -2.0F, .z = 90.0F};
+        d.gyro_dps = {.x = 12.3F, .y = -4.5F, .z = 0.7F};
+        d.rate_target_dps = {.x = 10.0F, .y = -5.0F, .z = 0.0F};
+        d.motors = {0.125F, 0.13F, 0.12F, 0.128F};
+        d.battery_mv = 16800;
+        d.slowest_step_us = 180;
+        d.channels_us = {1500, 1500, 1000, 1500};
+        d.channel_count = 4;
+    } else if (which == 2) { // "live reply armed"
+        d.time_ms = 600000;
+        d.state = fc::ArmState::Armed;
+        d.arm_block = fw::LiveArmBlock::None;
+        d.link_up = true;
+        d.sensor_fault = true;
+        d.attitude_deg = {.x = -45.0F, .y = 30.5F, .z = -179.9F};
+        d.gyro_dps = {.x = 250.0F, .y = -120.5F, .z = 5.0F};
+        d.rate_target_dps = {.x = 300.0F, .y = -100.0F, .z = 0.0F};
+        d.motors = {0.555F, 0.6F, 0.482F, 1.0F};
+        d.battery_mv = 14800;
+        d.slowest_step_us = 412;
+        d.missed_steps = 3;
+    } else { // "live reply failsafe": both counters are past what their fields can carry
+        d.time_ms = 4294967295U;
+        d.state = fc::ArmState::Failsafe;
+        d.arm_block = fw::LiveArmBlock::None;
+        d.angle_mode = true;
+        d.motors = {0.3F, 0.3F, 0.3F, 0.3F};
+        d.slowest_step_us = 70000;
+        d.missed_steps = 70000;
+        d.channels_us = {988};
+        d.channel_count = 1;
+    }
+    return d;
+}
+
+// The firmware around the link: settings held in memory, and live data the arguments choose.
+class Host final : public fw::SettingsHost {
+public:
+    [[nodiscard]] bool changes_allowed() const override {
+        return state == fc::ArmState::Disarmed;
+    }
+    [[nodiscard]] const fc::Config& config() const override {
+        return cfg;
+    }
+    void apply(const fc::Config& c) override {
+        cfg = c;
+    }
+    bool save(const fc::Config& /*c*/) override {
+        return save_works;
+    }
+
+    [[nodiscard]] fw::LiveData live() const override {
+        if (live_example != 0) {
+            return example_sample(live_example);
+        }
+        // A board on the bench: no radio, and each sample a tenth of a second after the last.
+        time_ms_ += 100;
+        fw::LiveData d;
+        d.time_ms = time_ms_;
+        d.state = state;
+        d.arm_block =
+            state == fc::ArmState::Disarmed ? fw::LiveArmBlock::NoLink : fw::LiveArmBlock::None;
+        d.link_up = state == fc::ArmState::Armed;
+        d.angle_mode = true;
+        d.battery_mv = 16800;
+        d.slowest_step_us = 180;
+        d.channels_us = {1500, 1500, 1000, 1500};
+        d.channel_count = 4;
+        return d;
+    }
+
+    [[nodiscard]] std::optional<fw::FaultReport> fault() const override {
+        return fault_report;
+    }
+
+    // The firmware's own motor test, so the page's code meets its real limit. No clock here:
+    // nothing in the cross-check waits for a request to run out.
+    std::array<float, 4> test_motors(const std::array<float, 4>& values) override {
+        return motor_test.request(values, 0);
+    }
+
+    fc::Config cfg{};
+    fc::ArmState state{fc::ArmState::Disarmed};
+    bool save_works{true};
+    int live_example{0};
+    std::optional<fw::FaultReport> fault_report;
+    fw::MotorTest motor_test;
+
+private:
+    mutable std::uint32_t time_ms_{60'000};
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Host host;
+    for (const std::string_view arg : std::span{argv, static_cast<std::size_t>(argc)}.subspan(1)) {
+        if (arg == "--armed") {
+            host.state = fc::ArmState::Armed;
+        } else if (arg == "--failsafe") {
+            host.state = fc::ArmState::Failsafe;
+        } else if (arg == "--no-save") {
+            host.save_works = false;
+        } else if (arg == "--changed") {
+            host.cfg.angle.kp += 1.0F; // in use, and not what is saved
+        } else if (arg == "--live-example-1") {
+            host.live_example = 1;
+        } else if (arg == "--live-example-2") {
+            host.live_example = 2;
+        } else if (arg == "--live-example-3") {
+            host.live_example = 3;
+        } else if (arg == "--fault-undefined-instruction") {
+            host.fault_report = kUndefinedInstruction;
+        } else if (arg == "--fault-bus-error") {
+            host.fault_report = kBusError;
+        } else {
+            std::fputs("settings_link_bridge: unknown argument\n", stderr);
+            return 2;
+        }
+    }
+    fw::SettingsLink link{host, "0.1.0", "NUCLEO-F411RE", fc::Config{}};
+
+    std::array<std::uint8_t, proto::kMspMaxPacket> answer{};
+    std::uint8_t byte = 0;
+    while (std::fread(&byte, 1, 1, stdin) == 1) {
+        const std::size_t size = link.on_byte(byte, answer);
+        if (size > 0) {
+            std::fwrite(answer.data(), 1, size, stdout);
+            std::fflush(stdout);
+        }
+    }
+    return 0;
+}

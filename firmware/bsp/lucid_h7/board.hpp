@@ -1,0 +1,100 @@
+// The TBS Lucid H7 flight controller (STM32H743): what is wired to which pin.
+//
+// NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for this
+// board, checked against each other and against the chip's datasheet; the wiki's Lucid page
+// (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
+// the bench. Nothing builds this file until the STM32H7's drivers exist.
+//
+//   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
+//   Beeper                     PA15: sounds when the pin is high
+//   9 V supply for the VTX     PC13: on when the pin is high (our Walksnail VTX runs from it)
+//   Receiver (RP3), USART6     PC6 TX, PC7 RX: both firmwares' default port, to be confirmed
+//   VTX (MSP DisplayPort)      USART3: PD8 TX, PD9 RX
+//   IMU 1 (MPU6000), SPI1      PA5 SCK, PA6 MISO, PD7 MOSI, PC15 CS, PB2 data ready
+//   IMU 2 (MPU6000), SPI4      PE12 SCK, PE13 MISO, PE14 MOSI, PE11 CS, PE15 data ready
+//   Motors 1-2, TIM3 CH3-4     PB0, PB1
+//   Motors 3-4, TIM5 CH1-2     PA0, PA1
+//   Battery voltage, current   PC0 (1/11 of the battery), PC1 (25 mV per amp)
+//   USB                        PA11, PA12
+//   Other chips' selects       PB12 (the analogue OSD), PD4, PE2: held high so they stay quiet
+#pragma once
+
+#include "devices/mpu6000.hpp"
+#include "hal/gpio.hpp"
+#include "hal/motors.hpp"
+#include "hal/spi.hpp"
+#include "hal/uart.hpp"
+
+#include <fw/imu_convert.hpp>
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace board {
+
+inline constexpr std::string_view kName = "TBS-LUCID-H7";
+
+inline constexpr hal::Pin kLed{hal::Port::E, 3};
+inline constexpr hal::Pin kLedGreen{hal::Port::E, 4};
+inline constexpr bool kLedOnHigh = false;
+
+inline constexpr hal::Pin kBeeper{hal::Port::A, 15};
+inline constexpr hal::Pin kVtxPower{hal::Port::C, 13};
+
+// Chip-selects of chips we don't use, on buses we might: drive them high at start-up.
+inline constexpr std::array<hal::Pin, 3> kUnusedChipSelects{
+    hal::Pin{hal::Port::B, 12}, hal::Pin{hal::Port::D, 4}, hal::Pin{hal::Port::E, 2}};
+
+inline constexpr hal::UartConfig kReceiverUart{.index = 6,
+                                               .baud = 420'000,
+                                               .tx = {hal::Port::C, 6},
+                                               .rx = {hal::Port::C, 7},
+                                               .af = 7,
+                                               .priority = 3};
+
+inline constexpr hal::UartConfig kVtxUart{
+    .index = 3, .baud = 115'200, .tx = {hal::Port::D, 8}, .rx = {hal::Port::D, 9}, .af = 7};
+
+inline constexpr hal::SpiConfig kImuSpi{.index = 1,
+                                        .sck = {hal::Port::A, 5},
+                                        .miso = {hal::Port::A, 6},
+                                        .mosi = {hal::Port::D, 7},
+                                        .af = 5};
+inline constexpr hal::Pin kImuCs{hal::Port::C, 15};
+inline constexpr hal::Pin kImuInt{hal::Port::B, 2};
+using ImuDriver = devices::Mpu6000;
+
+// The second MPU6000, unused for now. Its chip-select must still be held high.
+inline constexpr hal::SpiConfig kImu2Spi{.index = 4,
+                                         .sck = {hal::Port::E, 12},
+                                         .miso = {hal::Port::E, 13},
+                                         .mosi = {hal::Port::E, 14},
+                                         .af = 5};
+inline constexpr hal::Pin kImu2Cs{hal::Port::E, 11};
+inline constexpr hal::Pin kImu2Int{hal::Port::E, 15};
+
+// How IMU 1 sits on the board. A GUESS until it is measured on the bench (roadmap A4.2):
+// Betaflight and ArduPilot agree that the chip is upside down, and disagree about which way
+// round. Level and still, the accelerometer must read (0, 0, -1) g; then check each axis's sign.
+inline constexpr fw::AxisMap kImuAxes{.from = {0, 1, 2}, .sign = {1, 1, 1}};
+
+// Motors 1 and 2 are TIM3's channels 3 and 4; motors 3 and 4 are TIM5's channels 1 and 2. Both
+// are alternate function 2.
+inline constexpr std::array<hal::Pin, 4> kMotorPins{
+    hal::Pin{hal::Port::B, 0}, hal::Pin{hal::Port::B, 1}, hal::Pin{hal::Port::A, 0},
+    hal::Pin{hal::Port::A, 1}};
+inline constexpr std::uint8_t kMotorPinsAf = 2;
+inline constexpr hal::MotorProtocol kMotorProtocol = hal::MotorProtocol::Dshot600;
+
+// The battery, through the ADC. The scales are the board's defaults, not yet measured.
+inline constexpr bool kHasBattery = true;
+inline constexpr hal::Pin kBatteryVoltage{hal::Port::C, 0};
+inline constexpr float kBatteryVoltageScale = 11.0F; // battery volts per volt at the pin
+inline constexpr hal::Pin kBatteryCurrent{hal::Port::C, 1};
+inline constexpr float kBatteryAmpsPerVolt = 40.0F;
+
+// Starts the chip's clocks. Called first thing in main().
+void init() noexcept;
+
+} // namespace board

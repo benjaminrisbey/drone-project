@@ -1,0 +1,59 @@
+# The project wiki: the Markdown pages in docs/, built into a website by Zensical.
+#
+#   zensical serve           # preview at http://localhost:8000, rebuilt on every save
+#   zensical build --strict  # what CI runs: a broken link fails the build
+#
+# There's no list of pages here on purpose: every .md file in docs/ is in the wiki. The sidebar
+# follows the folders (a folder is a section, its index.md the section's own page), in
+# alphabetical order, and each page's title is its first heading.
+
+[project]
+site_name = "Drone project"
+site_description = "Our own quadcopter flight controller in C++, and the simulator we test it in."
+site_url = "https://benjaminrisbey.github.io/drone-project/"
+repo_url = "https://github.com/benjaminrisbey/drone-project"
+repo_name = "drone-project"
+edit_uri = "edit/main/docs/"
+# The built site goes in build/site/, with everything else that's built.
+site_dir = "build/site"
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "navigation.indexes",
+  "navigation.sections",
+  "navigation.footer",
+  "navigation.top",
+  "search.highlight",
+  "toc.follow",
+]
+
+# Follow the computer's light or dark setting, with a button to switch.
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+# What pages can use besides plain Markdown: tables, notes and warnings (!!! note), collapsible
+# blocks (??? note), task lists, highlighted code, and diagrams in ```mermaid blocks.
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]

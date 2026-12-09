@@ -1,0 +1,115 @@
+# Firmware build. Only reached when cross-compiling (firmware-* presets).
+# Board-specific values (BOARD_*) come from firmware/bsp/<board>/board.cmake.
+
+enable_language(C ASM)
+
+FetchContent_MakeAvailable(cmsis_core cmsis_device_${BOARD_MCU_FAMILY})
+set(_device_dir "${cmsis_device_${BOARD_MCU_FAMILY}_SOURCE_DIR}")
+
+# ST's startup code and clock setup. An OBJECT library so the vector table is always
+# linked, and kept separate from our code so our warning flags do not apply to it.
+add_library(
+  board_support OBJECT
+  "${_device_dir}/Source/Templates/gcc/${BOARD_STARTUP_FILE}"
+  "${_device_dir}/Source/Templates/${BOARD_SYSTEM_FILE}"
+)
+target_include_directories(
+  board_support SYSTEM PUBLIC "${cmsis_core_SOURCE_DIR}/Include" "${_device_dir}/Include"
+)
+target_compile_definitions(
+  board_support PUBLIC ${BOARD_MCU_DEFINE} HSE_VALUE=${BOARD_HSE_VALUE} ${BOARD_DEFINES}
+)
+
+# Everything but main(): the IMU and receiver drivers (devices/), the chip family's drivers behind
+# the hal/ interfaces (chip/<family>/: every family has the same six files), and the board's own
+# files (bsp/<board>/). An OBJECT library for the same reason as above: its interrupt handlers,
+# the fault handler among them, must be linked even though nothing calls them by name.
+add_library(
+  firmware_drivers OBJECT
+  devices/crsf_receiver.cpp
+  devices/icm42688.cpp
+  devices/mpu6000.cpp
+  hal/spi_device.cpp
+  chip/${BOARD_CHIP}/fault.cpp
+  chip/${BOARD_CHIP}/gpio.cpp
+  chip/${BOARD_CHIP}/spi.cpp
+  chip/${BOARD_CHIP}/system.cpp
+  chip/${BOARD_CHIP}/time.cpp
+  chip/${BOARD_CHIP}/uart.cpp
+  ${BOARD_SOURCES}
+)
+# Headers by folder ("hal/uart.hpp", "devices/imu.hpp"), and the board's "board.hpp".
+target_include_directories(
+  firmware_drivers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/bsp/${DRONE_BOARD}"
+)
+target_link_libraries(
+  firmware_drivers
+  PUBLIC drone::fw_core drone::protocols drone::flight_core board_support
+  PRIVATE drone::options drone::embedded_rules
+)
+
+# `cmake --build --preset <firmware preset> --target flash` writes the firmware to the board.
+find_program(OPENOCD_EXECUTABLE openocd)
+
+# A program for the board: <name>.elf for the debugger, .bin and .hex for other flashing tools,
+# a .map of where everything went, and a target <flash_target> that writes it to the board.
+function(drone_add_firmware_program name flash_target)
+  add_executable(${name} ${ARGN})
+  set_target_properties(${name} PROPERTIES SUFFIX ".elf")
+  target_link_libraries(
+    ${name} PRIVATE firmware_drivers board_support drone::options drone::embedded_rules
+  )
+  # There is deliberately no --specs=nosys.specs here. Without those stub system calls,
+  # code that pulls in malloc or printf fails to link ("undefined reference to `_sbrk'")
+  # instead of quietly adding a heap and stdio to the firmware.
+  target_link_options(
+    ${name}
+    PRIVATE
+    "-T${BOARD_LINKER_SCRIPT}"
+    --specs=nano.specs
+    -Wl,--gc-sections
+    -Wl,--print-memory-usage
+    "-Wl,-Map=$<TARGET_FILE_DIR:${name}>/${name}.map"
+  )
+  set_property(TARGET ${name} APPEND PROPERTY LINK_DEPENDS "${BOARD_LINKER_SCRIPT}")
+
+  add_custom_command(
+    TARGET ${name}
+    POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${name}> $<TARGET_FILE_DIR:${name}>/${name}.bin
+    COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${name}> $<TARGET_FILE_DIR:${name}>/${name}.hex
+    VERBATIM
+  )
+
+  if(OPENOCD_EXECUTABLE)
+    add_custom_target(
+      ${flash_target}
+      COMMAND ${OPENOCD_EXECUTABLE} -f ${BOARD_OPENOCD_CONFIG} -c
+              "program $<TARGET_FILE:${name}> verify reset exit"
+      DEPENDS ${name}
+      USES_TERMINAL VERBATIM
+    )
+  endif()
+endfunction()
+
+# The flight-controller firmware.
+drone_add_firmware_program(drone_firmware flash app/main.cpp)
+
+# The board's self-test, if it has one: a second program that checks the drivers against the
+# chip itself and prints a report on the serial port (docs/firmware, "The self-test").
+if(BOARD_SELFTEST_SOURCES)
+  drone_add_firmware_program(drone_selftest flash-selftest ${BOARD_SELFTEST_SOURCES})
+endif()
+
+# `--target selftest` flashes the self-test, runs it and prints its report. Flash the firmware
+# again afterwards (`--target flash`).
+if(TARGET flash-selftest)
+  add_custom_target(
+    selftest
+    COMMAND ${CMAKE_COMMAND} -E sleep 2 # the board restarts after flashing
+    COMMAND "${PROJECT_SOURCE_DIR}/scripts/run-selftest.sh"
+    USES_TERMINAL VERBATIM
+  )
+  add_dependencies(selftest flash-selftest)
+endif()

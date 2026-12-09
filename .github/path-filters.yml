@@ -10,14 +10,54 @@ tooling: &tooling
   - "flake.nix"
   - "flake.lock"
 
-# C++: the libraries, the simulator, the firmware and their tests and build files.
+# C++ on the PC: the libraries (the firmware's hardware-free ones among them), the simulator,
+# their tests and build files.
 cpp:
   - *tooling
   - "CMakeLists.txt"
   - "CMakePresets.json"
   - "cmake/**"
   - ".clang-tidy"
+  - "scripts/run-clang-tidy.sh"
   - "flight_core/**"
+  - "protocols/**"
+  - "firmware/core/**"
+  - "firmware/tests/**"
   - "sim/**"
+
+# The firmware: its own files, the libraries it is built from, and the build files.
+firmware:
+  - *tooling
+  - "CMakeLists.txt"
+  - "CMakePresets.json"
+  - "cmake/**"
+  - "flight_core/**"
+  - "protocols/**"
   - "firmware/**"
-  - "tests/**"
+
+# The settings page: its own files, and the example packets its tests share with the firmware's.
+configurator:
+  - *tooling
+  - "configurator/**"
+  - "firmware/tests/settings_link/**"
+
+# The settings link: the page's code and the firmware's code that have to agree, and the check
+# that runs one against the other.
+link:
+  - *tooling
+  - "CMakeLists.txt"
+  - "CMakePresets.json"
+  - "cmake/**"
+  - "configurator/**"
+  - "flight_core/**"
+  - "protocols/**"
+  - "firmware/core/**"
+  - "firmware/tests/CMakeLists.txt"
+  - "firmware/tests/settings_link/**"
+  - "scripts/check-settings-link.sh"
+
+# The wiki: its pages and its settings.
+docs:
+  - *tooling
+  - "docs/**"
+  - "zensical.toml"

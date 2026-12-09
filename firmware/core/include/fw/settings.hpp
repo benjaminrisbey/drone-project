@@ -1,0 +1,45 @@
+// The settings the settings page can see and change: a table over fc::Config, one entry per
+// number, each with its name, unit and limits. The firmware sends this list over the settings
+// link (docs/firmware/3-settings-link.md), so the page keeps no list of its own, and the flash
+// store saves the same list.
+//
+// Add a setting by adding a row to the table in settings.cpp. Its index is its place in the
+// table. The settings page goes by index only within one connection (its backups go by name), but
+// any change to the list makes the settings saved in flash unreadable to the new firmware
+// (settings_store.hpp), so it starts on the defaults: say so in the release notes.
+#pragma once
+
+#include <fc/flight_controller.hpp>
+
+#include <cstddef>
+#include <optional>
+#include <string_view>
+
+namespace fw {
+
+struct SettingInfo {
+    std::string_view name; // fc::Config's member path, such as "rates.roll.kp"
+    std::string_view unit; // "deg", "deg/s", "Hz", or "" for a plain number
+    float lowest{};
+    float highest{};
+};
+
+[[nodiscard]] std::size_t setting_count() noexcept;
+
+// The setting's name, unit and limits, or nothing for an index past the end.
+[[nodiscard]] std::optional<SettingInfo> setting_info(std::size_t index) noexcept;
+
+// The setting's value in `cfg` (0 for an index past the end).
+[[nodiscard]] float setting_value(const fc::Config& cfg, std::size_t index) noexcept;
+
+// The setting's value in a default fc::Config.
+[[nodiscard]] float setting_default(std::size_t index) noexcept;
+
+// Sets the setting in `cfg`, moved inside its limits, and returns the value kept. Returns nothing,
+// and changes nothing, for an index past the end or a value that isn't a finite number.
+std::optional<float> set_setting(fc::Config& cfg, std::size_t index, float value) noexcept;
+
+// True if every setting in the table has the same value in both.
+[[nodiscard]] bool same_settings(const fc::Config& a, const fc::Config& b) noexcept;
+
+} // namespace fw

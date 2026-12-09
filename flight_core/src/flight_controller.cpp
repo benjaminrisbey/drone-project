@@ -94,8 +94,11 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
     const float throttle = state_.command.throttle;
     const Vec3 demand = rates_.update(state_.rate_setpoint_dps, state_.gyro_dps, throttle, dt);
     state_.pid = rates_.terms();
-    state_.motors =
-        mix({.throttle = throttle, .roll = demand.x, .pitch = demand.y, .yaw = demand.z});
+    state_.motors = mix({.throttle = throttle,
+                         .roll = demand.x,
+                         .pitch = demand.y,
+                         .yaw = demand.z,
+                         .idle = cfg_.motor_idle});
 }
 
 // Motors off, and the rate loop reset, so nothing from before carries into the next flight.
@@ -118,6 +121,7 @@ void FlightController::set_config(const Config& cfg) noexcept {
     cfg_.gyro_cutoff_hz = cfg.gyro_cutoff_hz;
     cfg_.rates = cfg.rates;
     cfg_.angle = cfg.angle;
+    cfg_.motor_idle = cfg.motor_idle;
     gyro_filter_.configure(cfg_.gyro_cutoff_hz, cfg_.loop_dt);
     rates_.set_config(cfg_.rates);
 }

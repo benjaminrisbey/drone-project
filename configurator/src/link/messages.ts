@@ -1,0 +1,283 @@
+// The eight messages of the settings link: their numbers, and their data as fields. The layouts
+// are on the wiki's "The settings link" page.
+
+import { ByteReader, ByteWriter } from './bytes.ts'
+
+export const HELLO = 0x5000
+export const LIVE = 0x5001
+export const FAULT = 0x5002
+export const SETTING = 0x5010
+export const SET = 0x5011
+export const SAVE = 0x5012
+export const RESET = 0x5013
+export const MOTORS = 0x5020
+
+/** The version of the message list this code speaks. */
+export const LIST_VERSION = 1
+
+export interface Hello {
+  listVersion: number
+  settingCount: number
+  firmwareVersion: string
+  board: string
+}
+
+export interface Setting {
+  /** Its place in the flight controller's list, from 0. */
+  index: number
+  name: string
+  /** May be empty. */
+  unit: string
+  value: number
+  lowest: number
+  highest: number
+  default: number
+}
+
+/** A setting and a value: what SET asks for, and its reply with the value kept. */
+export interface SetValue {
+  index: number
+  value: number
+}
+
+const STATES = ['disarmed', 'armed', 'failsafe'] as const
+
+const ARM_BLOCKS = [
+  'nothing',
+  'no radio link',
+  'gyro calibrating',
+  'ARM switch off',
+  'throttle up',
+  'ARM switch not turned off first',
+  'a tool is talking',
+] as const
+
+export interface Axes {
+  roll: number
+  pitch: number
+  yaw: number
+}
+
+export interface Live {
+  timeMs: number
+  state: (typeof STATES)[number]
+  /** Why it won't arm. */
+  armBlock: (typeof ARM_BLOCKS)[number]
+  radioLinkUp: boolean
+  angleMode: boolean
+  sensorFault: boolean
+  /** It holds settings it hasn't saved. */
+  unsaved: boolean
+  attitudeDeg: Axes
+  gyroDps: Axes
+  rateTargetDps: Axes
+  /** Motors 1 to 4. */
+  motorsPercent: number[]
+  batteryV: number
+  slowestStepUs: number
+  missedSteps: number
+  /** Channel 1 first, as the radio sent them. */
+  channelsUs: number[]
+}
+
+/**
+ * How the run before this start ended: the registers the firmware's fault handler read, if it
+ * ended in a fault. The wiki's "The settings link" page says what each one holds.
+ */
+export interface FaultReport {
+  /** It ended in a fault. When it didn't, every register is 0. */
+  happened: boolean
+  pc: number
+  lr: number
+  xpsr: number
+  cfsr: number
+  hfsr: number
+  mmfar: number
+  bfar: number
+}
+
+const MOTOR_COUNT = 4
+// The flags' bits.
+const RADIO_LINK_UP = 1
+const ANGLE_MODE = 2
+const SENSOR_FAULT = 4
+const UNSAVED = 8
+
+export function encodeHello(hello: Hello): Uint8Array {
+  return new ByteWriter()
+    .u8(hello.listVersion)
+    .u16(hello.settingCount)
+    .text(hello.firmwareVersion)
+    .text(hello.board)
+    .done()
+}
+
+export function parseHello(data: Uint8Array): Hello {
+  const reader = new ByteReader(data)
+  const listVersion = reader.u8()
+  const settingCount = reader.u16()
+  const firmwareVersion = reader.text()
+  const board = reader.text()
+  return { listVersion, settingCount, firmwareVersion, board }
+}
+
+/** Which setting: all of SETTING's request, and the first field of every packet about one. */
+export function encodeIndex(index: number): Uint8Array {
+  return new ByteWriter().u16(index).done()
+}
+
+export function parseIndex(data: Uint8Array): number {
+  return new ByteReader(data).u16()
+}
+
+export function encodeSetting(setting: Setting): Uint8Array {
+  return new ByteWriter()
+    .u16(setting.index)
+    .f32(setting.value)
+    .f32(setting.lowest)
+    .f32(setting.highest)
+    .f32(setting.default)
+    .text(setting.name)
+    .text(setting.unit)
+    .done()
+}
+
+export function parseSetting(data: Uint8Array): Setting {
+  const reader = new ByteReader(data)
+  const index = reader.u16()
+  const value = reader.f32()
+  const lowest = reader.f32()
+  const highest = reader.f32()
+  const initial = reader.f32()
+  const name = reader.text()
+  const unit = reader.text()
+  return { index, name, unit, value, lowest, highest, default: initial }
+}
+
+export function encodeSet(set: SetValue): Uint8Array {
+  return new ByteWriter().u16(set.index).f32(set.value).done()
+}
+
+export function parseSet(data: Uint8Array): SetValue {
+  const reader = new ByteReader(data)
+  const index = reader.u16()
+  const value = reader.f32()
+  return { index, value }
+}
+
+export function encodeLive(live: Live): Uint8Array {
+  const writer = new ByteWriter()
+    .u32(live.timeMs)
+    .u8(STATES.indexOf(live.state))
+    .u8(ARM_BLOCKS.indexOf(live.armBlock))
+    .u8(
+      (live.radioLinkUp ? RADIO_LINK_UP : 0) |
+        (live.angleMode ? ANGLE_MODE : 0) |
+        (live.sensorFault ? SENSOR_FAULT : 0) |
+        (live.unsaved ? UNSAVED : 0),
+    )
+  for (const axes of [live.attitudeDeg, live.gyroDps, live.rateTargetDps]) {
+    writer.i16(tenths(axes.roll)).i16(tenths(axes.pitch)).i16(tenths(axes.yaw))
+  }
+  for (let motor = 0; motor < MOTOR_COUNT; motor++) {
+    writer.u16(tenths(live.motorsPercent[motor] ?? 0))
+  }
+  writer
+    .u16(Math.round(live.batteryV * 1000))
+    .u16(live.slowestStepUs)
+    .u16(live.missedSteps)
+    .u8(live.channelsUs.length)
+  for (const us of live.channelsUs) writer.u16(us)
+  return writer.done()
+}
+
+export function parseLive(data: Uint8Array): Live {
+  const reader = new ByteReader(data)
+  const timeMs = reader.u32()
+  const state = STATES[reader.u8()]
+  const armBlock = ARM_BLOCKS[reader.u8()]
+  if (state === undefined || armBlock === undefined) {
+    throw new RangeError('the live data has a state this page does not know')
+  }
+  const flags = reader.u8()
+  const attitudeDeg = readAxes(reader)
+  const gyroDps = readAxes(reader)
+  const rateTargetDps = readAxes(reader)
+  const motorsPercent = Array.from(
+    { length: MOTOR_COUNT },
+    () => reader.u16() / 10,
+  )
+  const batteryV = reader.u16() / 1000
+  const slowestStepUs = reader.u16()
+  const missedSteps = reader.u16()
+  const channelsUs = Array.from({ length: reader.u8() }, () => reader.u16())
+  return {
+    timeMs,
+    state,
+    armBlock,
+    radioLinkUp: (flags & RADIO_LINK_UP) !== 0,
+    angleMode: (flags & ANGLE_MODE) !== 0,
+    sensorFault: (flags & SENSOR_FAULT) !== 0,
+    unsaved: (flags & UNSAVED) !== 0,
+    attitudeDeg,
+    gyroDps,
+    rateTargetDps,
+    motorsPercent,
+    batteryV,
+    slowestStepUs,
+    missedSteps,
+    channelsUs,
+  }
+}
+
+export function encodeFault(fault: FaultReport): Uint8Array {
+  return new ByteWriter()
+    .u8(fault.happened ? 1 : 0)
+    .u32(fault.pc)
+    .u32(fault.lr)
+    .u32(fault.xpsr)
+    .u32(fault.cfsr)
+    .u32(fault.hfsr)
+    .u32(fault.mmfar)
+    .u32(fault.bfar)
+    .done()
+}
+
+export function parseFault(data: Uint8Array): FaultReport {
+  const reader = new ByteReader(data)
+  const happened = reader.u8() !== 0
+  const pc = reader.u32()
+  const lr = reader.u32()
+  const xpsr = reader.u32()
+  const cfsr = reader.u32()
+  const hfsr = reader.u32()
+  const mmfar = reader.u32()
+  const bfar = reader.u32()
+  return { happened, pc, lr, xpsr, cfsr, hfsr, mmfar, bfar }
+}
+
+/** MOTORS' request and its reply alike: motors 1 to 4, in percent. */
+export function encodeMotors(percent: number[]): Uint8Array {
+  const writer = new ByteWriter()
+  for (let motor = 0; motor < MOTOR_COUNT; motor++) {
+    writer.u16(tenths(percent[motor] ?? 0))
+  }
+  return writer.done()
+}
+
+export function parseMotors(data: Uint8Array): number[] {
+  const reader = new ByteReader(data)
+  return Array.from({ length: MOTOR_COUNT }, () => reader.u16() / 10)
+}
+
+/** Angles, rates and percentages travel as whole tenths. */
+function tenths(value: number): number {
+  return Math.round(value * 10)
+}
+
+function readAxes(reader: ByteReader): Axes {
+  const roll = reader.i16() / 10
+  const pitch = reader.i16() / 10
+  const yaw = reader.i16() / 10
+  return { roll, pitch, yaw }
+}

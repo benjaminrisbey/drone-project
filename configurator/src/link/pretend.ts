@@ -1,0 +1,262 @@
+// A pretend flight controller. It answers the settings link's messages the way the firmware
+// should, so the page runs with no board plugged in, and the tests have something to talk to.
+
+import type { Transport } from './link.ts'
+import {
+  encodeFault,
+  encodeHello,
+  encodeLive,
+  encodeMotors,
+  encodeSet,
+  encodeSetting,
+  FAULT,
+  HELLO,
+  LIST_VERSION,
+  LIVE,
+  MOTORS,
+  parseIndex,
+  parseMotors,
+  parseSet,
+  RESET,
+  SAVE,
+  SET,
+  SETTING,
+  type FaultReport,
+  type Live,
+  type SetValue,
+  type Setting,
+} from './messages.ts'
+import { encodePacket, NO_DATA, PacketReader } from './msp.ts'
+
+/** How much later each live sample says it is than the one before. */
+const LIVE_STEP_MS = 100
+/** It has been running for a minute when the page first meets it. */
+const RUNNING_FOR_MS = 60_000
+/** The most the motor test may spin a motor, as in the firmware. */
+const MOTOR_TEST_MOST_PERCENT = 15
+/** How long one MOTORS request keeps the motors turning, on its own clock. */
+const MOTOR_TEST_HOLD_MS = 500
+const MOTORS_STOPPED = [0, 0, 0, 0]
+
+/** What FAULT says when the run before this start ended well. */
+export const NO_FAULT: FaultReport = {
+  happened: false,
+  pc: 0,
+  lr: 0,
+  xpsr: 0,
+  cfsr: 0,
+  hfsr: 0,
+  mmfar: 0,
+  bfar: 0,
+}
+
+export class PretendFlightController implements Transport {
+  /** Unless it is disarmed it refuses every change, as the firmware does. */
+  state: Live['state'] = 'disarmed'
+  /** While unplugged it answers nothing. */
+  unplugged = false
+  /** The settings it holds now. */
+  readonly settings: Setting[] = pretendSettings()
+  /** The values SAVE has stored, in the settings' order: what a restart would bring back. */
+  stored: number[] = this.settings.map((setting) => setting.value)
+  /** How its run before this one ended, as FAULT tells it. Set it to try the fault notice. */
+  fault: FaultReport = NO_FAULT
+
+  private readonly reader = new PacketReader()
+  private listener: (bytes: Uint8Array) => void = () => {}
+  private timeMs = RUNNING_FOR_MS
+  /** What the last MOTORS asked for, as kept, and until when on its clock it holds. */
+  private motorTest = { percent: MOTORS_STOPPED, untilMs: 0 }
+
+  write(bytes: Uint8Array): Promise<void> {
+    for (const { direction, message, data } of this.reader.read(bytes)) {
+      if (direction !== '<' || this.unplugged) continue
+      const reply = this.replyTo(message, data)
+      const answer = encodePacket(
+        reply
+          ? { direction: '>', message, data: reply }
+          : { direction: '!', message, data: NO_DATA },
+      )
+      // The answer arrives a moment later, as it does from a real board.
+      queueMicrotask(() => this.listener(answer))
+    }
+    return Promise.resolve()
+  }
+
+  onBytes(listener: (bytes: Uint8Array) => void): void {
+    this.listener = listener
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  /**
+   * As if the power went off and on: it holds what was saved, disarmed, with its clock at 0, its
+   * motors stopped, and no fault to tell of, as a power cut clears what the fault handler kept.
+   */
+  restart(): void {
+    this.settings.forEach((setting, index) => {
+      setting.value = this.stored[index] ?? setting.default
+    })
+    this.state = 'disarmed'
+    this.timeMs = 0
+    this.fault = NO_FAULT
+    this.endMotorTest()
+  }
+
+  /** The data to reply with, or null to refuse. */
+  private replyTo(message: number, data: Uint8Array): Uint8Array | null {
+    try {
+      switch (message) {
+        case HELLO:
+          return encodeHello({
+            listVersion: LIST_VERSION,
+            settingCount: this.settings.length,
+            firmwareVersion: '0.0.0',
+            board: 'pretend flight controller',
+          })
+        case LIVE:
+          return encodeLive(this.nextLive())
+        case FAULT:
+          return encodeFault(this.fault)
+        case SETTING: {
+          const setting = this.settings[parseIndex(data)]
+          return setting ? encodeSetting(setting) : null
+        }
+        case SET:
+          return this.set(parseSet(data))
+        case SAVE:
+          if (this.state !== 'disarmed') return null
+          // The firmware ends the motor test first: the program stops while the flash is erased.
+          this.endMotorTest()
+          this.stored = this.settings.map((setting) => setting.value)
+          return NO_DATA
+        case RESET:
+          if (this.state !== 'disarmed') return null
+          for (const setting of this.settings) setting.value = setting.default
+          return NO_DATA
+        case MOTORS:
+          return this.testMotors(parseMotors(data))
+        default:
+          return null
+      }
+    } catch {
+      // The request's data was too short to read.
+      return null
+    }
+  }
+
+  private set({ index, value }: SetValue): Uint8Array | null {
+    const setting = this.settings[index]
+    if (!setting || this.state !== 'disarmed' || !Number.isFinite(value)) {
+      return null
+    }
+    setting.value = Math.min(Math.max(value, setting.lowest), setting.highest)
+    return encodeSet({ index, value: setting.value })
+  }
+
+  private testMotors(percent: number[]): Uint8Array | null {
+    if (this.state !== 'disarmed') return null
+    const kept = percent.map((value) =>
+      Math.min(value, MOTOR_TEST_MOST_PERCENT),
+    )
+    this.motorTest = {
+      percent: kept,
+      untilMs: this.timeMs + MOTOR_TEST_HOLD_MS,
+    }
+    return encodeMotors(kept)
+  }
+
+  /** What the motors are sent now: the motor test's values while they hold, else nothing. */
+  private motorsNow(): number[] {
+    // Arming ends the test, and it doesn't come back on disarming.
+    if (this.state !== 'disarmed') this.endMotorTest()
+    return this.timeMs < this.motorTest.untilMs
+      ? this.motorTest.percent
+      : MOTORS_STOPPED
+  }
+
+  private endMotorTest(): void {
+    this.motorTest = { percent: MOTORS_STOPPED, untilMs: 0 }
+  }
+
+  /** A quad sitting on the bench, rocking a little so the numbers can be seen to move. */
+  private nextLive(): Live {
+    this.timeMs += LIVE_STEP_MS
+    const seconds = this.timeMs / 1000
+    return {
+      timeMs: this.timeMs,
+      state: this.state,
+      armBlock: this.state === 'disarmed' ? 'no radio link' : 'nothing',
+      radioLinkUp: this.state === 'armed',
+      angleMode: true,
+      sensorFault: false,
+      unsaved: this.settings.some(
+        (setting, index) => setting.value !== this.stored[index],
+      ),
+      attitudeDeg: {
+        roll: 2 * Math.sin(seconds),
+        pitch: 1.5 * Math.cos(seconds / 1.3),
+        yaw: 90,
+      },
+      gyroDps: {
+        roll: 2 * Math.cos(seconds),
+        pitch: (-1.5 / 1.3) * Math.sin(seconds / 1.3),
+        yaw: 0,
+      },
+      rateTargetDps: { roll: 0, pitch: 0, yaw: 0 },
+      motorsPercent: [...this.motorsNow()],
+      batteryV: 16.8,
+      slowestStepUs: 180,
+      missedSteps: 0,
+      channelsUs: [1500, 1500, 1000, 1500, 1000, 1000, 1500, 1500],
+    }
+  }
+}
+
+/**
+ * The settings the flight controller's code has today, with its defaults. The limits are made
+ * up: the real list, with real limits, is whatever the firmware sends.
+ */
+function pretendSettings(): Setting[] {
+  const settings: Setting[] = []
+  const add = (
+    name: string,
+    unit: string,
+    lowest: number,
+    highest: number,
+    initial: number,
+  ) => {
+    // Values travel as 32-bit floats, so that is how they are held.
+    settings.push({
+      index: settings.length,
+      name,
+      unit,
+      value: Math.fround(initial),
+      lowest: Math.fround(lowest),
+      highest: Math.fround(highest),
+      default: Math.fround(initial),
+    })
+  }
+
+  add('gyro_cutoff_hz', 'Hz', 0, 500, 60)
+  for (const axis of ['roll', 'pitch', 'yaw']) {
+    add(`rates.max_rate_dps.${axis}`, 'deg/s', 100, 2000, 670)
+  }
+  for (const axis of ['roll', 'pitch', 'yaw']) {
+    const isYaw = axis === 'yaw'
+    add(`rates.${axis}.kp`, '', 0, 0.05, isYaw ? 0.01 : 0.005)
+    add(`rates.${axis}.ki`, '', 0, 0.05, 0.003)
+    add(`rates.${axis}.kd`, '', 0, 0.001, isYaw ? 0.00015 : 0.00006)
+    add(`rates.${axis}.i_limit`, '', 0, 1, 0.15)
+    add(`rates.${axis}.output_limit`, '', 0, 1, 1)
+    add(`rates.${axis}.d_cutoff_hz`, 'Hz', 0, 500, 50)
+  }
+  add('rates.i_throttle_min', '', 0, 0.5, 0.05)
+  add('angle.max_tilt_deg', 'deg', 10, 80, 55)
+  add('angle.kp', '', 0, 20, 6)
+  add('angle.max_rate_dps', 'deg/s', 50, 1000, 300)
+  add('motor_idle', '', 0, 0.2, 0.055)
+  return settings
+}

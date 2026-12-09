@@ -1,0 +1,38 @@
+// What the firmware needs from an IMU chip, whichever it is: the breadboard's ICM-42688 or the
+// Lucid's MPU6000. Each driver checks the chip is there, sets it up for +-2000 deg/s and +-16 g at
+// 1 kHz with its data-ready pin pulsing once a sample, and reads one sample in a single burst.
+#pragma once
+
+#include <fw/imu_convert.hpp>
+
+#include <string_view>
+
+namespace devices {
+
+class Imu {
+public:
+    Imu(const Imu&) = delete;
+    Imu& operator=(const Imu&) = delete;
+    Imu(Imu&&) = delete;
+    Imu& operator=(Imu&&) = delete;
+
+    // Checks the chip's identity, resets it and sets it up. Returns false if it doesn't answer
+    // with the identity it should (unplugged, miswired, or a different chip).
+    virtual bool init() = 0;
+
+    // Reads the latest sample. Returns false if the bus failed.
+    virtual bool read(fw::ImuRaw& raw) = 0;
+
+    [[nodiscard]] virtual std::string_view name() const = 0;
+
+    // What the identity register read at init, for the debugger when init fails.
+    [[nodiscard]] virtual std::uint8_t who_am_i() const = 0;
+
+protected:
+    // Not virtual, and not public: drivers are never deleted through an Imu*, and a virtual
+    // destructor would pull operator delete, and with it the heap, into the firmware.
+    Imu() = default;
+    ~Imu() = default;
+};
+
+} // namespace devices

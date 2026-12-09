@@ -1,0 +1,6 @@
+# Unreal code uses Unreal's names (U, A and F prefixes, PascalCase functions and members), which
+# its reflection system and tools expect, so the repository's naming check is off here. Everything
+# else comes from the root .clang-tidy.
+---
+InheritParentConfig: true
+Checks: '-readability-identifier-naming'

@@ -1,0 +1,23 @@
+# firmware_tests: the unit tests of the firmware's logic that needs no hardware (firmware/core/).
+# Like every part's tests they build for the PC only, so the root CMakeLists.txt adds this folder
+# itself: firmware/CMakeLists.txt is only reached when cross-compiling.
+
+add_executable(
+  firmware_tests
+  test_fault_report.cpp
+  test_live_data.cpp
+  test_motor_test.cpp
+  test_rc_and_imu.cpp
+  test_settings.cpp
+  test_settings_link.cpp
+)
+target_link_libraries(firmware_tests PRIVATE drone::fw_core drone::options Catch2::Catch2WithMain)
+# The settings link's example packets, shared with the settings page's tests.
+target_compile_definitions(
+  firmware_tests
+  PRIVATE DRONE_SETTINGS_PACKETS="${CMAKE_CURRENT_SOURCE_DIR}/settings_link/packets.txt"
+)
+catch_discover_tests(firmware_tests)
+
+# The program that scripts/check-settings-link.sh runs the settings page's own code against.
+add_subdirectory(settings_link)

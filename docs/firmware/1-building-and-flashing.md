@@ -1,0 +1,89 @@
+# Building and flashing
+
+## Building
+
+From the repository's top folder:
+
+```bash
+cmake --preset firmware-nucleo-debug
+cmake --build --preset firmware-nucleo-debug
+```
+
+`firmware-nucleo-release` is the optimised build, the one CI and releases use. The files land in
+`build/<preset>/firmware/`: `drone_firmware.elf` for the debugger, `.bin` and `.hex` for other
+flashing tools, and a `.map` of where everything went in memory. The build prints how full flash
+and RAM are, and CI posts the same on every pull request.
+
+The same build makes `drone_selftest`, the board's
+[self-test](4-the-nucleo.md#the-self-test).
+
+## Flashing
+
+Plug the Nucleo in over USB: its built-in ST-Link does the flashing.
+
+```bash
+cmake --build --preset firmware-nucleo-debug --target flash
+```
+
+When it's running, [the LED says what state it's in](index.md#what-the-led-says). With nothing
+wired to the Nucleo that is two short blinks a second: no IMU.
+
+On Linux, OpenOCD needs its udev rules to reach the ST-Link without root. Ubuntu's `openocd`
+package installs them; on NixOS, add `services.udev.packages = [ pkgs.openocd ];` to the system
+configuration.
+
+## Seeing what it's doing
+
+[The settings page](../configurator/index.md) is the quickest way: connect over USB and it shows
+the state, why the quad won't arm, the attitude, the radio's channels, the slowest step and how
+many steps were missed.
+
+For anything else there's the debugger. Start OpenOCD, which connects to the board:
+
+```bash
+openocd -f board/st_nucleo_f4.cfg
+```
+
+Then, in another terminal, start the debugger (`arm-none-eabi-gdb`, or `gdb-multiarch` on
+Ubuntu) on the build you flashed:
+
+```text
+arm-none-eabi-gdb build/firmware-nucleo-debug/firmware/drone_firmware.elf
+(gdb) target extended-remote :3333
+(gdb) print g_slowest_step_us
+(gdb) print g_imu_who_am_i
+(gdb) continue
+```
+
+Connecting stops the program, and `continue` runs it on. These globals in `main.cpp` are there
+for the debugger:
+
+| Variable | What it holds |
+|---|---|
+| `g_steps` | Steps run since start-up |
+| `g_slowest_step_us` | The slowest step so far, in microseconds |
+| `g_missed_steps` | Samples that arrived while the one before was still waiting for its step |
+| `g_imu_ok` | Whether the IMU answered at start-up and was set up |
+| `g_imu_who_am_i` | What the IMU's identity register read: `0xFF` or `0x00` means nothing answered |
+
+### When it crashes
+
+The fault handler stops the motors and restarts the board, and the settings page then shows
+where it crashed ([When the program crashes](index.md#when-the-program-crashes)). To stop at the
+crash instead and look around, set a breakpoint on the handler before running on:
+
+```text
+(gdb) break HardFault_Handler
+(gdb) continue
+```
+
+When it stops there, `bt` shows how it got there, and `print/x *(unsigned (*)[8]) $sp` the eight
+registers the CPU saved: the seventh is the address of the instruction that faulted.
+
+## Releases
+
+Firmware goes on a quad with its props on only from a release (the
+[safety rules](https://github.com/benjaminrisbey/drone-project/blob/main/CONTRIBUTING.md#safety)).
+To make one, push a tag like `v0.3.0` on `main`: CI runs the tests, builds
+`firmware-nucleo-release` and attaches its `.elf`, `.bin` and `.hex` to a GitHub release of that
+name.

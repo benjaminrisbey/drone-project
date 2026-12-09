@@ -1,0 +1,87 @@
+# The Nucleo on the breadboard
+
+ST's Nucleo-F411RE (an STM32F411, 100 MHz, with an ST-Link debugger built in) is where the
+firmware is developed, before it goes on the drone. Its board folder is
+`firmware/bsp/nucleo_f411re/`.
+
+## Wiring
+
+| What | Nucleo pin | Notes |
+|---|---|---|
+| Green LED (LD2) | PA5 | On the board |
+| Settings link | PA2, PA3 (USART2) | On the board: the ST-Link's USB serial port, 115 200 baud |
+| Receiver's RX | PA9 (D8, USART1 TX) | The RP3 needs 5 V; its signals are 3.3 V |
+| Receiver's TX | PA10 (D2, USART1 RX) | 420 000 baud |
+| IMU SCK, MISO, MOSI | PB13, PB14, PB15 (SPI2) | The ICM-42688 is a 3.3 V chip |
+| IMU CS | PB12 | |
+| IMU INT1 | PC7 (D9) | The data-ready signal that paces the loop |
+| Motors 1 to 4 | PA6 (D12), PA7 (D11), PB0 (A3), PB1 | TIM3's channels 1 to 4 |
+
+All grounds joined. From the ESC's cable, connect only a motor's signal wire and ground: the
+same cable carries battery voltage.
+
+The IMU's axes are set in `board.hpp` (`kImuAxes`) for a chip lying flat, face up, with its X
+arrow pointing forward. Check it with the self-test: flat and still, the accelerometer must read
+0, 0, -1 g.
+
+## The self-test
+
+A second program for the board, `drone_selftest`, checks the drivers against the chip itself,
+with nothing wired up. One command flashes it, runs it and prints its report:
+
+```bash
+cmake --build --preset firmware-nucleo-debug --target selftest
+```
+
+```text
+Self-test, NUCLEO-F411RE, firmware 0.1.0
+clock: 100000000 Hz, from the ST-Link's 8 MHz clock; 100 ticks took 100000 us  [PASS]
+DShot on the pins: M1 0x0000, M2 0x5104, M3 0x9BEC, M4 0xFFEE: read back from the pins, slowed 10000 times  [PASS]
+DShot600: 20000 frames, 0 us apart: time high within 0 .. 0 ticks of the bits sent; a frame takes 35 us  [PASS]
+...
+fault handler: the board restarted; the record says PC 0x08001940 (where the fault was made), in the main loop, CFSR 0x00010000, HFSR 0x40000000  [PASS]
+12 passed, 0 failed.
+```
+
+Flash the firmware again afterwards (`--target flash`). To run it by hand instead, flash it with
+`--target flash-selftest`, open the board's serial port at 115 200 baud and press Enter. The
+board restarts once near the end, in the fault handler check; the report carries on after it.
+
+!!! warning "ESC unplugged, or propellers off"
+    The test makes throttle signals. They are kept inside the chip, and what does reach the motor
+    pins is nothing an ESC accepts, but don't rely on that.
+
+| Check | What it proves | How |
+|---|---|---|
+| Clock | The chip runs at 100 MHz from the ST-Link's crystal, and the millisecond count keeps time | Reads the clock registers, and times 100 ticks |
+| DShot on the pins | The right frame comes out of the right pin, first bit first, and the line ends low | Sends one frame 10 000 times slower and reads the pins |
+| DShot600, DShot300 | Every frame at real speed has exactly the pulses of its bits, with random throttle on all four motors | A second timer counts only while a motor's output is high |
+| PWM | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
+| Motors stop now | What the fault handler does first: every motor pin goes low and stays low, even as DShot frames go on being started | Reads the pins while PWM runs, after `stop_now()`, and while 20 frames are sent |
+| Receiver port | CRSF frames at 420 000 baud arrive whole, and the link counts as lost after 250 ms of silence | The port listens to its own transmit line |
+| IMU | With the IMU wired: its identity, and 1 g and no rotation at rest. With none: the SPI bus clocks bytes in | Reads it, or reads the bus with the pin pulled each way |
+| IMU interrupt | The data-ready pin interrupts: 1000 times a second with the IMU, or on three edges made without it | Counts interrupts |
+| Settings flash | The settings' sector is where the linker script says, and whether it holds saved settings | Reads it; nothing is written |
+| Fault handler | A [crash](index.md#when-the-program-crashes) restarts the board and leaves a record of where it happened and why | Runs an instruction the chip doesn't have, then reads the record after the restart. Its counts so far wait in RAM that start-up doesn't clear, as the record does |
+
+The settings link itself is checked from the other end: connect
+[the settings page](../configurator/index.md) over USB, change a setting, save, unplug and plug
+in again.
+
+## Spinning one motor
+
+For roadmap A3, a motor of the drone's ESC on the Nucleo: connect only that motor's signal wire
+and ground, power the drone through the smoke stopper, and take the propellers off. Then use the
+settings page's motor test: it sends that motor up to 15 % with the quad disarmed, and needs
+neither the IMU nor the radio. It stops by itself half a second after the page stops asking.
+
+### What the self-test found
+
+The first version of the DShot output left its timer running between frames. On the pins,
+slowed down, every frame was right. At real speed about one frame in fifteen was wrong: the DMA
+could start rewriting the four pulse widths just before a period ended, and the motors got half
+of one slot's widths and half of the next. An ESC throws such a frame away, so the motor would
+still have turned, on fewer commands than we sent.
+
+The output now stops the timer while it sets a frame up (`motors.cpp`), and the self-test sends
+30 000 frames without one wrong.

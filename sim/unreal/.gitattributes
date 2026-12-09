@@ -1,0 +1,4 @@
+# Unreal's assets are binary. They go in Git LFS, so the repository stays small and Git never tries
+# to diff or merge them as text. Run `git lfs install` once per clone (README.md).
+*.uasset filter=lfs diff=lfs merge=lfs -text
+*.umap filter=lfs diff=lfs merge=lfs -text

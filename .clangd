@@ -7,5 +7,22 @@ CompileFlags:
 ---
 If:
   PathMatch: firmware/.*
+  # The firmware's tests only build for the PC, so they stay with host-debug.
+  PathExclude: firmware/tests/.*
 CompileFlags:
   CompilationDatabase: build/firmware-nucleo-debug
+---
+# Tests widen float to double on purpose when working out expected values. GCC (the real build)
+# accepts that; clang's -Wdouble-promotion is stricter and, with -Werror, shows it as an error.
+# Each part keeps its tests in its own tests/ folder.
+If:
+  PathMatch: .*/tests/.*
+Diagnostics:
+  Suppress: double-promotion
+---
+# The Unreal sources only compile inside Unreal Engine's own build (its headers and generated
+# code are not in this repo or in CMake), so clangd cannot check them. Navigation still works.
+If:
+  PathMatch: sim/unreal/Source/.*
+Diagnostics:
+  Suppress: '*'

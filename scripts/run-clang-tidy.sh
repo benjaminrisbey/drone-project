@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs clang-tidy on our own host-side C++ sources (not tests, not third-party code, not
-# firmware: host clang cannot analyse code built for the Arm toolchain). Headers are checked
-# through the sources that include them (HeaderFilterRegex in .clang-tidy).
+# Runs clang-tidy on our own host-side C++ sources. Not tests, not third-party code, and not the
+# firmware's hardware code: host clang cannot analyse code built for the Arm toolchain. (The
+# firmware's hardware-free libraries, protocols/ and firmware/core/, are checked.) Headers are
+# checked through the sources that include them (HeaderFilterRegex in .clang-tidy).
 #
 # Usage: scripts/run-clang-tidy.sh [build-dir]     (default: build/host-debug)
 # The build directory must be configured first:  cmake --preset host-debug
@@ -15,8 +16,10 @@ if [ ! -f "$build_dir/compile_commands.json" ]; then
     exit 1
 fi
 
-# Each part adds its folder here when it moves in.
-mapfile -t sources < <(git ls-files 'flight_core/*.cpp')
+# Each part adds its folder here when it moves in. Not sim/unreal/Source: that is Unreal's own
+# code, which needs Unreal's headers.
+mapfile -t sources < <(git ls-files 'flight_core/*.cpp' 'protocols/*.cpp' 'firmware/core/*.cpp' \
+    'sim/core/*.cpp' 'sim/raylib/*.cpp' 'sim/unreal/bridge/*.cpp')
 if [ "${#sources[@]}" -eq 0 ]; then
     echo "no sources to check"
     exit 0

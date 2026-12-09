@@ -15,7 +15,7 @@ indent_size = 2
 [*.{json,yml,yaml,nix,md,typ,ld}]
 indent_size = 2
 
-[configurator/site/**]
+[configurator/**]
 indent_size = 2
 
 [*.md]

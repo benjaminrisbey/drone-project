@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Drone settings</title>
+    <link rel="stylesheet" href="/src/styles/style.css" />
+  </head>
+  <body>
+    <!--
+      src/page/page.ts finds the elements below by their ids, and fills the empty ones in.
+      Everything else here, and all of src/styles/style.css, can change freely.
+    -->
+    <header>
+      <h1>Drone settings</h1>
+      <p>
+        <button id="connect-usb" type="button">Connect over USB</button>
+        <button id="connect-pretend" type="button">
+          Use a pretend flight controller
+        </button>
+        <button id="disconnect" type="button" hidden>Disconnect</button>
+      </p>
+      <p id="status" role="status">Not connected.</p>
+      <p id="note" role="status"></p>
+    </header>
+
+    <main id="connected" hidden>
+      <p id="fault" hidden role="alert"></p>
+
+      <section>
+        <h2>Settings</h2>
+        <p id="locked" hidden>
+          The drone is armed, so its settings can't be changed.
+        </p>
+        <form id="settings">
+          <fieldset id="setting-groups"></fieldset>
+        </form>
+      </section>
+
+      <div class="side">
+        <section>
+          <h2>Changes</h2>
+          <p id="no-changes">
+            Nothing is changed. A change is sent only when you press Write.
+          </p>
+          <table id="changes" hidden>
+            <thead>
+              <tr>
+                <th>Setting</th>
+                <th>Now</th>
+                <th>New</th>
+              </tr>
+            </thead>
+            <tbody id="change-rows"></tbody>
+          </table>
+          <button id="write" type="button">Write changes</button>
+          <button id="discard" type="button">Discard changes</button>
+        </section>
+
+        <section>
+          <h2>Keep or reset</h2>
+          <p id="unsaved" hidden>
+            The flight controller holds settings it hasn't saved. It loses them
+            when the power goes off.
+          </p>
+          <button id="save" type="button">Save on the flight controller</button>
+          <button id="reset" type="button">Reset all to defaults</button>
+        </section>
+
+        <section>
+          <h2>Backup file</h2>
+          <p>
+            <button id="backup" type="button">Save settings to a file</button>
+          </p>
+          <label>
+            Load settings from a file
+            <input id="restore" type="file" accept=".txt,text/plain" />
+          </label>
+        </section>
+
+        <section>
+          <h2>Motor test</h2>
+          <p>
+            Spins each motor a little, to check that it is in its place and
+            turns the right way. Take the propellers off first.
+          </p>
+          <p>
+            <label>
+              <input id="props-off" type="checkbox" />
+              The propellers are off
+            </label>
+          </p>
+          <div class="motors">
+            <label for="motor-1">Motor 1</label>
+            <input
+              id="motor-1"
+              type="range"
+              min="0"
+              max="15"
+              step="0.5"
+              value="0"
+            />
+            <output id="motor-1-kept" for="motor-1">0.0 %</output>
+            <label for="motor-2">Motor 2</label>
+            <input
+              id="motor-2"
+              type="range"
+              min="0"
+              max="15"
+              step="0.5"
+              value="0"
+            />
+            <output id="motor-2-kept" for="motor-2">0.0 %</output>
+            <label for="motor-3">Motor 3</label>
+            <input
+              id="motor-3"
+              type="range"
+              min="0"
+              max="15"
+              step="0.5"
+              value="0"
+            />
+            <output id="motor-3-kept" for="motor-3">0.0 %</output>
+            <label for="motor-4">Motor 4</label>
+            <input
+              id="motor-4"
+              type="range"
+              min="0"
+              max="15"
+              step="0.5"
+              value="0"
+            />
+            <output id="motor-4-kept" for="motor-4">0.0 %</output>
+          </div>
+          <button id="stop-motors" type="button">Stop all motors</button>
+        </section>
+
+        <section>
+          <h2>Live</h2>
+          <dl id="live"></dl>
+        </section>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
