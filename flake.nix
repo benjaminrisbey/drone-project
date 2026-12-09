@@ -32,6 +32,11 @@
             llvmPackages_21.clang-tools
             pre-commit
           ];
+
+          # Libraries CMake finds instead of downloading (see cmake/Dependencies.cmake).
+          buildInputs = with pkgs; [
+            catch2_3
+          ];
         };
       });
     };
