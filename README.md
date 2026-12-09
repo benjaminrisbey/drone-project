@@ -22,8 +22,9 @@ same drone.
 
 Each part keeps its tests in a `tests/` folder of its own. The other folders at the top are
 `cmake/` (CMake's helper files: compiler flags, dependencies, the Arm toolchain), `scripts/`
-(setting up a machine and running checks) and `build/` (everything that gets built, the wiki
-included, except the settings page, which builds into `configurator/dist/`; neither is in git).
+(setting up a machine and running checks, and in `bench/`, talking to a board on the desk) and
+`build/` (everything that gets built, the wiki included, except the settings page, which builds
+into `configurator/dist/`; neither is in git).
 
 ## Getting set up
 

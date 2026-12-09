@@ -97,6 +97,21 @@ still have turned, on fewer commands than we sent.
 The output now stops the timer while it sets a frame up (`motors.cpp`), and the self-test sends
 30 000 frames without one wrong.
 
+## Checking the receiver and the motor test
+
+Two more scripts in `scripts/bench/` check things over the settings link, with the firmware
+itself on the board, not the self-test:
+
+| Script | What it checks |
+|---|---|
+| `rc_check.py /dev/ttyACM0 120` | The real receiver. Move every stick to both ends, flip the ARM and mode switches, and switch the radio off and on: it stops when it has seen each channel move and the link drop and come back, or says what it didn't see when the 120 s are up |
+| `fault_motors.py /dev/ttyACM0 fault` | Prints what the fault handler wrote down, register by register ([Faults](3-settings-link.md#faults)) |
+| `fault_motors.py /dev/ttyACM0 motors --props-off` | The motor test's rules: more than 15 % is held at 15 %, a request holds for half a second, and the motors stop by themselves. `motors-save` checks that saving ends a test |
+
+!!! warning "The motor checks spin the motors"
+    With an ESC connected, `motors` and `motors-save` turn the motors at up to 15 %. Propellers
+    off, or nothing on the motor pins. They refuse to start without `--props-off`.
+
 ## Spinning one motor
 
 To spin one of the drone's motors from the Nucleo, before the Lucid: connect only that motor's
