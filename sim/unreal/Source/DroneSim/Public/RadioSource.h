@@ -8,7 +8,7 @@
 #include "Templates/UniquePtr.h"
 
 THIRD_PARTY_INCLUDES_START
-#include "radio.hpp"
+#include "sim/radio.hpp"
 THIRD_PARTY_INCLUDES_END
 
 // What the radio says this frame.

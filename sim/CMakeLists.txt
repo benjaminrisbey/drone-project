@@ -6,4 +6,7 @@
 
 add_subdirectory(core)
 add_subdirectory(unreal/bridge)
+# Unreal's build of flight_core and sim_core: the unreal_wrappers target writes its wrappers, and
+# every build compiles the committed ones as Unreal does (unreal/cmake/UnrealWrappers.cmake).
+include("${CMAKE_CURRENT_SOURCE_DIR}/unreal/cmake/UnrealWrappers.cmake")
 add_subdirectory(raylib)

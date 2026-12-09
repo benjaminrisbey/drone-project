@@ -16,12 +16,6 @@ The code is in
 [adding to the Arena](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/README.md#adding-to-the-arena)
 and [what each file and folder is](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/README.md#whats-here).
 
-!!! warning "It doesn't build from this repository yet"
-    Its build files still use the paths of the layout it came from: `DroneSimCore.Build.cs` and
-    the [wrappers](#our-libraries-in-unreal) look for our sources in old folders, and
-    `sim/unreal/cmake/UnrealWrappers.cmake`, which writes the wrappers, isn't in this repository's
-    CMake build. The README still says `unreal/...` and `tests/sim/`.
-
 ## Our libraries in Unreal
 
 The `DroneSimCore` module compiles `flight_core` and `sim_core` from source: Unreal can't link what

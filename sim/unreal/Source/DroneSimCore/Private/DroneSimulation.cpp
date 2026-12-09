@@ -3,8 +3,8 @@
 #include "DroneSimulation.h"
 
 THIRD_PARTY_INCLUDES_START
-#include "quad.hpp"
-#include "simulation.hpp"
+#include "sim/quad.hpp"
+#include "sim/simulation.hpp"
 THIRD_PARTY_INCLUDES_END
 
 #include <cstddef>
