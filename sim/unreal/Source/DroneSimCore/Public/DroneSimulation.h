@@ -15,9 +15,9 @@
 #include "Templates/UniquePtr.h"
 
 THIRD_PARTY_INCLUDES_START
-#include "radio.hpp"
-#include "sim_runner.hpp"
-#include "world.hpp"
+#include "sim/radio.hpp"
+#include "sim/sim_runner.hpp"
+#include "sim/world.hpp"
 
 #include <fc/arming.hpp>
 #include <fc/flight_controller.hpp>
