@@ -42,7 +42,7 @@ apart.
 | +100 % | 1811 | 2011 µs |
 
 `crsf_to_us()` turns a value into the length of the servo pulse it stands for,
-1500 + (value − 992) × 5/8. The radio and Betaflight show channels within a microsecond of that
+1500 + (value − 992) × 5/8, the fraction dropped (towards 1500). The radio and Betaflight show channels within a microsecond of that
 (their top is 2012 µs, not 2011). From there on, the firmware works in microseconds.
 
 A channels frame with the sticks centred, the throttle down, ARM and MODE at −100 % and the other
@@ -115,6 +115,8 @@ receiver passes them on to the radio's screen. Ours sends nothing yet.
   the next `0xC8`. After a bad CRC it carries on from the byte after the dropped frame. It
   doesn't look back, so a real frame that began inside the dropped one is lost too.
 - **A frame of a type we don't read still has its CRC checked,** and is then skipped.
+- **A channels frame shorter than 22 bytes is ignored,** even with a good CRC: its channels
+  aren't used, and it doesn't keep the link up.
 - **The serial port's queue holds about 12 ms of bytes at 420 000 baud,** so the loop has to
   collect them at least that often. It collects them every time round.
 - **Frames with a bad CRC are counted** (`crc_errors()`). So far only the self-test prints the

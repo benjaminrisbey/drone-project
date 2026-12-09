@@ -25,7 +25,7 @@ flowchart LR
 |---|---|---|---|
 | [CRSF](1-crsf.md) | Receiver → flight controller | The radio's 16 channels, and how good the link is | TBS's, from their Crossfire radios. ExpressLRS uses it too |
 | [DShot](2-dshot.md) | Flight controller → ESC | Each motor's throttle, every step | Every FPV ESC reads it |
-| [MSP](3-msp.md) | Settings page ↔ flight controller | Settings and live readings | The packets Betaflight and INAV use, with messages of our own |
+| [MSP](3-msp.md) | Settings page ↔ flight controller | Settings, live readings, the fault report and the motor test | The packets Betaflight and INAV use, with messages of our own |
 
 The receiver and the ESC fix CRSF and DShot, so our code follows them to the bit. MSP is the one
 we partly define: the packets are the ones Betaflight uses, and the messages in them are ours,
@@ -39,7 +39,7 @@ listed on [The settings link](../firmware/3-settings-link.md).
 | `dshot.hpp` | `dshot_throttle()` and `dshot_frame()`, which make a motor's frame, and the timer counts and pulse widths that send it |
 | `msp.hpp` | `msp_encode()`, which writes a packet, and `MspParser`, which finds packets in bytes |
 | `crc.hpp` | The checksums: CRC-8/DVB-S2, which CRSF and MSP share, and CRC-32, which guards the settings in flash |
-| `bytes.hpp` | `ByteWriter` and `ByteReader`: numbers into and out of a message's data, and text into it |
+| `bytes.hpp` | `ByteWriter` and `ByteReader`: numbers into and out of a message's data, and text into it. The settings' record in flash uses them too |
 | `ring_buffer.hpp` | `RingBuffer`, the queue between a serial port's interrupt handler and the loop |
 
 ## Reading a stream of bytes
@@ -84,8 +84,11 @@ while (uart_.read(byte)) {
 
 - **CRSF:** the unit tests, and the Nucleo's
   [self-test](../firmware/4-the-nucleo.md#the-self-test), where the receiver's port hears
-  frames it sends itself at 420 000 baud. Not yet with the real receiver, whose bytes would make
-  a good test.
+  frames it sends itself at 420 000 baud. And with the real receiver, on the Nucleo on
+  9 December 2026: an RP3 on ExpressLRS 3.6.4 (LBT), bound to the Boxer. The link was up while
+  the radio was on and down when it was switched off, the sticks gave about 990 to 2011 µs on
+  channels 1 to 4, and the ARM and mode switches moved channels 5 and 6 (the mode switch's three
+  positions: 1000, 1503, 2000).
 - **DShot:** the unit tests, and the self-test, which reads a frame back from the pins slowed
   down, then times thousands of frames at full speed. Not yet with a real ESC.
 - **MSP:** the unit tests, the settings page's tests on the same example packets, and the

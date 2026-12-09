@@ -9,10 +9,14 @@ cmake --preset firmware-nucleo-debug
 cmake --build --preset firmware-nucleo-debug
 ```
 
-`firmware-nucleo-release` is the optimised build, the one CI and releases use. The files land in
-`build/<preset>/firmware/`: `drone_firmware.elf` for the debugger, `.bin` and `.hex` for other
-flashing tools, and a `.map` of where everything went in memory. The build prints how full flash
-and RAM are, and CI posts the same on every pull request.
+`firmware-nucleo-release` is the optimised build, the one releases use; CI builds both. The
+files land in `build/<preset>/firmware/`: `drone_firmware.elf` for the debugger, `.bin` and
+`.hex` for other flashing tools, and a `.map` of where everything went in memory. The build
+prints how full flash and RAM are, and when a pull request changes the firmware, CI's job
+summary shows each build's size.
+
+CI builds with `-DDRONE_WARNINGS_AS_ERRORS=ON`; add it to your own configure to see a warning
+fail before CI does.
 
 The same build makes `drone_selftest`, the board's
 [self-test](4-the-nucleo.md#the-self-test).
@@ -31,6 +35,10 @@ wired to the Nucleo that is two short blinks a second: no IMU.
 On Linux, OpenOCD needs its udev rules to reach the ST-Link without root. Ubuntu's `openocd`
 package installs them; on NixOS, add `services.udev.packages = [ pkgs.openocd ];` to the system
 configuration.
+
+The `flash`, `flash-selftest` and `selftest` targets exist only if CMake found `openocd` when it
+configured. If you install OpenOCD afterwards, configure again
+(`cmake --preset firmware-nucleo-debug --fresh`).
 
 ## Seeing what it's doing
 
@@ -87,3 +95,10 @@ Firmware goes on a quad with its props on only from a release (the
 To make one, push a tag like `v0.3.0` on `main`: CI runs the tests, builds
 `firmware-nucleo-release` and attaches its `.elf`, `.bin` and `.hex` to a GitHub release of that
 name.
+
+Before tagging:
+
+- **Set the version** in the top `CMakeLists.txt` (`project(... VERSION 0.1.0)`) to match the
+  tag. That's the version HELLO and the self-test report, not the tag's.
+- **If the list of settings changed,** say in the release notes that saved settings go back to
+  their defaults ([why](index.md#worth-knowing)).

@@ -35,7 +35,7 @@ the frame                    1000 0010 1100 0110  = 0x82C6
 
 `dshot_throttle()` turns the flight controller's command for a motor, 0 to 1, into a value: 0
 stops the motor, and anything above 0 is spread over 48 to 2047, so 0.5 is 1048.
-`dshot_frame()` then adds the telemetry bit and the checksum.
+`dshot_frame()` then adds the telemetry bit and the checksum, holding a value above 2047 at 2047.
 
 ## Bits as pulses
 
@@ -80,7 +80,10 @@ for (std::size_t m = 0; m < 4; ++m) {
 }
 ```
 
-Two slots of 0 follow the 16, and hold the lines low until the next frame. The timer and the DMA
+Two slots of 0 follow the 16, and hold the lines low until the next frame. On the wire a frame
+is 19 timer periods: the first is silent while the DMA loads slot 0, then the 16 bits, then the
+two of 0. `dshot_pulses()` returns false, and writes nothing, if the buffer is too short for
+them. The timer and the DMA
 are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first is
 in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
 Lucid H7 needs two timers, two motors each ([the plan](../firmware/5-lucid-h7.md)).
@@ -107,7 +110,8 @@ frame, goes out only while disarmed, and for a step whose IMU reading was bad
 - **Anything that isn't above 0 stops the motor,** NaN included, so a fault can't spin one.
 - **48 is the lowest throttle.** Whether a motor turns at all that low depends on the ESC, which
   is why the idle sits above it.
-- **The ESC sees stop frames from the first step,** because every command is 0 while disarmed.
+- **The ESC sees stop frames from start-up,** before the loop starts, then every step,
+  because every command is 0 while disarmed.
   An ESC won't turn a motor until it has had a steady run of them.
 - **One frame per step.** If the last frame is still going out, the new one is skipped and
   counted (`Motors::skipped()`). A DShot600 frame takes under 40 µs, so in a 1 ms step it

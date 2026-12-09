@@ -30,7 +30,7 @@ flowchart TD
 
 | Stage | What it does | Header |
 |---|---|---|
-| Stick shaping | Before the step, the caller limits each stick, takes out a small dead zone at the centre and softens the middle (expo) | `rc.hpp` |
+| Stick shaping | Before the step, the caller limits roll, pitch and yaw, takes out a small dead zone at the centre and softens the middle (expo) | `rc.hpp` |
 | Gyro calibration | Averages the gyro for a second at start-up, sitting still, and takes that bias off every reading | `attitude.hpp` |
 | Gyro filter | A 60 Hz low-pass filter that takes motor vibration out of the gyro | `filter.hpp` |
 | Attitude estimate | Works out which way is up by blending the gyro (quick, but drifts) with the accelerometer (noisy, but knows where down is) | `attitude.hpp` |
@@ -39,8 +39,20 @@ flowchart TD
 | Mixer | Turns the throttle and the roll, pitch and yaw corrections into four motor commands | `mixer.hpp` |
 | Arming and failsafe | Keeps the motors off unless armed, and takes over when the radio link is lost | `arming.hpp` |
 
-`flight_controller.hpp` holds the `FlightController`, which runs these in order each step:
-see [Using it in code](2-using-it.md).
+`flight_controller.hpp` holds the `FlightController`, which runs them each step: see
+[Using it in code](2-using-it.md). Arming is drawn last because it decides what reaches the
+motors, but the code works it out second, straight after the gyro, so the rest of the step
+knows the state:
+
+- **Disarmed:** the estimate goes on (trusting the accelerometer more, as the quad sits still),
+  but the loops and the mixer are skipped and all four motors get 0.
+- **Failsafe:** the sticks are swapped for "level, on the last throttle" in angle mode before
+  the angle loop sees them.
+- **A bad sensor reading:** the rest of the step is skipped
+  ([A bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading)).
+
+The estimate starts once the calibration is done, from the tilt the accelerometer reads then,
+so it is right from the start even on a slope.
 
 ## The two modes
 
@@ -58,8 +70,15 @@ The MODE switch picks one.
 - **The I term holds still below 5 % throttle** and clears when the motors are off, so it can't
   wind up on the ground and flip the quad on take-off.
 - **When the motors run out of room, attitude beats throttle, and roll and pitch beat yaw.**
+  Roll and pitch shrink together, so the quad still turns the way it was asked, only slower.
+- **Air mode is always on.** At zero throttle a correction still raises the motors on one side
+  above the idle, so the quad keeps control with the throttle down. Armed on the ground, a stick
+  held over in acro lifts one side.
 - **Armed, no motor stops.** Each gets at least the idle, so none has to start again from
-  standstill in flight.
+  standstill in flight. The one exception is a step with a
+  [bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading).
+- **Angle mode rights an upside-down quad the short way round,** rolling whichever way is
+  nearer to level.
 - **The accelerometer is ignored in hard turns and flips,** when it's wrong about where down is.
 - **Heading drifts slowly,** because there's no compass.
 - **Angle mode is for flying the right way up.** Its angles stop making sense with the nose

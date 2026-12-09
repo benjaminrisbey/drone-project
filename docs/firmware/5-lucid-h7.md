@@ -2,7 +2,7 @@
 
 The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
 with two IMUs. Our firmware doesn't run on it yet. This page is what we know about the board and
-the order to do the work in (roadmap A4.1).
+the order to do the work in.
 
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config and the pins (`board.hpp`). Nothing builds
@@ -74,9 +74,25 @@ Each step ends with something to see. Propellers off throughout.
    power cut.
 7. **The battery,** a small ADC driver. *Done when* the settings page shows the pack's voltage
    to within 0.1 V of a multimeter.
-8. **The bench checks** of roadmap A4.2: each motor's place and direction (the settings page's
+8. **The bench checks:** each motor's place and direction (the settings page's
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
 9. **USB** for the settings link, last: it's the biggest driver and nothing else waits for it.
+
+## To decide before starting
+
+What the code as it stands would trip over:
+
+- **A microsecond timer.** The F4's `time.cpp` counts microseconds on TIM5, and on the Lucid
+  TIM5 drives motors 3 and 4. Pick another 32-bit timer (TIM2 is the H7's other one) before
+  step 1, or step 5 breaks the clock.
+- **A program small enough for step 1.** The build compiles all six chip files and `main.cpp`,
+  which needs every `board.hpp` constant, including a `kSettingsUart` the Lucid's doesn't have
+  yet. Either stub the chip files that don't exist yet, or build a blink-only program first.
+- **Pins to drive at start-up.** Nothing drives PC13 (the 9 V supply, `kVtxPower`), IMU 2's
+  chip-select (`kImu2Cs`) or the other chip-selects (`kUnusedChipSelects`) yet: the Lucid's
+  `board::init()` must.
+- **The power supply.** `board.cmake` already sets `USE_PWR_LDO_SUPPLY`, so ST's start-up code
+  chooses the LDO; check that against the board before writing step 1's power set-up.
 
 ## To check on the board
 

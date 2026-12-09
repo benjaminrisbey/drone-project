@@ -68,12 +68,15 @@ settings page asks again ([the rules](../firmware/3-settings-link.md#rules)).
 ## The settings page's side
 
 `configurator/src/link/msp.ts` does the same in TypeScript, with `encodePacket()` and
-`PacketReader`. Two things differ:
+`PacketReader`. What differs:
 
 - **`encodePacket()` throws** for data over 128 bytes, where `msp_encode()` returns 0.
 - **`PacketReader` looks back.** It takes bytes in whatever pieces the serial port hands over
   and returns the packets they complete, and after a broken packet it tries again from the
   byte after that packet's `$`.
+- **`PacketReader` counts nothing:** there's no `errors()`.
+- **Each request starts a new `PacketReader`** (`link.ts`), so half a packet left over from an
+  earlier answer can't swallow this one's.
 
 Both sides check the same example packets, and a script runs one against the other: see
 [Testing both sides](../firmware/3-settings-link.md#testing-both-sides).
@@ -84,6 +87,8 @@ Both sides check the same example packets, and a script runs one against the oth
   an XOR checksum. Our message numbers, from `0x5000`, need version 2's two bytes, and its CRC
   catches mistakes an XOR misses. Neither side reads version 1, so a tool that only speaks it
   hears nothing back.
+- **The flag byte is never checked.** We always send 0, but neither side's reader looks at it,
+  so a packet with another flag is read like any other.
 - **The checksum leaves out the direction,** so a request and a reply with the same message and
   data end in the same byte: compare `set request` and `set reply` in `packets.txt`.
 - **At most 128 bytes of data,** on both sides (`kMspMaxData`, and `MAX_DATA_BYTES` in

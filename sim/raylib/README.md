@@ -29,9 +29,10 @@ lost, and the quad won't arm.
   a model whose USB joystick sends roll, pitch, throttle and yaw on axes 0 to 3, ARM (switch SA) on
   axis 4 and MODE (switch SB) on axis 5.
 - **The same radio over Bluetooth,** through its ExpressLRS module's BLE Joystick mode, works too.
-- **Another radio:** change `kLayout`, which axis is which, in
-  [`input/joystick.cpp`](input/joystick.cpp), and add a line for the radio to `kBoxerMapping`
-  there. raylib only reads joysticks it has a mapping for.
+- **Another radio:** add a line for it to `kBoxerMapping` in
+  [`input/joystick.cpp`](input/joystick.cpp), with its GUID, that puts its axes in the Boxer's
+  USB order (as the Bluetooth line does). Leave `kLayout` alone: both of the Boxer's lines share
+  it. raylib only reads joysticks it has a mapping for.
 
 To fly:
 

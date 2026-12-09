@@ -41,12 +41,12 @@ own, and others can call only functions marked with its `_API` macro: ours aren'
 | Class | What it does |
 |---|---|
 | `UDroneSimSubsystem` | The step loop: each frame, before physics, it reads the radio and runs the steps due. The rest draw its [snapshot](3-using-it.md#each-frame) |
-| `ADroneQuad` | The quad on screen, its turning props, and its chase or FPV camera |
+| `ADroneQuad` | The quad on screen, its turning props, and its cameras: the chase camera 2.5 m behind and 0.9 m up with a 60° vertical field of view, and the FPV camera 6 cm ahead of the middle with 80° |
 | `ADroneSimPlayerController` | The keys: C changes the camera, R puts the quad back on the pad, disarmed |
 | `ADroneSimHud` | The overlay: only what the pilot needs |
 | `ADroneSimGameMode` | Every level's game mode: puts the quad, the keys and the overlay together |
-| `UDroneSimSettings`, `URadioSettings` | Project Settings, under Game: the FPV camera's tilt (`Config/DefaultGame.ini`) and each radio's axes (`Config/DefaultRadio.ini`), where another radio goes |
-| `FRadioSource` | The radio, read as a joystick through SDL3 on Linux (none on Windows yet), or a test's sticks |
+| `UDroneSimSettings`, `URadioSettings` | Project Settings, under Game: the FPV camera's tilt, 0 to 60° (25° unless changed, when it's written to `Config/DefaultGame.ini`), and each radio's axes (`Config/DefaultRadio.ini`), where another radio goes |
+| `FRadioSource` | The radio, read as a joystick through SDL3 on Linux (none on Windows yet), or a test's sticks. It takes the newest joystick `DefaultRadio.ini` lists, or failing that the newest that isn't a gamepad, and looks again every second |
 | `ADroneMapCollision` | In each level, hands the simulation its collision, edges and flat-ground depth (by default 50 m out and 10 m down; in the Arena, the edges are 1,150 m out, where the water ends, and the flat ground is the water) |
 | `FUnrealSurfaces` | That collision as [`sim::Surfaces`](2-what-it-hits.md#surfaces): whatever blocks the Drone collision channel |
 | `FLevelTrees` | The trees and plants `ADroneMapCollision` lists by mesh path: wood is solid, leaves and bushes soft, grass flown through. Not in a packaged game |
