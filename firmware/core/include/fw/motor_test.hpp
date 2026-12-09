@@ -1,6 +1,6 @@
 // The settings page's motor test (docs/firmware/3-settings-link.md, "The motor test"): it spins
 // chosen motors a little with the quad disarmed, to check each motor's place and direction with
-// the propellers off (roadmap A3 and A4.2).
+// the propellers off.
 //
 // Each request holds for half a second, and the page repeats it while a motor should turn. So a
 // page that stops asking (closed, crashed, cable pulled out) stops the motors. Arming ends the

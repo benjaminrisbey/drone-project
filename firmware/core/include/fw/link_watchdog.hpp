@@ -1,6 +1,6 @@
 // Decides whether the radio link is up: it is while good RC frames keep arriving, and goes down
-// when none has arrived for the timeout (250 ms, the roadmap's A2.6). With the radio switched off
-// an ELRS receiver simply stops sending channels, so silence is what loss looks like.
+// when none has arrived for the timeout (250 ms). With the radio switched off an ELRS receiver
+// simply stops sending channels, so silence is what loss looks like.
 #pragma once
 
 #include <cstdint>

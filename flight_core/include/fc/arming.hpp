@@ -1,5 +1,5 @@
-// Arming and failsafe (roadmap A1.10): the motors spin only on purpose, and stop when the radio
-// link is lost (the plan's failsafe table).
+// Arming and failsafe: the motors spin only on purpose, and stop when the radio link is lost
+// (docs/flight-controller/4-arming-and-failsafe.md).
 #pragma once
 
 #include "fc/types.hpp"

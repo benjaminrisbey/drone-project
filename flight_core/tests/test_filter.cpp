@@ -10,9 +10,9 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.7. The PT1 rule from filter.hpp: out += k (in - out), k = 1 - e^(-dt / RC),
-// RC = 1 / (2 pi cutoff). Expected values come from that rule and from the continuous filter it
-// copies: a step reaches 1 - e^(-t / RC); a sine at the cut-off comes out at 1/sqrt 2.
+// The PT1 rule from filter.hpp: out += k (in - out), k = 1 - e^(-dt / RC), RC = 1 / (2 pi cutoff).
+// Expected values come from that rule and from the continuous filter it copies: a step reaches
+// 1 - e^(-t / RC); a sine at the cut-off comes out at 1/sqrt 2.
 
 namespace {
 

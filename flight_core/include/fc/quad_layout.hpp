@@ -1,5 +1,5 @@
 // Where the four motors sit and which way their props turn: the one table both the simulator
-// (motor positions, yaw torques) and the mixer (A1.5) are built from, so they can never disagree.
+// (motor positions, yaw torques) and the mixer are built from, so they can never disagree.
 #pragma once
 
 #include <array>

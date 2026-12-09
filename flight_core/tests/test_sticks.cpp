@@ -3,8 +3,8 @@
 #include <fc/sticks.hpp>
 #include <fc/types.hpp>
 
-// Roadmap A1.5. The sticks (from A1.1: roll right, pitch forward, yaw right all read +1) as a
-// demand about each body axis: x roll right, y nose up, z clockwise.
+// The sticks (roll right, pitch forward and yaw right all read +1) as a demand about each body
+// axis: x roll right, y nose up, z clockwise.
 
 TEST_CASE("stick demand passes roll and yaw straight through", "[stick demand]") {
     fc::RcInput rc;

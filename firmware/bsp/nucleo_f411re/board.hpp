@@ -1,5 +1,5 @@
-// The Nucleo-F411RE on the breadboard: what is wired to which pin (docs/hardware/wiring.md,
-// "Wiring on the breadboard"), and how the board starts its clocks.
+// The Nucleo-F411RE on the breadboard: what is wired to which pin
+// (docs/firmware/4-the-nucleo.md, "Wiring"), and how the board starts its clocks.
 //
 //   Green LED (LD2)            PA5
 //   Settings link, USART2      PA2 TX, PA3 RX: the ST-Link's USB serial port, 115 200 baud
@@ -50,8 +50,9 @@ inline constexpr hal::Pin kImuCs{hal::Port::B, 12};
 inline constexpr hal::Pin kImuInt{hal::Port::C, 7};
 using ImuDriver = devices::Icm42688;
 
-// How the IMU module sits on the breadboard. Check it in roadmap A2.4: flat on the desk the
-// accelerometer must read (0, 0, -1) g, and rolling right must give a positive roll rate.
+// How the IMU module sits on the breadboard. Check it when the module is first wired up
+// (docs/firmware/4-the-nucleo.md, "Wiring"): flat on the desk the accelerometer must read
+// (0, 0, -1) g, and rolling right must give a positive roll rate.
 inline constexpr fw::AxisMap kImuAxes = fw::kChipFlatXForward;
 
 // Motors 1 to 4 are TIM3's channels 1 to 4, on these pins (motors.cpp).

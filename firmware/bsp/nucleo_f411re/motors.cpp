@@ -2,10 +2,10 @@
 // Each channel is in PWM mode: its pin is high from the start of the timer's period until the
 // count reaches the channel's compare register (CCR), so the CCR is the pulse's width.
 //
-// PWM (roadmap A3.1): the timer counts at 1 MHz with a 2500 us period (400 Hz), and each CCR is
-// the pulse width in microseconds, 1000 to 2000.
+// PWM: the timer counts at 1 MHz with a 2500 us period (400 Hz), and each CCR is the pulse width
+// in microseconds, 1000 to 2000.
 //
-// DShot (roadmap A3.2): the timer counts at 100 MHz and one period is one bit's slot, so a frame
+// DShot: the timer counts at 100 MHz and one period is one bit's slot, so a frame
 // needs a new CCR value every 1.7 us: too fast for code, so DMA does it. A timer's "DMA burst"
 // (RM0383 13.4.17 and 13.4.18, TIMx_DCR and TIMx_DMAR) rewrites several registers at every
 // update event (the end of a period). Here it rewrites all four CCRs from one buffer: slot k of

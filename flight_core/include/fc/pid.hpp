@@ -1,5 +1,4 @@
-// One axis of PID control (roadmap A1.6), with a low-pass filter on the D term (A1.7). float only,
-// no heap.
+// One axis of PID control, with a low-pass filter on the D term (filter.hpp). float only, no heap.
 #pragma once
 
 #include "fc/filter.hpp"
@@ -12,7 +11,7 @@ struct PidGains {
     float kd{};           // output per unit per second of change in the measurement
     float i_limit{};      // the I term is held within +-i_limit (output units)
     float output_limit{}; // the sum is held within +-output_limit; 0 means no limit
-    float d_cutoff_hz{};  // PT1 low-pass on the D term (A1.7); 0 means unfiltered
+    float d_cutoff_hz{};  // PT1 low-pass on the D term; 0 means unfiltered
 };
 
 // The terms of the last update, for graphs and telemetry.

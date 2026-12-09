@@ -1,7 +1,7 @@
 // The four motor outputs to the ESC. Which timer, pins and DMA they use is the board's business,
 // so each board implements this in its own folder (bsp/<board>/motors.cpp).
 //
-// Propellers off for anything on the bench: docs/safety.
+// Propellers off for anything on the bench: CONTRIBUTING.md, "Safety".
 #pragma once
 
 #include <array>
@@ -10,8 +10,8 @@
 namespace hal {
 
 enum class MotorProtocol : std::uint8_t {
-    Pwm,      // 1000 .. 2000 us pulses at 400 Hz: roadmap A3.1, and any ESC understands it
-    Dshot300, // roadmap A3.2: start here
+    Pwm,      // 1000 .. 2000 us pulses at 400 Hz: the simplest, and any ESC understands it
+    Dshot300, // DShot at half speed: the one to try first
     Dshot600, // what Betaflight uses on our ESC
 };
 

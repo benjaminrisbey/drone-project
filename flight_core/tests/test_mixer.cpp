@@ -12,9 +12,9 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.5. Motor order is Betaflight's: index 0 = motor 1 rear right, 1 = motor 2 front
-// right, 2 = motor 3 rear left, 3 = motor 4 front left; motors 1 and 4 spin clockwise. Expected
-// outputs are worked out by hand from the rules in mixer.hpp.
+// Motor order is Betaflight's: index 0 = motor 1 rear right, 1 = motor 2 front right, 2 = motor 3
+// rear left, 3 = motor 4 front left; motors 1 and 4 spin clockwise. Expected outputs are worked
+// out by hand from the rules in mixer.hpp.
 
 namespace {
 

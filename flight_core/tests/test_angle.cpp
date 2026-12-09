@@ -8,9 +8,9 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.9. The rules in angle.hpp: sticks times max_tilt_deg give the angles (pitch forward
-// is nose down); the rate setpoint is kp times the angle error, the command held within the tilt
-// limit, the roll error wrapped, the result held within max_rate_dps; yaw passes through.
+// The rules in angle.hpp: sticks times max_tilt_deg give the angles (pitch forward is nose down);
+// the rate setpoint is kp times the angle error, the command held within the tilt limit, the roll
+// error wrapped, the result held within max_rate_dps; yaw passes through.
 
 namespace {
 

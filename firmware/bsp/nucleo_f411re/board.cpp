@@ -1,4 +1,4 @@
-// The Nucleo-F411RE's clock set-up (roadmap A2.2; RM0383, chapter 6, "Reset and clock control").
+// The Nucleo-F411RE's clock set-up (RM0383, chapter 6, "Reset and clock control").
 //
 // After reset the chip runs from its internal 16 MHz oscillator (HSI). This starts the PLL and
 // switches to it:

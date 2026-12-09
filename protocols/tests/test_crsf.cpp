@@ -100,7 +100,7 @@ TEST_CASE("A frame split across two reads still arrives") {
     CHECK(feed(parser, second) == 1);
 }
 
-TEST_CASE("Link statistics are read from the better antenna") {
+TEST_CASE("Link statistics are read from the active antenna") {
     const std::vector<std::uint8_t> payload{70, 55, 100, 9, 1, 4, 0, 30, 90, 8};
     proto::CrsfParser parser;
     REQUIRE(feed(parser, frame(proto::kCrsfTypeLinkStatistics, payload)) == 1);

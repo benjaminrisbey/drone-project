@@ -6,8 +6,8 @@
 #include <cmath>
 #include <string>
 
-// Roadmap A1.10: at least one test per transition in arming.hpp's table, every way arming must
-// *not* happen, and the reasons it gives.
+// At least one test per transition in arming.hpp's table, every way arming must *not* happen, and
+// the reasons it gives.
 
 namespace {
 

@@ -1,5 +1,5 @@
-// The ELRS receiver on a serial port (roadmap A2.6): its bytes through the CRSF parser into
-// sixteen channels, with the link counted as lost when RC frames stop for 250 ms.
+// The ELRS receiver on a serial port: its bytes through the CRSF parser into sixteen channels,
+// with the link counted as lost when RC frames stop for 250 ms.
 #pragma once
 
 #include "hal/uart.hpp"

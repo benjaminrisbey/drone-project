@@ -6,8 +6,8 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.6. The rate loop on its own: the sticks' setpoint, and three PIDs. The tests use
-// their own gains, so retuning the defaults never breaks them.
+// The rate loop on its own: the sticks' setpoint, and three PIDs. The tests use their own gains,
+// so retuning the defaults never breaks them.
 
 namespace {
 

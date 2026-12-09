@@ -1,4 +1,4 @@
-// The mixer (roadmap A1.5): throttle, roll, pitch and yaw demands become four motor commands.
+// The mixer: throttle, roll, pitch and yaw demands become four motor commands.
 #pragma once
 
 #include "fc/quad_layout.hpp"
@@ -25,8 +25,10 @@ constexpr MixerRow mixer_row(const MotorPlacement& m) noexcept {
     return {.roll = -m.right, .pitch = m.forward, .yaw = -m.spin};
 }
 
-// Throttle 0 .. 1; roll, pitch and yaw demands with no unit, where about +-1 is all the authority
-// the motors have; and the idle, the lowest command any motor may get.
+// Throttle 0 .. 1; roll, pitch and yaw demands with no unit; and the idle, the lowest command any
+// motor may get. A demand goes up on two motors and down on the other two, so one axis alone
+// spreads them over the whole range, idle .. 1, at +-(1 - idle) / 2: about +-0.47 at the default
+// idle. Past that, mix() scales it down.
 struct MixerInput {
     float throttle{};
     float roll{};
