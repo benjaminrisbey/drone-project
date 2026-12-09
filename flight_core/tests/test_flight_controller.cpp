@@ -16,10 +16,10 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.11: the FlightController on its own, fed IMU samples and sticks by hand. Its parts
-// have their own tests, and the closed-loop tests fly it; these check that it joins the parts up
-// as flight_controller.hpp says: in that order, with the settings from its Config, and with the
-// plan's answer to a bad IMU sample.
+// The FlightController on its own, fed IMU samples and sticks by hand. Its parts have their own
+// tests, and the closed-loop tests fly it; these check that it joins the parts up as
+// flight_controller.hpp says: in that order, with the settings from its Config, and with its
+// answer to a bad IMU sample.
 
 namespace {
 
@@ -527,7 +527,7 @@ TEST_CASE("flight controller: failsafe stops the motors after the configured hol
 }
 
 // ---------------------------------------------------------------------------
-// Bad IMU data (the plan's failsafe table: gyro fault, motors off)
+// Bad IMU data (a sensor fault: motors off)
 // ---------------------------------------------------------------------------
 
 // Catch2's checks count as branches for clang-tidy's complexity measure: this test is a sweep.
@@ -593,8 +593,7 @@ TEST_CASE("flight controller: while the IMU is failing, failsafe's timer still r
     CHECK(ctrl.state().arm_state == fc::ArmState::Disarmed);
 }
 
-TEST_CASE("flight controller: with zero inputs, as in the firmware until A2, it stays stopped",
-          "[flight_controller]") {
+TEST_CASE("flight controller: with zero inputs it stays stopped", "[flight_controller]") {
     fc::FlightController ctrl;
     run(ctrl, fc::ImuSample{}, fc::RcInput{}, 3000);
     CHECK(ctrl.state().arm_state == fc::ArmState::Disarmed);

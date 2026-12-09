@@ -46,6 +46,16 @@ configured. If you install OpenOCD afterwards, configure again
 the state, why the quad won't arm, the attitude, the radio's channels, the slowest step and how
 many steps were missed.
 
+`scripts/bench/settings_link.py` asks the same questions from a terminal, with nothing but
+Python:
+
+```bash
+scripts/bench/settings_link.py /dev/ttyACM0 live
+```
+
+`list` prints every setting, and `watch 10` asks for live data for ten seconds and reports the
+slowest step and how well the board's clock keeps time. Run it with no arguments for the rest.
+
 For anything else there's the debugger. Start OpenOCD, which connects to the board:
 
 ```bash

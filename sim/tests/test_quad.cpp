@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <optional>
 #include <vector>
 
@@ -286,7 +287,7 @@ TEST_CASE("the quad's roll torque matches the arm geometry", "[quad]") {
     const sim::QuadParams p;
     sim::QuadState s = airborne();
     sim::step_body(s, p, hover_plus(p, {false, false, true, true}, 1.0F), kDt);
-    const double torque_nm = 4.0 * 1.0 * (0.11 / std::sqrt(2.0));
+    const double torque_nm = 4.0 * 1.0 * (0.11 / std::numbers::sqrt2);
     CHECK_THAT(s.rate_rps.x, WithinAbs(torque_nm / 0.003 * 0.001, 1e-6));
 }
 

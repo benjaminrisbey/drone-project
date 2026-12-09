@@ -6,8 +6,8 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.6. The rules in pid.hpp: P = kp x error; I accumulates ki x error x dt, held within
-// +-i_limit; D = -kd x (change in measurement) / dt; the sum held within +-output_limit.
+// The rules in pid.hpp: P = kp x error; I accumulates ki x error x dt, held within +-i_limit;
+// D = -kd x (change in measurement) / dt; the sum held within +-output_limit.
 
 namespace {
 

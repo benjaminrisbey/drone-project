@@ -1,5 +1,5 @@
-// Attitude as a unit quaternion (roadmap A1.3), shared by the simulator's physics and the
-// attitude estimator (A1.8).
+// Attitude as a unit quaternion, shared by the simulator's physics and the attitude estimator
+// (attitude.hpp).
 //
 // The convention throughout is body-to-world: rotate(q, v) takes a vector written in the body
 // frame (Forward-Right-Down) and returns the same vector in the world frame (North-East-Down).

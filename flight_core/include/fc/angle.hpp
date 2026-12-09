@@ -1,6 +1,6 @@
-// Angle mode (roadmap A1.9): the sticks set a tilt angle, and the quad levels itself when they are
-// let go. The angle loop is a P controller: angle error times a gain becomes the rate setpoint for
-// the rate loop (A1.6), which does the rest. Yaw stays rate-controlled.
+// Angle mode: the sticks set a tilt angle, and the quad levels itself when they are let go. The
+// angle loop is a P controller: angle error times a gain becomes the rate setpoint for the rate
+// loop (rate_controller.hpp), which does the rest. Yaw stays rate-controlled.
 //
 // Its setpoint is an fc::AttitudeCommand, the type a navigation layer would send too, so the
 // pilot's sticks are just one source of commands.
@@ -13,9 +13,9 @@
 namespace fc {
 
 struct AngleConfig {
-    // Full stick, and the most any command may ask for: the plan's max_tilt. 55 degrees, close to
-    // Betaflight's angle mode: tilted that far the quad can accelerate at g tan 55 = 14 m/s^2, so
-    // angle mode isn't sluggish. Navigation asks for far less.
+    // Full stick, and the most any command may ask for. 55 degrees is close to Betaflight's angle
+    // mode: tilted that far the quad can accelerate at g tan 55 = 14 m/s^2, so angle mode isn't
+    // sluggish. Navigation asks for far less.
     float max_tilt_deg{55.0F};
     // Rate setpoint (dps) per degree of angle error: 6 per second gives about a 0.2 s time
     // constant, so letting go levels the quad well inside a second.

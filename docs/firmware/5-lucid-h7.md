@@ -123,3 +123,7 @@ before the first switch.
   [`hwdef/TBS_LUCID_H7/hwdef.dat`](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_HAL_ChibiOS/hwdef/TBS_LUCID_H7/hwdef.dat)
 - ST's reference manual RM0433 (clocks, power, memory, DMA) and datasheet DS12110 (which pin can
   do what)
+- The working behind this page, with a source for every pin, the clock set-up step by step and
+  the DMA request numbers:
+  [`research-notes.md`](https://github.com/benjaminrisbey/drone-project/blob/main/firmware/bsp/lucid_h7/research-notes.md)
+  in the board's folder

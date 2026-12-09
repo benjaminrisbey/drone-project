@@ -3,7 +3,8 @@
 # with the Nucleo's ST-Link. LEDs on PE3 (blue) and PE4 (green), both lit when the pin is low.
 #
 # Not built yet: the STM32H7's drivers (firmware/chip/stm32h7/) and this board's clock set-up and
-# motor outputs are still to be written. The plan is on the wiki, docs/firmware/5-lucid-h7.md.
+# motor outputs are still to be written. The plan is on the wiki, docs/firmware/5-lucid-h7.md, and
+# the working behind it, with a source for every pin, is research-notes.md beside this file.
 
 set(BOARD_NAME "TBS Lucid H7")
 

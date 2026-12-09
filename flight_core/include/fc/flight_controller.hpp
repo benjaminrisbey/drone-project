@@ -1,11 +1,13 @@
-// The flight controller (roadmap A1.11): all of A1's control in one object, which the simulator
-// runs now and the firmware will run on the drone. Each step takes an IMU sample and the sticks
-// and returns the four motor commands. Inside, in this order:
-//   - the gyro is calibrated at start-up (A1.8), then low-pass filtered (A1.7);
-//   - arming decides whether the motors may run, failsafe what to fly without the radio (A1.10);
-//   - the attitude estimate fuses the gyro and the accelerometer (A1.8);
-//   - in angle mode the angle loop turns the sticks' tilt into rate setpoints (A1.9), in acro the
-//     sticks set them directly, and the rate loop (A1.6) and the mixer (A1.5) make the commands.
+// The flight controller: all the flight control in one object, which the simulator and the
+// firmware both run. Each step takes an IMU sample and the sticks and returns the four motor
+// commands. Inside, in this order:
+//   - the gyro is calibrated at start-up (attitude.hpp), then low-pass filtered (filter.hpp);
+//   - arming decides whether the motors may run, failsafe what to fly without the radio
+//     (arming.hpp);
+//   - the attitude estimate fuses the gyro and the accelerometer (attitude.hpp);
+//   - in angle mode the angle loop turns the sticks' tilt into rate setpoints (angle.hpp), in acro
+//     the sticks set them directly, and the rate loop (rate_controller.hpp) and the mixer
+//     (mixer.hpp) make the commands.
 // What a step saw and decided is kept in State, for the display, telemetry and logs.
 #pragma once
 
@@ -62,7 +64,7 @@ public:
 
     // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1: all 0
     // while disarmed, and none below Config::motor_idle while armed. A sample with a NaN or an
-    // infinity in it is a sensor fault, which the plan's failsafe table answers with motors off:
+    // infinity in it is a sensor fault, and a sensor fault is answered with motors off:
     // it is skipped, so it can't poison the calibration, the filter or the estimate, and the
     // motors get 0 for the step (so a sensor that keeps failing keeps them stopped). The radio
     // side still runs, so the ARM switch and the failsafe timer work as usual.

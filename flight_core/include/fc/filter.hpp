@@ -1,5 +1,4 @@
-// First-order low-pass ("PT1") filters (roadmap A1.7), as Betaflight uses on the gyro and on the
-// D term.
+// First-order low-pass ("PT1") filters, as Betaflight uses on the gyro and on the D term.
 #pragma once
 
 #include "fc/types.hpp"

@@ -1,5 +1,6 @@
 # Static analysis. Run with scripts/run-clang-tidy.sh; CI treats every finding as an error.
-# If a check is wrong for this project, turn it off here with a comment saying why.
+# If a check is wrong for this project, turn it off here with a comment saying why. A folder can
+# add settings of its own in a .clang-tidy beside its code (firmware/tests/ and sim/tests/ do).
 ---
 Checks: >
   -*,
@@ -21,7 +22,7 @@ Checks: >
   -readability-magic-numbers,
   -readability-uppercase-literal-suffix
 
-HeaderFilterRegex: '.*/(flight_core|protocols|firmware/core|sim)/.*'
+HeaderFilterRegex: '.*/(flight_core|protocols|firmware/core|firmware/tests|sim)/.*'
 
 CheckOptions:
   # Naming: see CONTRIBUTING.md.

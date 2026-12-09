@@ -1,5 +1,5 @@
-// Which way is up, from the gyro and accelerometer alone (roadmap A1.8): start-up gyro calibration,
-// tilt from the accelerometer, and a Mahony complementary filter that fuses the two.
+// Which way is up, from the gyro and accelerometer alone: start-up gyro calibration, tilt from the
+// accelerometer, and a Mahony complementary filter that fuses the two.
 //
 // Integrating the gyro gives a smooth, quick attitude that drifts with any gyro bias left over.
 // The accelerometer, at rest or in steady flight, feels the reaction to gravity, so it says which

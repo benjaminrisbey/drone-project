@@ -6,8 +6,8 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.7: the low-pass filter on the PID's D term (PidGains::d_cutoff_hz). The D term
-// differentiates the measurement, which magnifies noise; the filter takes the edge off it.
+// The low-pass filter on the PID's D term (PidGains::d_cutoff_hz). The D term differentiates the
+// measurement, which magnifies noise; the filter takes the edge off it.
 
 namespace {
 

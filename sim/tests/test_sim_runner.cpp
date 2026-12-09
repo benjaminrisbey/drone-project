@@ -151,7 +151,7 @@ TEST_CASE("sim runner: paused, frames run no steps until it resumes", "[sim_runn
     fly(runner, flight_test::idle(), 0.5F);
     const sim::SimSnapshot before = runner.snapshot();
 
-    Flight paused = fly(runner, flight_test::idle(), 0.5F, {.toggle_pause = true});
+    const Flight paused = fly(runner, flight_test::idle(), 0.5F, {.toggle_pause = true});
     CHECK(paused.last.paused);
     CHECK(paused.steps == 0);
     CHECK(paused.last.time_us == before.time_us);
@@ -236,6 +236,8 @@ TEST_CASE("sim runner: a hit that would have crashed is an event in the frame it
     CHECK_FALSE(s.events.hard_hit);
 }
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("sim runner: past the map's edge the quad goes back on the pad, disarmed",
           "[sim_runner]") {
     // Leaning right in angle mode, it drifts east past the edge 4 m out.
@@ -282,6 +284,8 @@ TEST_CASE("sim runner: with no edges the quad flies on as far as it likes", "[si
     CHECK(f.last.quad.position_m.y > 8.0F);
 }
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("sim runner: the quad hits the surfaces it is given", "[sim_runner]") {
     // Climbing hard under a ceiling 2 m up: it hits it faster than 3 m/s, which is reported,
     // bounces off, and the thrust holds it up against it.
@@ -456,6 +460,9 @@ std::vector<WindowFrame> long_session(float hover) {
     return s.frames();
 }
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this has one for
+// every number in the state.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void require_same_quad(const sim::QuadState& a, const sim::QuadState& b) {
     REQUIRE(a.position_m.x == b.position_m.x);
     REQUIRE(a.position_m.y == b.position_m.y);
@@ -478,6 +485,8 @@ void require_same_quad(const sim::QuadState& a, const sim::QuadState& b) {
 
 } // namespace
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("sim runner: a long session flies exactly as a plain loop of steps does",
           "[sim_runner]") {
     const sim::World map = ceiling(8.0F);

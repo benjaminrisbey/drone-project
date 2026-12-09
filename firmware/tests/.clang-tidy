@@ -1,0 +1,7 @@
+# The tests' own clang-tidy settings, on top of the repository's (.clang-tidy at the top).
+#
+# bugprone-unchecked-optional-access is off: a test checks an optional with REQUIRE, which stops
+# the test when the optional is empty. clang-tidy can't see that, and reports every use after it.
+---
+InheritParentConfig: true
+Checks: '-bugprone-unchecked-optional-access'

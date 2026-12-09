@@ -13,8 +13,8 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.8. The estimator is tested against "truth" made here: an attitude integrated exactly,
-// and what an accelerometer reads at that attitude when still (1 g up, seen from the body).
+// The estimator is tested against "truth" made here: an attitude integrated exactly, and what an
+// accelerometer reads at that attitude when still (1 g up, seen from the body).
 
 namespace {
 

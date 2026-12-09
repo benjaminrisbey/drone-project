@@ -6,7 +6,7 @@
 #   sudo scripts/install-tools-ubuntu.sh base cpp   only some groups
 #
 # Groups:
-#   base   git, curl, pipx, clang-format, pre-commit (always installed)
+#   base   git, curl, Python, pipx, clang-format, pre-commit (always installed)
 #   cpp       C++ compiler, CMake, Ninja, clang-tidy, and what raylib needs to build the simulator
 #   firmware  the Arm compiler (Arm's own release, the one Nix uses), CMake, Ninja, and OpenOCD
 #             and gdb-multiarch to flash and debug the board

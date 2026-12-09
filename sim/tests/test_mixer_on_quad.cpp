@@ -28,6 +28,14 @@ sim::QuadState airborne() {
     return s;
 }
 
+// The part of `v` about body axis `axis`: 0 is x, 1 is y, anything else z.
+float about_axis(const fc::Vec3& v, int axis) {
+    if (axis == 0) {
+        return v.x;
+    }
+    return axis == 1 ? v.y : v.z;
+}
+
 } // namespace
 
 TEST_CASE("each mixer axis turns the simulated quad the same way", "[mixer on quad]") {
@@ -50,7 +58,7 @@ TEST_CASE("each mixer axis turns the simulated quad the same way", "[mixer on qu
     }
     sim::QuadState s = airborne();
     sim::step_body(s, p, thrust_n, kDt);
-    const float rate = axis == 0 ? s.rate_rps.x : (axis == 1 ? s.rate_rps.y : s.rate_rps.z);
+    const float rate = about_axis(s.rate_rps, axis);
     CHECK(rate * sign > 0.0F);
 }
 

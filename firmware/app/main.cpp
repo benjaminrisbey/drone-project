@@ -36,8 +36,8 @@
 #include <limits>
 #include <optional>
 
-// For the debugger (docs/firmware/1-building-and-flashing.md, "Reading the timings"), so outside
-// the anonymous namespace where it finds them by name.
+// For the debugger (docs/firmware/1-building-and-flashing.md, "Seeing what it's doing"), so
+// outside the anonymous namespace where it finds them by name.
 volatile std::uint32_t g_slowest_step_us = 0; // the longest a step has taken
 volatile std::uint32_t g_missed_steps = 0;    // samples that arrived while the last was waiting
 volatile std::uint32_t g_steps = 0;           // steps run since start-up

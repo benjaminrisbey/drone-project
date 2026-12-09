@@ -7,6 +7,8 @@
 ## How it was tested
 
 - [ ] Unit tests (`ctest --preset host-debug`)
+- [ ] The settings page's tests (`npm test` in `configurator/`)
+- [ ] The settings link, page against firmware (`scripts/check-settings-link.sh`)
 - [ ] Simulator
 - [ ] Bench, props off
 - [ ] Rig

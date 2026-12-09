@@ -30,6 +30,18 @@ repos:
         language: system
         types_or: [c, c++]
 
+  # Our own check of the links the wiki's build doesn't check: the READMEs', CONTRIBUTING.md's,
+  # and the wiki's links to files in this repository on GitHub. It runs on every commit, not only
+  # when Markdown changes, because moving a file breaks the links to it.
+  - repo: local
+    hooks:
+      - id: check-links
+        name: check links
+        entry: scripts/check-links.py
+        language: script
+        pass_filenames: false
+        always_run: true
+
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: v4.5.0
     hooks:

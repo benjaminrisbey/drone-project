@@ -207,8 +207,10 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v5
 
-  # The one check that branch protection requires. It passes when every job above passed or was
-  # skipped because its part didn't change, so adding a job never means editing the settings.
+  # The check that stands for all the jobs above: branch protection requires this one (and
+  # Conventional title, from pr-title.yml), not each job by name. It passes when every job above
+  # passed or was skipped because its part didn't change, so adding a job never means editing the
+  # settings.
   ci-ok:
     name: CI ok
     if: always()

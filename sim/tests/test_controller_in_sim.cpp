@@ -58,6 +58,8 @@ std::vector<Phase> flight(float hover_throttle) {
 
 } // namespace
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("controller in the sim: the simulation's motor commands are exactly update()'s",
           "[controller_in_sim]") {
     sim::SimState s;

@@ -74,9 +74,10 @@ inline constexpr hal::SpiConfig kImu2Spi{.index = 4,
 inline constexpr hal::Pin kImu2Cs{hal::Port::E, 11};
 inline constexpr hal::Pin kImu2Int{hal::Port::E, 15};
 
-// How IMU 1 sits on the board. A GUESS until it is measured on the bench (roadmap A4.2):
-// Betaflight and ArduPilot agree that the chip is upside down, and disagree about which way
-// round. Level and still, the accelerometer must read (0, 0, -1) g; then check each axis's sign.
+// How IMU 1 sits on the board. A GUESS until it is measured on the bench
+// (docs/firmware/5-lucid-h7.md, "To check on the board"): Betaflight and ArduPilot agree that the
+// chip is upside down, and disagree about which way round. Level and still, the accelerometer
+// must read (0, 0, -1) g; then check each axis's sign.
 inline constexpr fw::AxisMap kImuAxes{.from = {0, 1, 2}, .sign = {1, 1, 1}};
 
 // Motors 1 and 2 are TIM3's channels 3 and 4; motors 3 and 4 are TIM5's channels 1 and 2. Both

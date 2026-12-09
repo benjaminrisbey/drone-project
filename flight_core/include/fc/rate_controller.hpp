@@ -1,6 +1,6 @@
-// The rate loop (roadmap A1.6): acro mode's controller. The sticks set how fast the quad should
-// rotate about each axis; three PIDs drive the measured rates there; their outputs are the
-// mixer's roll, pitch and yaw demands.
+// The rate loop: acro mode's controller. The sticks set how fast the quad should rotate about
+// each axis; three PIDs drive the measured rates there; their outputs are the mixer's roll, pitch
+// and yaw demands.
 #pragma once
 
 #include "fc/pid.hpp"
@@ -16,12 +16,12 @@ struct RateConfig {
     // 200 per second per unit of stick, so small corrections stay gentle.
     Vec3 max_rate_dps{.x = 670.0F, .y = 670.0F, .z = 670.0F};
 
-    // Degrees per second of error in, mixer demand out. Tuned on the simulated 5-inch quad in the
-    // roadmap's order, P first, then D, then I, against the step-response test
-    // (sim/tests/test_acro_loop.cpp). P alone rings at any gain quick enough to be useful: the
-    // motors' 30 ms lag delays its correction.
+    // Degrees per second of error in, mixer demand out. Tuned on the simulated 5-inch quad, P
+    // first, then D, then I, against the step-response test (sim/tests/test_acro_loop.cpp). P
+    // alone rings at any gain quick enough to be useful: the motors' 30 ms lag delays its
+    // correction.
     // Yaw needs more gain because the props' drag gives it far less torque than roll and pitch.
-    // A1.7 put a 50 Hz low-pass on D (and 60 Hz on the gyro): the same gains still pass, and the
+    // D has a 50 Hz low-pass on it (and the gyro a 60 Hz one): the same gains still pass, and the
     // motor commands at hover are ten times calmer than with no filtering.
     PidGains roll{.kp = 0.0050F,
                   .ki = 0.0030F,

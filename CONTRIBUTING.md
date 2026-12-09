@@ -72,14 +72,17 @@ Examples: `feat(flight_core): add the angle-mode controller`,
 ## Code style
 
 - **Formatting is automatic.** clang-format 21 runs on every commit (and on save in VS Code). Don't
-  hand-format. The settings page is TypeScript, formatted by Prettier: `npm run format` in
-  `configurator/`. Its own rules are on the wiki's
-  [settings page](docs/configurator/index.md#changing-it) page.
+  hand-format. VS Code formats through clangd, so it needs clangd 21 to agree with the commit
+  hook: `nix develop` has it, and on Ubuntu or in the dev container it's `clangd-21` from
+  [apt.llvm.org](https://apt.llvm.org). The one the extension offers to download is the newest,
+  which can format differently; the commit hook then puts it right. The settings page is
+  TypeScript, formatted by Prettier: `npm run format` in `configurator/`. Its own rules are on the
+  wiki's [settings page](docs/configurator/index.md#changing-it) page.
 - **clang-tidy** checks C++ in CI, with every finding treated as an error. If a check is wrong for
   us, turn it off in `.clang-tidy` with a comment saying why. It checks the code that builds on
   the PC: `flight_core/`, `protocols/`, `firmware/core/`, `sim/core/`, `sim/raylib/` and the
-  Unreal bridge, tests included, but not the firmware's hardware code (`app/`, `bsp/`, `chip/`,
-  `devices/`, `hal/`), the firmware's and simulator's tests, or Unreal's own code.
+  Unreal bridge, with every part's tests, but not the firmware's hardware code (`app/`, `bsp/`,
+  `chip/`, `devices/`, `hal/`) or Unreal's own code.
 - **Naming:** `CamelCase` types, `lower_case` functions and variables, private members end in `_`,
   constants start with `k` (`kMaxThrottle`). clang-tidy enforces this.
 - **Where files go:**
@@ -103,8 +106,9 @@ Examples: `feat(flight_core): add the angle-mode controller`,
 The wiki is the Markdown in `docs/`. To add a page, write a `.md` file there; that's all. A folder
 is a section of the sidebar, and its `index.md` is the section's own page. Pages are in
 alphabetical order, and each page's title is its first `# heading`. Preview with `zensical serve`
-(see the [README](README.md#the-wiki)); CI checks the links between the wiki's pages. Nothing
-checks the links in this file or the READMEs.
+(see the [README](README.md#the-wiki)); CI checks the links between the wiki's pages. One of the
+commit hooks, `scripts/check-links.py`, checks the rest: the links in this file and the READMEs,
+and the wiki's links to files in this repository. Nothing checks links to other websites.
 
 Keep it short, or nobody reads it:
 

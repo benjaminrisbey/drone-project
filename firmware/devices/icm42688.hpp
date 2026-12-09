@@ -1,5 +1,5 @@
-// TDK InvenSense ICM-42688-P over SPI: the breadboard's IMU module (roadmap A2.4). Register
-// numbers and bit layouts are from its datasheet (DS-000347), bank 0.
+// TDK InvenSense ICM-42688-P over SPI: the breadboard's IMU module. Register numbers and bit
+// layouts are from its datasheet (DS-000347), bank 0.
 #pragma once
 
 #include "devices/imu.hpp"

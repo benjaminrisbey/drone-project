@@ -7,9 +7,9 @@
 
 using Catch::Matchers::WithinAbs;
 
-// Roadmap A1.8: start-up gyro calibration. The rules from attitude.hpp: average `samples`
-// readings; a reading more than motion_threshold_dps from the average so far means the quad was
-// moved, and calibration starts again from that reading.
+// Start-up gyro calibration. The rules from attitude.hpp: average `samples` readings; a reading
+// more than motion_threshold_dps from the average so far means the quad was moved, and
+// calibration starts again from that reading.
 
 namespace {
 

@@ -3,7 +3,9 @@
   "cmake.useCMakePresets": "always",
   "cmake.configureOnOpen": false,
 
-  // clangd does code completion; the Microsoft C++ extension is only used as a debugger.
+  // clangd does code completion; the Microsoft C++ extension is only used as a debugger. clangd
+  // also formats on save, with the clang-format built into it: use clangd 21, the version the
+  // commit hook formats with (CONTRIBUTING.md, "Code style").
   "C_Cpp.intelliSenseEngine": "disabled",
   "clangd.arguments": [
     "--header-insertion=never",
