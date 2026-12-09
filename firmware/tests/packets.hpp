@@ -36,9 +36,9 @@ inline std::map<std::string, std::vector<std::uint8_t>> load_packets() {
 }
 
 inline const std::vector<std::uint8_t>& packet(const std::string& name) {
-    static const auto kPackets = load_packets();
-    const auto it = kPackets.find(name);
-    if (it == kPackets.end()) {
+    static const auto packets = load_packets();
+    const auto it = packets.find(name);
+    if (it == packets.end()) {
         throw std::runtime_error("no packet called " + name);
     }
     return it->second;

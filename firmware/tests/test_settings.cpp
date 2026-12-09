@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+// Catch2's checks count as branches for clang-tidy's complexity measure: this test is a sweep.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("Every setting has a unique name and sensible limits around its default") {
     std::set<std::string> names;
     for (std::size_t i = 0; i < fw::setting_count(); ++i) {

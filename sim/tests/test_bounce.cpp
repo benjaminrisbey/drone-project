@@ -387,6 +387,8 @@ TEST_CASE("bounce: a fast hit is reported, bounces the quad, and angle mode flie
     CHECK(-q.position_m.z < 4.0F);
 }
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("bounce: a disarmed quad dropped from 10 m bounces, then lies still, its first two "
           "touchdowns reported",
           "[bounce]") {

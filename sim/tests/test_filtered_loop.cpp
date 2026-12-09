@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <fc/flight_controller.hpp>
 #include <fc/math.hpp>
@@ -10,8 +9,6 @@
 
 #include <cmath>
 #include <vector>
-
-using Catch::Matchers::WithinAbs;
 
 // The gyro and D-term filters, flown in the whole simulation: the noisy gyro makes the motor
 // commands fuzzy (the D term magnifies noise most), and the filters calm them.

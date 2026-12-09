@@ -132,7 +132,7 @@ TEST_CASE("floors: of a ball's overlaps, the walls are hit and the highest floor
     // below it, higher than the flat floor.
     const std::optional<sim::Floor> floor = sim::highest_floor(centre, sim::kQuadRadiusM, overlaps);
     REQUIRE(floor);
-    CHECK_THAT(floor->z_m, WithinAbs(-5.0F + 0.03F * std::cos(fc::deg_to_rad(30.0F)), 1e-6));
+    CHECK_THAT(floor->z_m, WithinAbs(-5.0F + (0.03F * std::cos(fc::deg_to_rad(30.0F))), 1e-6));
     CHECK(floor->normal.x < 0.0F);
 
     CHECK_FALSE(sim::deepest_wall(std::span(overlaps.data(), 2)));

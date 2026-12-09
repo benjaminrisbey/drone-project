@@ -61,7 +61,7 @@ TEST_CASE("random gaussian samples are independent of the one before", "[random]
     // Box-Muller makes samples in pairs: each must be unrelated to the one before, within a pair
     // or across two.
     sim::Random r(6);
-    double previous = static_cast<double>(r.gaussian());
+    auto previous = static_cast<double>(r.gaussian());
     double products = 0.0;
     double squares = 0.0;
     const int n = 100000;

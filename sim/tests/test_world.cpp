@@ -157,6 +157,8 @@ TEST_CASE("world: a long wall is found all along it, whichever grid cells it cro
 // The quad against the map
 // ---------------------------------------------------------------------------
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("world: flying gently into a wall bounces the quad back off it", "[world]") {
     // Hovering, 2 m/s north and 1 m/s east: drag has slowed it to about 1.7 m/s north when it
     // meets the wall, 0.46 s later. The wall pushes it out to just touching and sends 30 % of that

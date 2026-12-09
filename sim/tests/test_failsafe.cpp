@@ -8,18 +8,15 @@
 #include "flight_helpers.hpp"
 #include <sim/simulation.hpp>
 
+#include <algorithm>
+
 // Arming and failsafe, flown in the whole simulation: the motors only spin on purpose, and they
 // stop when the radio link is lost.
 
 namespace {
 
 bool motors_off(const sim::SimState& s) {
-    for (const float m : s.controller.state().motors.m) {
-        if (m != 0.0F) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::all_of(s.controller.state().motors.m, [](float m) { return m == 0.0F; });
 }
 
 float tilt_deg(const sim::SimState& s) {
@@ -66,6 +63,8 @@ TEST_CASE("failsafe: without the radio link the motors never start", "[failsafe]
     CHECK(s.controller.state().arm_block == fc::ArmBlock::NoLink);
 }
 
+// Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("failsafe: losing the link levels the quad on the last throttle, then stops the motors",
           "[failsafe]") {
     sim::SimState s;

@@ -30,6 +30,14 @@ struct StepResponse {
     sim::QuadState end{}; // the quad when the half second is up
 };
 
+// The part of `v` about body axis `axis`: 0 is x, 1 is y, anything else z.
+inline float about_axis(const fc::Vec3& v, int axis) {
+    if (axis == 0) {
+        return v.x;
+    }
+    return axis == 1 ? v.y : v.z;
+}
+
 // Commands a rate step of `target_dps` about body axis `axis` (0 roll, 1 pitch, 2 yaw) in acro, and
 // measures how the quad's true body rate responds over half a second.
 inline StepResponse step_response(int axis, float target_dps) {
@@ -50,7 +58,7 @@ inline StepResponse step_response(int axis, float target_dps) {
     for (int i = 0; i < 500; ++i) {
         sim::step(s, rc, kDt);
         const fc::Vec3 rate_dps = s.quad.state().rate_rps * fc::kDegPerRad;
-        const float r = sign * (axis == 0 ? rate_dps.x : (axis == 1 ? rate_dps.y : rate_dps.z));
+        const float r = sign * about_axis(rate_dps, axis);
         peak = std::max(peak, r);
         if (std::fabs(r - size) > 0.05F * size) {
             last_outside = i;

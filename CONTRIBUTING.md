@@ -81,8 +81,8 @@ Examples: `feat(flight_core): add the angle-mode controller`,
 - **clang-tidy** checks C++ in CI, with every finding treated as an error. If a check is wrong for
   us, turn it off in `.clang-tidy` with a comment saying why. It checks the code that builds on
   the PC: `flight_core/`, `protocols/`, `firmware/core/`, `sim/core/`, `sim/raylib/` and the
-  Unreal bridge, tests included, but not the firmware's hardware code (`app/`, `bsp/`, `chip/`,
-  `devices/`, `hal/`), the firmware's and simulator's tests, or Unreal's own code.
+  Unreal bridge, with every part's tests, but not the firmware's hardware code (`app/`, `bsp/`,
+  `chip/`, `devices/`, `hal/`) or Unreal's own code.
 - **Naming:** `CamelCase` types, `lower_case` functions and variables, private members end in `_`,
   constants start with `k` (`kMaxThrottle`). clang-tidy enforces this.
 - **Where files go:**
