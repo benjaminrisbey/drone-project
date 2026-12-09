@@ -96,7 +96,7 @@ has `idle()`, `run()`, `hover_throttle()` and `take_off()`, which arms and leave
 hovering at 20 m. The acro step-response flight is in
 [`acro_step.hpp`](https://github.com/benjaminrisbey/drone-project/blob/main/sim/tests/acro_step.hpp)
 because [Unreal's](5-unreal.md#tests) automation test flies it too. How to run the tests is on
-[Changing it](6-changing-it.md#tests).
+[Changing it](7-changing-it.md#tests).
 
 `RateCounter` (`rate_counter.hpp`) turns steps per frame into the steps per second the raylib
 window shows.

@@ -65,8 +65,6 @@ the frame rate, so 16 or 17 a frame at 60 frames a second. See
 - **The noise repeats.** The IMU's noise and the foliage shake come from our own seeded random
   numbers: the same flight gets the same noise every run, and the draws match on Linux and
   Windows ([the IMU](1-the-quad.md#the-imu)).
-- **The Unreal project doesn't build from this repository yet.** Its build files still use the
-  paths of an older folder layout: see [The Unreal simulator](5-unreal.md).
 
 ## The pages
 
@@ -75,4 +73,5 @@ the frame rate, so 16 or 17 a frame at 60 frames a second. See
 - **[Using it in code](3-using-it.md):** driving the simulation from a window or a test.
 - **[The raylib window](4-raylib-window.md):** how it's built, and where to change it.
 - **[The Unreal simulator](5-unreal.md):** the Unreal project, and how it builds our libraries.
-- **[Changing it](6-changing-it.md):** the rules, where things are, and the tests.
+- **[Setting up the Unreal simulator](6-unreal-setup.md):** from a fresh install to flying, step by step.
+- **[Changing it](7-changing-it.md):** the rules, where things are, and the tests.

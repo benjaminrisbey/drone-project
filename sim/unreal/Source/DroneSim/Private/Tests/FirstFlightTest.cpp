@@ -689,6 +689,8 @@ bool FOverlayTest::RunTest(const FString& Parameters) {
                                "(ExpressLRS BLE Joystick) | disarmed | angle mode")));
         Simulation()->SetRadioSource(MakeUnique<FScriptedRadio>(Run->Sticks));
     });
+    // The link is back: the controller must see ARM off before it arms again.
+    AwaitFrames(Run, 2);
 
     // Armed.
     ArmOnThePad(Run);

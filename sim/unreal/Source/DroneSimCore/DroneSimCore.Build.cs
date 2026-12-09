@@ -38,13 +38,18 @@ public class DroneSimCore : ModuleRules
         // wouldn't see what that changes.
         FPSemantics = FPSemanticsMode.Precise;
 
-        string Repository = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", ".."));
+        // sim/unreal/Source/DroneSimCore, four folders down from the repository's root.
+        string Repository =
+            Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", "..", ".."));
+        // Our headers, included as <fc/...> and <sim/...>: flight_core's, sim_core's, and the
+        // bridge's (sim/unreal/bridge), which turns our frames into Unreal's.
         PublicIncludePaths.AddRange(new string[] {
             Path.Combine(Repository, "flight_core", "include"),
-            Path.Combine(Repository, "sim", "src"),
+            Path.Combine(Repository, "sim", "core", "include"),
+            Path.Combine(Repository, "sim", "unreal", "bridge", "include"),
         });
         // For the automation test: the closed-loop cases it shares with the Catch2 tests.
-        PrivateIncludePaths.Add(Path.Combine(Repository, "tests", "sim"));
+        PrivateIncludePaths.Add(Path.Combine(Repository, "sim", "tests"));
 
         // Public: FDroneSimulation's header uses Core's types.
         PublicDependencyModuleNames.Add("Core");

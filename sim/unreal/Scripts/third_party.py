@@ -1,9 +1,9 @@
 """The packs from Fab in Content/ThirdParty/ (README.md there says what each is): copy them in from
 the Unreal project Fab put them in, and check a copy against the list of files it should have.
 
-    python3 unreal/Scripts/third_party.py copy --fab-staging DIR
-    python3 unreal/Scripts/third_party.py check
-    python3 unreal/Scripts/third_party.py list
+    python3 sim/unreal/Scripts/third_party.py copy --fab-staging DIR
+    python3 sim/unreal/Scripts/third_party.py check
+    python3 sim/unreal/Scripts/third_party.py list
 
 copy   copies each pack's folder from its project's Content/ as it is, nothing inside changed, to
        Content/ThirdParty/<pack>/. DIR is the project's own folder, the one with the .uproject in.
@@ -63,7 +63,7 @@ def copy(args: argparse.Namespace) -> int:
         print(f"{pack}: copying {source}")
         target.parent.mkdir(parents=True, exist_ok=True)
         copy_tree(source, target)
-    print("Now check the copy: python3 unreal/Scripts/third_party.py check")
+    print("Now check the copy: python3 sim/unreal/Scripts/third_party.py check")
     return 0
 
 

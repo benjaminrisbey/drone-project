@@ -19,7 +19,7 @@
 #include "UObject/WeakObjectPtr.h"
 
 THIRD_PARTY_INCLUDES_START
-#include "surfaces.hpp"
+#include "sim/surfaces.hpp"
 THIRD_PARTY_INCLUDES_END
 
 #include <optional>

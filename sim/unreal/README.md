@@ -12,6 +12,9 @@ and the Boxer flies it as a joystick over USB or Bluetooth. Automation tests che
 build of our libraries flies exactly as CMake's does, and that the game shows what they compute.
 The screen shows only what the pilot needs, and there are no menus or settings.
 
+New here? [The setup guide](../../docs/simulator/6-unreal-setup.md) goes from a fresh install to
+flying, step by step.
+
 ## Install the engine
 
 We all use **Unreal Engine 5.9**: the preview for now, then 5.9.0 once it's out, all moving at
@@ -49,7 +52,7 @@ anything in `Source/` or in our libraries):
 
 ```bash
 ~/UnrealEngine/5.9-preview/Engine/Build/BatchFiles/Linux/Build.sh DroneSimEditor Linux Development \
-    -Project="$PWD/unreal/DroneSim.uproject" -WaitMutex
+    -Project="$PWD/sim/unreal/DroneSim.uproject" -WaitMutex
 ```
 
 Close the editor first. Unreal notices any editor running from the same engine, even one open on
@@ -63,7 +66,7 @@ missing and offers to build them. Say yes. Or build from PowerShell, in the repo
 
 ```powershell
 & "C:\Program Files\Epic Games\UE_5.9\Engine\Build\BatchFiles\Build.bat" DroneSimEditor Win64 `
-    Development -Project="$PWD\unreal\DroneSim.uproject" -WaitMutex
+    Development -Project="$PWD\sim\unreal\DroneSim.uproject" -WaitMutex
 ```
 
 ## Open it and press Play
@@ -74,11 +77,11 @@ The Arena is Epic's Paragon sample scene, which isn't in Git: add the Paragon pa
 On Linux, from the repository root:
 
 ```bash
-~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor "$PWD/unreal/DroneSim.uproject"
+~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor "$PWD/sim/unreal/DroneSim.uproject"
 ```
 
-or, in the editor's project browser, **Browse** and pick `unreal/DroneSim.uproject`. On Windows,
-double-click `unreal\DroneSim.uproject`.
+or, in the editor's project browser, **Browse** and pick `sim/unreal/DroneSim.uproject`. On Windows,
+double-click `sim\unreal\DroneSim.uproject`.
 
 The first time, the editor compiles shaders for a few minutes (a counter at the bottom right). It
 opens on the Arena. Press **Play** (the green arrow in the toolbar, or Alt+P) and you watch the
@@ -89,7 +92,7 @@ change needs a look before anyone commits it.
 To play it without the editor (Esc, then Alt+F4, to quit):
 
 ```bash
-~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor "$PWD/unreal/DroneSim.uproject" -game
+~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor "$PWD/sim/unreal/DroneSim.uproject" -game
 ```
 
 The quad starts on the scene's own start, facing north. It hits the ruins, the rocks and the
@@ -157,27 +160,27 @@ moving away from centre while another program has the keyboard.
 Unreal's own test opens the start-up level, the Arena, and presses Play, with no window:
 
 ```bash
-~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor-Cmd "$PWD/unreal/DroneSim.uproject" \
+~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor-Cmd "$PWD/sim/unreal/DroneSim.uproject" \
     -ExecCmds="Automation RunTests Project.Maps.PIE" -TestExit="Automation Test Queue Empty" \
     -unattended -nullrhi -nosplash -nosound
-grep "Test Completed" unreal/Saved/Logs/DroneSim.log
+grep "Test Completed" sim/unreal/Saved/Logs/DroneSim.log
 ```
 
 `Result={Success}` is a pass. Go by that line, not the exit code: on Linux the editor exits with 1
 even when the test passes.
 
 `DroneSim.Core.AcroStepMatchesCatch2` checks that Unreal's build of our libraries flies exactly
-as CMake's does. It flies the six acro step responses from `tests/sim/acro_step.hpp` and compares
+as CMake's does. It flies the six acro step responses from `sim/tests/acro_step.hpp` and compares
 90 numbers (overshoot, settling time, and where each step leaves the quad) with the ones Catch2
 got from CMake's build. ctest saves Catch2's numbers in `Saved/Catch2/acro_step.txt`, so run it
 first:
 
 ```bash
 cmake --build --preset host-debug && ctest --preset host-debug
-~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor-Cmd "$PWD/unreal/DroneSim.uproject" \
+~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor-Cmd "$PWD/sim/unreal/DroneSim.uproject" \
     -ExecCmds="Automation RunTests DroneSim.Core" -TestExit="Automation Test Queue Empty" \
     -unattended -nullrhi -nosplash -nosound
-grep -E "Test Completed|Compared" unreal/Saved/Logs/DroneSim.log
+grep -E "Test Completed|Compared" sim/unreal/Saved/Logs/DroneSim.log
 ```
 
 Each number has a small tolerance, in case two compilers round the last bit differently, but on
@@ -189,10 +192,10 @@ The rest of our tests check the game itself, and the radio without a radio. To r
 and Unreal's at once:
 
 ```bash
-~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor-Cmd "$PWD/unreal/DroneSim.uproject" \
+~/UnrealEngine/5.9-preview/Engine/Binaries/Linux/UnrealEditor-Cmd "$PWD/sim/unreal/DroneSim.uproject" \
     -ExecCmds="Automation RunTests DroneSim+Project.Maps.PIE" -TestExit="Automation Test Queue Empty" \
     -unattended -nullrhi -nosplash -nosound
-grep "Test Completed" unreal/Saved/Logs/DroneSim.log
+grep "Test Completed" sim/unreal/Saved/Logs/DroneSim.log
 ```
 
 | Test | What it checks |
@@ -376,7 +379,7 @@ keep the game and its tests working:
 - **The water's height.** The water's surface is 155.68 cm below the start: Location Z = -155.68
   in Details. It's the flat ground the quad lands on, so land rises through it.
 - **Checking the work.** With the editor closed, `git status --short` lists only the levels meant
-  to change, and `python3 unreal/Scripts/third_party.py check` ends `the right size`: Git ignores
+  to change, and `python3 sim/unreal/Scripts/third_party.py check` ends `the right size`: Git ignores
   the pack, so only the sizes show a pack file saved by mistake. Then the tests (*Check it without
   opening the editor*, above) all pass, and a flight with `-game` shows the new pieces as the game
   draws them: the editor draws the water differently.

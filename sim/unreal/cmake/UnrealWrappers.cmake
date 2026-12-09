@@ -1,15 +1,14 @@
 # Unreal's build of our libraries.
 #
 # Unreal compiles with its own clang and C++ library on Linux, so it can't link a library our CMake
-# built. Its DroneSimCore module (unreal/Source/DroneSimCore) compiles flight_core's and sim_core's
-# own .cpp files instead, through one wrapper .cpp per library that #includes them all. This file
-# writes those wrappers from the libraries' source lists, so a file added to a library can't be
-# left out of Unreal's build:
+# built. Its DroneSimCore module (sim/unreal/Source/DroneSimCore) compiles flight_core's and
+# sim_core's own .cpp files instead, through one wrapper .cpp per library that #includes them all.
+# This file writes those wrappers from the libraries' source lists, so a file added to a library
+# can't be left out of Unreal's build:
 #
 #   cmake --build --preset host-debug --target unreal_wrappers
 #
-# then commit what changed in unreal/Source/DroneSimCore/Private/Generated. CI runs the same target
-# and fails if that changes anything (.github/workflows/ci.yml).
+# then commit what changed in sim/unreal/Source/DroneSimCore/Private/Generated.
 #
 # Every build here also compiles the committed wrappers as Unreal does, each library as one
 # translation unit, and without exceptions or RTTI (unreal_wrappers_objects, never linked). That
@@ -86,7 +85,7 @@ ${includes}
   return()
 endif()
 
-set(DRONE_UNREAL_WRAPPER_DIR "${PROJECT_SOURCE_DIR}/unreal/Source/DroneSimCore/Private/Generated")
+set(DRONE_UNREAL_WRAPPER_DIR "${PROJECT_SOURCE_DIR}/sim/unreal/Source/DroneSimCore/Private/Generated")
 
 # The generator's input, filled in at generate time: after every CMakeLists.txt has run, so a
 # source added to a library anywhere is in its list. The definitions include those the library
@@ -109,7 +108,7 @@ add_custom_target(
   unreal_wrappers
   COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_drone_unreal_input}"
           "-DOUTPUT_DIR=${DRONE_UNREAL_WRAPPER_DIR}" -P "${CMAKE_CURRENT_LIST_FILE}"
-  COMMENT "Writing Unreal's wrappers for ${_drone_unreal_names} (unreal/Source/DroneSimCore)"
+  COMMENT "Writing Unreal's wrappers for ${_drone_unreal_names} (sim/unreal/Source/DroneSimCore)"
   VERBATIM
 )
 
