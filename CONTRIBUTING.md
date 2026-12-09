@@ -117,8 +117,9 @@ Keep it short, or nobody reads it:
 ## Safety
 
 Props off for all bench work and for any untested firmware change. Motors with propellers on only
-ever run firmware that CI built from a tagged release and that has passed the bench checklist with
-the props off. The full rules move into the wiki in `docs/` with the rest of the documentation.
+ever run firmware that CI built from a tagged release and that has been checked on the bench with
+the props off: arming, disarming, failsafe when the radio is switched off, and each motor's place
+and direction.
 
 ## Questions
 

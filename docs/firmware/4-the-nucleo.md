@@ -99,7 +99,8 @@ The output now stops the timer while it sets a frame up (`motors.cpp`), and the 
 
 ## Spinning one motor
 
-For roadmap A3, a motor of the drone's ESC on the Nucleo: connect only that motor's signal wire
-and ground, power the drone through the smoke stopper, and take the propellers off. Then use the
-settings page's motor test: it sends that motor up to 15 % with the quad disarmed, and needs
-neither the IMU nor the radio. It stops by itself half a second after the page stops asking.
+To spin one of the drone's motors from the Nucleo, before the Lucid: connect only that motor's
+signal wire and ground, power the drone through the smoke stopper, and take the propellers off.
+Then use the settings page's motor test: it sends that motor up to 15 % with the quad disarmed,
+and needs neither the IMU nor the radio. It stops by itself half a second after the page stops
+asking.

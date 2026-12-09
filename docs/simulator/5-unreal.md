@@ -17,22 +17,10 @@ The code is in
 and [what each file and folder is](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/README.md#whats-here).
 
 !!! warning "It doesn't build from this repository yet"
-    Its build files still use the paths of the layout it came from, and the fix needs a machine
-    with Unreal. What's out of date:
-
-    - `DroneSimCore.Build.cs` and the [wrappers](#our-libraries-in-unreal) look for our sources
-      in old folders, and give no include path to `sim/core/include/sim` or
-      `sim/unreal/bridge/include`, which our Unreal code includes by bare name (`"radio.hpp"`,
-      `"unreal_frames.hpp"`).
-    - `sim/unreal/cmake/UnrealWrappers.cmake`, which writes the wrappers, isn't in this
-      repository's CMake build, and CI has no step for it. So the README's `unreal_wrappers`
-      checks don't run, and nothing but an Unreal build catches a break of the
-      [rules](6-changing-it.md) for code Unreal compiles.
-    - `AcroStepTest.cpp`'s `NewestCodeFile()` looks in `sim/src` and `tests/sim`.
-    - The README still says `unreal/...`, `tests/sim/` and `sim/models`, puts Catch2's numbers
-      in `Saved/Catch2/` (they land in `build/<preset>/unreal/Saved/`), and describes
-      `Scripts/make_arena_map.py`, which wasn't brought across: the Arena can't be rebuilt from
-      this repository.
+    Its build files still use the paths of the layout it came from: `DroneSimCore.Build.cs` and
+    the [wrappers](#our-libraries-in-unreal) look for our sources in old folders, and
+    `sim/unreal/cmake/UnrealWrappers.cmake`, which writes the wrappers, isn't in this repository's
+    CMake build. The README still says `unreal/...` and `tests/sim/`.
 
 ## Our libraries in Unreal
 

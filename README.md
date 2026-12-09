@@ -4,10 +4,10 @@ A quadcopter whose flight-controller firmware we write ourselves in C++, with a 
 develop it against and a website to change its settings. We measure it against Betaflight on the
 same drone.
 
-> **Moving in progress.** This repository is being rebuilt part by part from
-> [drone-project-old](https://github.com/benjaminrisbey/drone-project-old), and each part is
-> reviewed as it moves. All the code has moved in. The old repository's wiki pages on the
-> hardware, safety, the roadmap and the project's decisions haven't yet: read them there.
+> This repository replaces
+> [drone-project-old](https://github.com/benjaminrisbey/drone-project-old). Every part was
+> rebuilt and reviewed as it moved across. The old wiki's hardware, safety, roadmap and schedule
+> pages stay there.
 
 ## The parts
 

@@ -2,7 +2,7 @@
 
 The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
 with two IMUs. Our firmware doesn't run on it yet. This page is what we know about the board and
-the order to do the work in (roadmap A4.1).
+the order to do the work in.
 
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config and the pins (`board.hpp`). Nothing builds
@@ -74,7 +74,7 @@ Each step ends with something to see. Propellers off throughout.
    power cut.
 7. **The battery,** a small ADC driver. *Done when* the settings page shows the pack's voltage
    to within 0.1 V of a multimeter.
-8. **The bench checks** of roadmap A4.2: each motor's place and direction (the settings page's
+8. **The bench checks:** each motor's place and direction (the settings page's
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
 9. **USB** for the settings link, last: it's the biggest driver and nothing else waits for it.
 

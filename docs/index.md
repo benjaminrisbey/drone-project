@@ -3,6 +3,7 @@
 Our own quadcopter flight controller, written in C++, and the simulator we test it in. We fly it
 against Betaflight on the same drone.
 
+- **What we're aiming for:** [Project goals](project-goals/index.md)
 - **How the flight controller works:** [Flight controller](flight-controller/index.md)
 - **The firmware that runs it on the microcontroller:** [Firmware](firmware/index.md)
 - **How it talks to the receiver, the ESC and the settings page:** [Protocols](protocols/index.md)

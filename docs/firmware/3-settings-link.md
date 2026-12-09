@@ -154,7 +154,7 @@ CFSR's bits, from Arm's *Cortex-M4 Devices Generic User Guide* (section 4.3.10):
 ## The motor test
 
 MOTORS spins the motors a little with the quad disarmed, to check each motor's place and
-direction with the propellers off (roadmap A3 and A4.2). The settings page's motor test sends
+direction with the propellers off. The settings page's motor test sends
 it.
 
 - **Each request holds its values for 0.5 s.** The page sends it again every 0.1 s while a
