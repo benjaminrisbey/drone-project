@@ -75,7 +75,7 @@ ST's register definitions and start-up code (CMSIS) are downloaded at build time
 ## What has run on real hardware
 
 All of it builds and passes its unit tests, but only some has met the real part. As of
-9 December 2026:
+16 December 2026:
 
 | Part | On the Nucleo |
 |---|---|
@@ -84,8 +84,8 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | Motor test | Proven over the settings link, with nothing on the motor pins: held at 15 %, ends half a second after the last request, and SAVE ends it |
 | Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
 | DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
-| IMU (ICM-42688) | **Never run:** the module hasn't arrived. `kImuAxes` is a guess until it has |
-| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler. **Nothing else yet:** [the plan](5-lucid-h7.md). Its MPU6000 driver has never run |
+| IMU (ICM-42688) | **Never run** on the Nucleo: the module hasn't arrived, and `kImuAxes` is a guess until it has. The driver is proven on the Lucid, which has two of the chip |
+| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler, both of its IMUs, which answer and read 1 g the right way round, and the first one's data-ready pin. **Nothing else yet:** [the plan](5-lucid-h7.md) |
 
 When something new first works on the bench, change this table.
 

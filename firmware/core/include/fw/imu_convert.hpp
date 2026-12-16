@@ -1,9 +1,9 @@
 // Raw IMU readings into an fc::ImuSample: counts into degrees a second and g, then the chip's
 // axes into the quad's (forward, right, down: docs/flight-controller/1-conventions.md).
 //
-// Both of our IMUs, the ICM-42688 on the breadboard and the Lucid's MPU6000s, give 16-bit counts
-// and are set up for the same ranges: +-2000 deg/s (16.4 counts a deg/s) and +-16 g (2048 counts
-// a g).
+// Both IMU chips we have a driver for, the ICM-42688 (on the breadboard and on our Lucid) and
+// the MPU6000 (on other Lucids), give 16-bit counts and are set up for the same ranges:
+// +-2000 deg/s (16.4 counts a deg/s) and +-16 g (2048 counts a g).
 #pragma once
 
 #include <fc/types.hpp>
@@ -32,6 +32,27 @@ struct AxisMap {
 // A chip lying flat, face up, with its X axis pointing forward: its Y points left and its Z up,
 // so right is -Y and down is -Z. ArduPilot's ROTATION_NONE for a chip on a flight controller.
 inline constexpr AxisMap kChipFlatXForward{.from = {0, 1, 2}, .sign = {1, -1, -1}};
+
+// Whether `map` only turns the chip's axes: it uses each one once, and leaves forward, right and
+// down right-handed, as the chip's X, Y and Z are. A map that doesn't mirrors the readings, so a
+// rotation about one axis would come out backwards. Each board checks its own as it compiles.
+[[nodiscard]] constexpr bool is_rotation(const AxisMap& map) noexcept {
+    const auto& from = map.from;
+    if (from[0] > 2 || from[1] > 2 || from[2] > 2 || from[0] == from[1] || from[1] == from[2] ||
+        from[0] == from[2]) {
+        return false;
+    }
+    int handedness = 1;
+    for (const std::int8_t sign : map.sign) {
+        if (sign != 1 && sign != -1) {
+            return false;
+        }
+        handedness *= sign;
+    }
+    // X, Y, Z in turn (XYZ, YZX, ZXY) keep the handedness; the other three orders swap it.
+    const bool in_turn = from[1] == (from[0] + 1) % 3;
+    return (in_turn ? handedness : -handedness) == 1;
+}
 
 // Applies `map` to a vector in the chip's axes.
 [[nodiscard]] fc::Vec3 to_body(const std::array<float, 3>& chip, const AxisMap& map) noexcept;

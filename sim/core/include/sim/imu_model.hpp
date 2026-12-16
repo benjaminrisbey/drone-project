@@ -4,7 +4,7 @@
 //   gyro  = true body rate + bias + noise. The bias starts at a random offset and slowly wanders,
 //           which is what the start-up calibration is for.
 //   accel = specific force in g + noise: 1 g up (-z) at rest, nothing in free fall.
-// Both are then rounded and clipped like our board's MPU6000, set to +-2000 dps and +-16 g.
+// Both are then rounded and clipped like our board's IMU, set to +-2000 dps and +-16 g.
 //
 // Most of a real quad's gyro noise is motor and prop vibration, so the noise is a small sensor
 // floor plus a part that grows with prop speed. Before take-off the gyro is quiet, which lets the

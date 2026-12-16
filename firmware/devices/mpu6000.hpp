@@ -1,6 +1,7 @@
-// TDK InvenSense MPU-6000 over SPI: our Lucid H7 has two of them
-// (docs/firmware/5-lucid-h7.md, "What's different from the Nucleo"). Register numbers are from
-// its register map (RM-MPU-6000A).
+// TDK InvenSense MPU-6000 over SPI: the IMU on some Lucid H7s. NEVER RUN ON A CHIP: it was
+// written for our Lucid, which turned out to have ICM-42688-Ps instead
+// (docs/firmware/5-lucid-h7.md, "Step 3"). Register numbers are from its register map
+// (RM-MPU-6000A).
 //
 // Its registers may only be written at 1 MHz or less; the sensor and interrupt registers can be
 // read at up to 20 MHz, so the driver speeds the bus up once the chip is set up.

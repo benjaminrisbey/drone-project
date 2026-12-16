@@ -26,15 +26,18 @@ target_compile_definitions(
 # the fault handler among them, must be linked even though nothing calls them by name.
 #
 # A board whose chip family isn't all written yet names the files that are in BOARD_CHIP_FILES
-# (bsp/<board>/board.cmake). It gets those and its own files, and no flight firmware: main.cpp and
-# the device drivers need all six.
+# (bsp/<board>/board.cmake). It gets those and its own files, and no flight firmware: main.cpp
+# needs all six, complete. The device drivers sit on an SPI bus or a serial port, so they join
+# once both of those are there.
 set(_chip_files fault gpio spi system time uart)
 set(_device_sources devices/crsf_receiver.cpp devices/icm42688.cpp devices/mpu6000.cpp
                     hal/spi_device.cpp
 )
 if(DEFINED BOARD_CHIP_FILES)
   set(_chip_files ${BOARD_CHIP_FILES})
-  set(_device_sources "")
+  if(NOT ("spi" IN_LIST BOARD_CHIP_FILES AND "uart" IN_LIST BOARD_CHIP_FILES))
+    set(_device_sources "")
+  endif()
 endif()
 list(TRANSFORM _chip_files PREPEND "chip/${BOARD_CHIP}/")
 list(TRANSFORM _chip_files APPEND ".cpp")

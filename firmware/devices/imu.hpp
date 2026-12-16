@@ -1,6 +1,7 @@
-// What the firmware needs from an IMU chip, whichever it is: the breadboard's ICM-42688 or the
-// Lucid's MPU6000. Each driver checks the chip is there, sets it up for +-2000 deg/s and +-16 g at
-// 1 kHz with its data-ready pin pulsing once a sample, and reads one sample in a single burst.
+// What the firmware needs from an IMU chip, whichever it is: the ICM-42688 on the breadboard
+// and on our Lucid, or the MPU6000 on other Lucids. Each driver checks the chip is there, sets it
+// up for +-2000 deg/s and +-16 g at 1 kHz with its data-ready pin pulsing once a sample, and reads
+// one sample in a single burst.
 #pragma once
 
 #include <fw/imu_convert.hpp>

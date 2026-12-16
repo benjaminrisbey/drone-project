@@ -3,8 +3,10 @@
 What this folder's files and the wiki's plan (`docs/firmware/5-lucid-h7.md`) are built on: every
 pin, clock setting and DMA request number, each with where it came from, and the places where the
 sources disagree. Researched 8 December 2026 for bare-metal board support (CMSIS headers, no
-HAL). **Nothing here has been tried on the board.** Ours is a **v2 Lucid with two MPU6000s** (SPI1
-and SPI4), which shipped with ArduPilot.
+HAL). Written before anything had been tried on the board; where the board has since answered,
+the note says so with its date. These notes assumed ours had two MPU6000s. **It has two
+ICM-42688-Ps** (SPI1 and SPI4): the self-test read both chips' identity registers as `0x47` on
+16 December 2026. What is said below about the MPU6000 applies to other Lucids.
 
 ## Sources
 
@@ -48,7 +50,7 @@ what BF/AP imply.
 PC13 and PC15 are backup-domain pins with weaker outputs (DS has a separate output table for
 PC13/PC14/PC15); fine for an enable line or a chip-select, keep them at low speed.
 
-## 2. IMU SPI buses (two MPU6000s)
+## 2. IMU SPI buses (two IMUs: ICM-42688-Ps on ours, MPU6000s on some)
 
 | | IMU 1 | IMU 2 | Source |
 |---|---|---|---|
@@ -96,8 +98,8 @@ USB: **PA11 = OTG_FS_DM, PA12 = OTG_FS_DP, AF10** (BF/AP/DS). On the H743 this i
 
 ## 4. Motors
 
-**Our board is v2** (AP-README: "Dual MPU6000 on some v2 boards"), so the original
-`TBS_LUCID_H7` target applies. **BF-V3/OEM put M1-M4 on PA0-PA3 instead**; don't use those
+**Our board is the original** (item 10 below: it came with Betaflight built for
+`TBS_LUCID_H7`), so that target applies. **BF-V3/OEM put M1-M4 on PA0-PA3 instead**; don't use those
 targets. M1-M4 are on both the ESC connector and separate pads (AP-README).
 
 | Motor | Pin | BF timer (TIMER_PIN_MAP occurrence into BF-TIM) | AP timer | AF | Channel DMAMUX1 request | UP request |
@@ -349,9 +351,14 @@ The presets in `CMakePresets.json`, `firmware-lucid-debug` and `firmware-lucid-r
    **USART6 (TX PC6 / RX PC7)**, so it's probably that. Check the pads or Betaflight's Ports tab.
    The VTX is on **UART3** (the old wiki's protocols.md; also the HD VTX connector's DisplayPort UART in AP).
 2. **IMU rotations:** BF (`CW90_DEG_FLIP` / `CW0_DEG_FLIP`) and AP's MPU6000 entries (`ROLL_180` /
-   `ROLL_180_YAW_270`) can't both be right in the same frame; measure.
-3. **Data-ready pins PB2 / PE15** come from BF only; AP doesn't list them. Check with a scope or
-   by polling the pin while the MPU6000's DRDY interrupt is enabled.
+   `ROLL_180_YAW_270`) can't both be right in the same frame; measure. For the chip ours has, AP
+   says `ROTATION_YAW_270` (SPI1) and `ROTATION_YAW_180` (SPI4). **Measured 16 December 2026**
+   from gravity in three poses, as the board is mounted in our drone: IMU 1's Y points forward,
+   its X left, its Z down; IMU 2's X points back, its Y left, its Z down (`kImuAxes`,
+   `kImu2Axes`). A quarter-turn apart, as both files have them.
+3. **Data-ready pins PB2 / PE15** come from BF only; AP doesn't list them. ~~Check PB2.~~ PB2
+   checked 16 December 2026: with IMU 1's data-ready interrupt on, the self-test counts 199
+   rising edges in 200 ms. PE15, the second IMU's, is not checked.
 4. **M3/M4 timer:** BF TIM5 (AF2) vs AP TIM2 (AF1). Both valid; it doesn't matter for us.
 5. **Flash wait states at 480 MHz:** BF uses 2 WS (out of spec per RM Table 17); use 4 WS.
 6. ~~**Silicon revision** (decides 400 vs 480 MHz).~~ Read by the self-test's `chip` line,
@@ -372,5 +379,5 @@ The presets in `CMakePresets.json`, `firmware-lucid-debug` and `firmware-lucid-r
     boards, so the IMUs don't tell them apart; the stock firmware's target name does.
     `board::init()` therefore only pulls PB12 high, never drives it.
     **Ours is the original board:** the firmware read off it before the first flash
-    (16 December 2026) was Betaflight built for the target `TBS_LUCID_H7`, not ArduPilot as the
-    top of this page says it shipped with.
+    (16 December 2026) was Betaflight built for the target `TBS_LUCID_H7`, not ArduPilot as these
+    notes first assumed.

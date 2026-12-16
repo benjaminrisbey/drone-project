@@ -62,7 +62,7 @@ accelerometer reads):
   [calibration](../flight-controller/index.md#one-step) takes off, then slowly wandering.
 - **Noise** that grows with the props' mean speed: a standard deviation of 0.05° a second and
   0.005 g with them stopped, plus up to 5° a second and 0.1 g at full speed.
-- **Rounding and clipping** like our board's MPU6000: 16-bit, ±2,000° a second and ±16 g.
+- **Rounding and clipping** like our board's IMU: 16-bit, ±2,000° a second and ±16 g.
 - **A noise switch:** off, the readings are true, neither rounded nor clipped. Tests use it
   ([settings](3-using-it.md#the-map-and-the-settings)); neither window does.
 - **Repeatable random numbers,** our own in `random.hpp` ([why](7-changing-it.md)). Each run and

@@ -11,6 +11,8 @@
 // button needed to send the next program.
 //
 // How it checks without anything connected:
+//   - The two IMUs are on the board: each is asked who it is, then read for half a second, which
+//     at rest should show 1 g and no rotation. The first one's data-ready pulses are counted.
 //   - The receiver's serial port is put in half-duplex mode, which joins its receiver to its own
 //     TX line inside the chip: it hears the bytes it sends itself.
 //   - The last check makes a real fault on purpose. The fault handler restarts the board, and the
@@ -25,14 +27,18 @@
 #include "hal/fault.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
+#include "hal/spi.hpp"
+#include "hal/system.hpp"
 #include "hal/time.hpp"
 #include "hal/uart.hpp"
 #include "report.hpp"
 
 #include <fc/version.hpp>
 #include <fw/fault_report.hpp>
+#include <fw/imu_convert.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -42,6 +48,17 @@
 namespace {
 
 hal::Uart g_serial;
+
+hal::SpiBus g_imu_bus;
+hal::SpiDevice g_imu_spi{g_imu_bus, board::kImuCs};
+board::ImuDriver g_imu{g_imu_spi};
+bool g_imu_found = false;
+
+hal::SpiBus g_imu2_bus;
+hal::SpiDevice g_imu2_spi{g_imu2_bus, board::kImu2Cs};
+board::ImuDriver g_imu2{g_imu2_spi};
+
+volatile std::uint32_t g_edges = 0; // counted by the data-ready pin's interrupt
 
 // ---- Printing, into the report ----------------------------------------------------------------
 
@@ -67,6 +84,26 @@ void put_hex(std::uint32_t value, unsigned digits) {
     for (unsigned i = digits; i > 0; --i) {
         put({&kDigits[(value >> (4U * (i - 1U))) & 0xFU], 1});
     }
+}
+
+// To two decimal places.
+void put_fixed(float value) {
+    const auto hundredths =
+        static_cast<std::int32_t>((value * 100.0F) + (value < 0.0F ? -0.5F : 0.5F));
+    const std::int32_t magnitude = hundredths < 0 ? -hundredths : hundredths;
+    put(hundredths < 0 ? "-" : "");
+    put_u32(static_cast<std::uint32_t>(magnitude / 100));
+    put(".");
+    put_u32(static_cast<std::uint32_t>((magnitude / 10) % 10));
+    put_u32(static_cast<std::uint32_t>(magnitude % 10));
+}
+
+void put_three(const std::array<float, 3>& values) {
+    put_fixed(values[0]);
+    put(", ");
+    put_fixed(values[1]);
+    put(", ");
+    put_fixed(values[2]);
 }
 
 // ---- The checks. Each prints what it found and returns whether that was right. ----------------
@@ -143,6 +180,120 @@ bool check_clock() {
     return hal::cpu_hz() == board::kCpuHz && board::clock_from_hse() && took_us > 99'900U &&
            took_us < 100'100U && took_cycles > cycles_per_100_ms - (cycles_per_100_ms / 1000U) &&
            took_cycles < cycles_per_100_ms + (cycles_per_100_ms / 1000U);
+}
+
+// One IMU: its identity, then half a second of readings, which at rest should add up to 1 g
+// with no rotation. Printed along the chip's own axes, and as `axes` turns them into the quad's.
+// Returns whether the chip was found and whether its readings were right. Which way the 1 g
+// points isn't checked: the test runs however the drone happens to be lying.
+struct ImuResult {
+    bool found;
+    bool ok;
+};
+ImuResult check_one_imu(hal::SpiBus& bus, const hal::SpiConfig& config, hal::SpiDevice& spi,
+                        board::ImuDriver& imu, const fw::AxisMap& axes) {
+    if (!bus.init(config)) {
+        put("SPI");
+        put_u32(config.index);
+        put(" has no clock, or isn't one of the chip's buses");
+        return {.found = false, .ok = false};
+    }
+    spi.init();
+    const bool found = imu.init();
+    put("identity register reads 0x");
+    put_hex(imu.who_am_i(), 2);
+
+    if (!found) {
+        // Nothing drives MISO, so a read returns whatever the pin's own pull makes it. Seeing
+        // both all ones and all zeroes shows the bus is clocking bytes in.
+        const std::uint8_t pulled_up = spi.read_reg(0x75);
+        hal::gpio_alternate(config.miso, config.af, hal::Pull::Down);
+        const std::uint8_t pulled_down = spi.read_reg(0x75);
+        hal::gpio_alternate(config.miso, config.af, hal::Pull::Up);
+        put(", not the ");
+        put(imu.name());
+        put("'s 0x");
+        put_hex(board::ImuDriver::kWhoAmI, 2);
+        put(", or its set-up didn't read back. The bus reads 0x");
+        put_hex(pulled_up, 2);
+        put(" pulled up and 0x");
+        put_hex(pulled_down, 2);
+        put(" pulled down");
+        return {.found = false, .ok = false};
+    }
+
+    constexpr int kSamples = 500;
+    std::array<float, 3> accel_g{};
+    std::array<float, 3> gyro_dps{};
+    for (int i = 0; i < kSamples; ++i) {
+        hal::delay_ms(1);
+        fw::ImuRaw raw;
+        if (!imu.read(raw)) {
+            put(": the ");
+            put(imu.name());
+            put(" answered, then a read failed");
+            return {.found = true, .ok = false};
+        }
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            accel_g[axis] +=
+                static_cast<float>(raw.accel[axis]) / fw::kAccelCountsPerG16 / kSamples;
+            gyro_dps[axis] +=
+                static_cast<float>(raw.gyro[axis]) / fw::kGyroCountsPerDps2000 / kSamples;
+        }
+    }
+    const float g = std::sqrt((accel_g[0] * accel_g[0]) + (accel_g[1] * accel_g[1]) +
+                              (accel_g[2] * accel_g[2]));
+    put(": ");
+    put(imu.name());
+    put(". Along the chip's X, Y, Z: accelerometer ");
+    put_three(accel_g);
+    put(" g (");
+    put_fixed(g);
+    put(" g in all), gyro ");
+    put_three(gyro_dps);
+    put(" deg/s. As forward, right, down: ");
+    const fc::Vec3 body = fw::to_body(accel_g, axes);
+    put_three({body.x, body.y, body.z});
+    put(" g (level and still it should read 0, 0, -1)");
+    constexpr float kStillDps = 5.0F;
+    const bool ok = g > 0.9F && g < 1.1F && std::fabs(gyro_dps[0]) < kStillDps &&
+                    std::fabs(gyro_dps[1]) < kStillDps && std::fabs(gyro_dps[2]) < kStillDps;
+    return {.found = true, .ok = ok};
+}
+
+// The IMU the firmware flies on.
+bool check_imu() {
+    const ImuResult result =
+        check_one_imu(g_imu_bus, board::kImuSpi, g_imu_spi, g_imu, board::kImuAxes);
+    g_imu_found = result.found;
+    return result.ok;
+}
+
+// The second IMU, which the firmware doesn't use yet.
+bool check_imu2() {
+    return check_one_imu(g_imu2_bus, board::kImu2Spi, g_imu2_spi, g_imu2, board::kImu2Axes).ok;
+}
+
+void on_edge() {
+    g_edges = g_edges + 1;
+}
+
+// The first IMU's data-ready pin as an interrupt: it should pulse 1000 times a second.
+bool check_imu_interrupt() {
+    if (!g_imu_found) {
+        put("not tried: the IMU didn't answer");
+        return false;
+    }
+    if (!hal::exti_enable(board::kImuInt, true, on_edge, 1)) {
+        put("the pin's interrupt line is taken");
+        return false;
+    }
+    g_edges = 0;
+    hal::delay_ms(200);
+    const std::uint32_t edges = g_edges;
+    put_u32(edges);
+    put(" data-ready pulses in 200 ms (200 at 1 kHz)");
+    return edges >= 196 && edges <= 204;
 }
 
 // The receiver's serial port at its real speed, hearing what it sends itself: through the
@@ -290,6 +441,9 @@ constexpr std::array kChecks{
     Check{.name = "chip", .run = check_chip},
     Check{.name = "USB loader", .run = check_loader},
     Check{.name = "clock", .run = check_clock},
+    Check{.name = "IMU 1", .run = check_imu},
+    Check{.name = "IMU 1 interrupt", .run = check_imu_interrupt},
+    Check{.name = "IMU 2", .run = check_imu2},
     Check{.name = "serial port", .run = check_serial_port},
     Check{.name = "motors stop now", .run = check_motors_stop_now},
 };
