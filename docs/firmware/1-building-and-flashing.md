@@ -22,8 +22,8 @@ The same build makes `drone_selftest`, the board's
 [self-test](4-the-nucleo.md#the-self-test).
 
 The Lucid H7's presets, `firmware-lucid-debug` and `firmware-lucid-release`, build only
-`drone_blink` so far: [the Lucid's page](5-lucid-h7.md#step-1-build-and-blink) says how to flash
-it and what to look for.
+`drone_blink` and the Lucid's own self-test so far: [the Lucid's page](5-lucid-h7.md) says how to
+flash each and what to look for.
 
 ## Flashing
 

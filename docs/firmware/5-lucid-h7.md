@@ -2,19 +2,23 @@
 
 The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
 with two IMUs. Our firmware doesn't run on it yet: so far a first program blinks its LEDs
-([step 1](#step-1-build-and-blink)), which it does on the board. This page is what we know about
-the board and the order to do the work in.
+([step 1](#step-1-build-and-blink)), and a self-test checks each driver as it is written
+([step 2](#step-2-the-self-test-over-usb)). Both run on the board. This page is what we know
+about the board and the order to do the work in.
 
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
-(`board.cpp`) and the blink program (`blink.cpp`); and the first two of the chip's six drivers,
-`gpio.cpp` and `time.cpp` in `firmware/chip/stm32h7/`.
+(`board.cpp`), the blink program (`blink.cpp`), the self-test (`selftest.cpp`), the page of
+memory it reports on (`report.cpp`) and a first `motors.cpp`; and four of the chip's six
+drivers, `fault.cpp`, `gpio.cpp`, `time.cpp` and `uart.cpp` in `firmware/chip/stm32h7/`.
 
 !!! warning "Mostly not tested on the board"
     Everything here comes from Betaflight's and ArduPilot's files for this board, checked against
     each other and against ST's manuals. Where they disagree, or only one says it, the page says
-    so. Treat each pin as unproven until the self-test has passed on it. Proven so far, by the
-    blink program: the two LEDs' pins, the crystal and the clock set-up.
+    so. Treat each pin as unproven until the self-test has passed on it. Proven so far: the two
+    LEDs' pins, the crystal and the clock set-up, by the blink program; and by the self-test, the
+    chip's revision, USART6 inside the chip (not its pads), the fault handler, and the way into
+    and out of the chip's USB loader.
 
 ## What's different from the Nucleo
 
@@ -24,12 +28,13 @@ What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 | Registers | F4's | H7's: the serial ports, SPI, flash and clocks all differ, so a new `chip/stm32h7/` |
 | Clock | 8 MHz from the ST-Link | Its own 8 MHz crystal. The power supply must be set up before the PLL |
 | RAM | One block | Several. DMA can't reach the fastest one, where our variables go, so DMA buffers go in another (`.dma_buffers` in the linker script) |
-| Fault handler | `chip/stm32f4/fault.cpp` | The same code: Cortex-M7 faults the same way. Its record sits in DTCM, which the data cache never holds, so it is in RAM before the restart |
+| Fault handler | `chip/stm32f4/fault.cpp` | The same code: Cortex-M7 faults the same way. Its record sits in DTCM, which the data cache never holds, and is written a whole word at a time, which this chip's RAM [needs](#what-the-first-runs-found) for it to be there after the restart |
 | Flash | 512 KiB, one bank | 2 MiB in two banks. The settings sit in the second, so saving doesn't stop the program |
 | IMU | ICM-42688 on a breadboard | Two MPU6000s on the board: the driver is written (`devices/mpu6000.cpp`), and untested |
 | Motors | One timer for all four | Two timers, two motors each, so two DMA bursts |
 | Timer clock | 100 MHz | 200 MHz: a DShot600 bit is 333 counts |
-| Settings link | The ST-Link's serial port | The board's USB port: needs a USB driver. A spare serial port first |
+| Settings link | The ST-Link's serial port | The board's USB port: needs a USB driver |
+| Self-test's report | Printed on that serial port | No serial port reaches the computer without soldering. Left in RAM, and read out through the chip's own USB loader |
 | Battery | None | Voltage and current, through the ADC |
 | Debugger | On the board | The Nucleo's ST-Link, wired to the SWD pads |
 
@@ -67,14 +72,19 @@ Each step ends with something to see. Propellers off throughout.
    set-up in `board.cpp`: voltage scale, PLL to 400 MHz, flash wait states, bus dividers.
    **Done,** 16 December 2026, flashed over USB ([how](#step-1-build-and-blink)): the blue LED
    blinks 60 times in a minute by a stopwatch, and the green one stays lit.
-2. **A serial port,** `uart.cpp`, and the self-test's console on it. Then the
+2. **The self-test and the fault handler.** A serial port driver, `uart.cpp`. The
    [fault handler](index.md#when-the-program-crashes), `fault.cpp`, with a first `motors.cpp`
-   that has only `stop_now()`: from here on, a crash says where it happened. *Done when* the
-   self-test prints its clock line and its fault handler check passes.
+   that has only `stop_now()`: from here on, a crash says where it happened. And a self-test
+   whose report comes back [over the USB cable](#step-2-the-self-test-over-usb), with nothing
+   soldered. *Done when* the self-test prints its clock line and its fault handler check passes.
+   **Done,** 16 December 2026: all six checks pass on the board, in the debug build and the
+   release build ([what they found](#what-the-first-runs-found)).
 3. **SPI and the IMU,** `spi.cpp` and the pin interrupt in `system.cpp`. *Done when* the
    self-test finds the MPU6000 (identity `0x68`), reads 1 g at rest and counts 1000 data-ready
    pulses a second. Then measure which way round the chip sits, and set `kImuAxes`.
-4. **The receiver** on its port. *Done when* the settings page shows the radio's channels.
+4. **The receiver** on its port. *Done when* the settings page shows the radio's channels. The
+   settings page reaches the board over USB, so either step 9 moves up to here or the self-test
+   reports the channels instead: to decide when we get here.
 5. **Motors,** the rest of `motors.cpp`: two timers, two DMA bursts, and `stop_now()` for both.
    *Done when* the self-test's DShot and stop checks pass with no frame wrong, as on
    [the Nucleo](4-the-nucleo.md#what-the-self-test-found).
@@ -136,8 +146,6 @@ board mounted in the drone that face points down, and they are hard to see: look
 | Green, 2 flashes | The CPU isn't at 400 MHz: the regulator or the PLL didn't come up |
 | Green, 3 flashes | The CPU's cycle counter and the microsecond timer disagree: a clock divider isn't what `time.cpp` assumes |
 
-When the SWD wires are on, read [the chip's revision](#to-check-on-the-board).
-
 What writing it settled:
 
 - **Microseconds are counted on TIM2,** the H743's other 32-bit timer: TIM5 drives motors 3
@@ -155,6 +163,99 @@ Still to decide: when to turn the CPU's caches on. They are off, which costs spe
 instruction cache is safe to turn on; the data cache needs the DMA buffers' memory marked as not
 cached first (the linker script says how).
 
+## Step 2: the self-test, over USB
+
+No battery; propellers off. Nothing to solder.
+
+The Nucleo's self-test prints its report on a serial port that the ST-Link carries to the
+computer. The Lucid has no such thing: its serial ports are solder pads, and its USB socket needs
+a driver we haven't written (step 9). But the chip's ROM holds a program that does speak USB,
+the loader that the BOOT button starts, and it can read the chip's memory out as well as write
+it. So the self-test (`selftest.cpp`)
+
+1. writes its report into a page of RAM kept for that: the top 4 KiB of DTCM, `.report` in the
+   linker script, which start-up neither clears nor copies (`report.cpp`);
+2. restarts the chip into the loader (`board::restart_into_loader()`);
+3. and the computer reads the page out with `dfu-util`, the tool that sent the program.
+
+One command does all of it:
+
+```bash
+cmake --build --preset firmware-lucid-debug --target selftest
+```
+
+The board must be in its loader to begin with: the first time, hold BOOT while plugging in the
+cable. The script behind the target, `scripts/run-selftest-dfu.sh`, sends the program, reads it
+back to compare, starts it, waits for the board to come back, and prints the report. It fails if
+a check failed. A board that holds the self-test ends up in the loader every time it is powered,
+so the next run needs no button; run the script with no argument to read the report of the run
+that power-up made.
+
+| Line | Checks |
+|---|---|
+| `chip` | The chip's identity register: an H743, and which revision (V may run at 480 MHz) |
+| `USB loader` | The loader is where `restart_into_loader()` looks for it, with a stack in RAM and code in ROM |
+| `clock` | 400 MHz from the crystal; 100 ticks of the millisecond count take 100 000 us and 40 000 000 CPU cycles, to one part in a thousand |
+| `serial port` | The receiver's port, USART6, at 420 000 baud, hears 256 bytes it sends itself, in order, with none lost: its TX line is joined to its receiver inside the chip |
+| `motors stop now` | After `stop_now()`, no motor pin goes high. There are no motor outputs to stop yet (step 5) |
+| `fault handler` | Makes a real fault. The board restarts, and the record says where the fault was and what kind |
+
+If the self-test itself crashes, the report ends with where: `The self-test crashed here: PC
+0x...`.
+
+How the board gets into the loader without the button, in `board.cpp`: `restart_into_loader()`
+leaves a mark in RAM and restarts the chip, and `board::init()`, finding the mark before it has
+touched anything, jumps to the loader's first instruction, as the chip would have with BOOT held.
+The loader's address, `0x1FF09800`, is the one Betaflight jumps to on this chip. It is the same
+loader either way: nothing here writes the option bytes, and the BOOT button works whatever our
+program does.
+
+The other direction needs care too. When the loader starts a program it has just been sent, it
+jumps to it with its own clocks and its USB port still running. `board::init()` sees the USB
+clock on and restarts the chip once, so that a program always starts from reset.
+
+The stack now starts 4 KiB below the top of DTCM, under the report's page.
+
+### What the first runs found
+
+The report from the board, 16 December 2026 (the debug build; the release build's differs only
+in the cycle count and the fault's address):
+
+```text
+Self-test, TBS-LUCID-H7, firmware 0.1.0
+chip: device 0x450, revision V (0x2003): may run at 480 MHz  [PASS]
+USB loader: its stack starts at 0x240044A8, its code at 0x1FF09AC1  [PASS]
+clock: 400000000 Hz, from the board's 8 MHz crystal; 100 ticks took 100000 us and 39999898 CPU cycles  [PASS]
+serial port: 256 of 256 bytes heard back at 420000 baud, in order, 0 lost  [PASS]
+motors stop now: motor pins high in the 10 ms after stop_now(): none  [PASS]
+fault handler: the board restarted; the record says PC 0x08002420 (where the fault was made), in the main loop, CFSR 0x00010000, HFSR 0x40000000  [PASS]
+6 passed, 0 failed.
+```
+
+- **The chip is revision V,** the newer one: 480 MHz is allowed. We stay at 400 for now; going
+  up needs a higher regulator setting and more flash wait states
+  ([the notes](https://github.com/benjaminrisbey/drone-project/blob/main/firmware/bsp/lucid_h7/research-notes.md),
+  section 8).
+- **The loader hands RAM back,** not only flash, and it keeps its own stack in the AXI SRAM
+  (`0x240044A8`), well away from the report's page in DTCM. The page came back exactly as
+  written, zeros included.
+- **The loader starts a program by itself** when `dfu-util` asks it to ("leave"), so a run takes
+  no button and no replugging. The self-test ran four times in a row that way.
+- **A write of less than a whole word can be lost at a restart.** The first run's report came
+  back without the last two characters of its last line. The H743's RAM keeps an
+  error-correcting code for each 32-bit word, so to change one byte the chip must read the
+  word, change it and write it back, and it puts that off: the write waits inside the chip until
+  later ones push it through, and a restart loses any still waiting (ST describes it in
+  [a FAQ](https://community.st.com/t5/stm32-mcus/faq-stm32-sram-backup-sram-content-is-not-preserved-after-reset/ta-p/861433)
+  and its application note AN5342). The report was written a byte at a time, and its last two bytes were
+  written just before the restart. A whole word goes in at once: the fault record, written in
+  words, had arrived intact. So everything that must outlive a restart is now written as whole
+  32-bit words: the report's page (`report.cpp`), the fault record, written a second time word
+  by word in case the compiler ever writes it otherwise (`chip/stm32h7/fault.cpp`), and the marks
+  in `.noinit`. **Anything new that has to survive a restart on this chip must do the same.**
+- **USART6 works inside the chip,** at the receiver's 420 000 baud. That says nothing yet about
+  its pads, PC6 and PC7, or about what is soldered to them.
+
 ## To check on the board
 
 - **Which serial port the receiver is on.** Not written down when the drone was built.
@@ -164,22 +265,22 @@ cached first (the linker script says how).
 - ~~**The crystal:** that it starts, and that it is 8 MHz.~~ Checked by the blink program: its
   green LED is lit, so the crystal starts and the PLL locks to it, and its blue LED keeps time
   with a stopwatch, so the crystal is 8 MHz and the CPU is at 400.
-- **The chip's revision,** which decides 400 or 480 MHz: read `DBGMCU_IDCODE` over SWD (`0x1003`
-  in the top half is the older one, `0x2003` the newer). We run at 400 MHz, which both allow.
-
-    ```bash
-    openocd -f firmware/bsp/lucid_h7/openocd.cfg -c init -c "mdw 0x5C001000" -c shutdown
-    ```
+- ~~**The chip's revision,** which decides 400 or 480 MHz.~~ Checked by the self-test's `chip`
+  line, which reads `DBGMCU_IDCODE`: `0x2003` in the top half, revision V, the newer one
+  (`0x1003` is the older, Y). We run at 400 MHz, which both allow.
 - **The 9 V switch's sense:** that PC13 high really is "on".
 - **The current sensor's scale,** against a known load.
-- **The fault record after a power cut.** The H7's RAM has error correction, and start-up reads
-  the record before anything has written to it: check that a power cut gives "no fault", not a
-  crash at start-up.
+- ~~**The fault record after a power cut.**~~ The H7's RAM has error correction, and start-up
+  reads the record, and the other marks kept in `.noinit`, before anything has written to them.
+  Checked 16 December 2026: the board was unplugged and plugged in again without the button, and
+  `scripts/run-selftest-dfu.sh` with no argument read back the report of the run that power-up
+  made: whole, six passes, and no fault found. So reading RAM that nothing has written since
+  power-up gives "no fault", not a crash at start-up. To repeat it, do the same.
 
 ## Keeping a way back
 
-Our firmware goes on through the SWD pads and overwrites what's there. Nothing we flash can stop
-the board being flashed again. The loader that the BOOT button starts is in the chip's ROM, and
+Our firmware goes on over USB or through the SWD pads, and overwrites what's there. Nothing we
+flash can stop the board being flashed again. The loader that the BOOT button starts is in the chip's ROM, and
 the only thing that can switch it off or lock the chip is its option bytes, which neither our
 programs nor the flash command write.
 
@@ -210,7 +311,8 @@ way, so save them first (Betaflight's `diff all`, ArduPilot's parameter file).
 Two things that look like a dead board and aren't:
 
 - **The board doesn't show up over USB** while our firmware is on it: there is no USB driver
-  until step 9. The configurators won't see it.
+  until step 9. The configurators won't see it. (After the self-test has run it does show up,
+  as the chip's loader, `STM32 BOOTLOADER`: that is the self-test handing its report over.)
 - **OpenOCD can't reach the chip.** A program that has crashed badly can do that. Hold BOOT
   while plugging in: the ROM's loader runs instead of the program, and SWD works again.
 

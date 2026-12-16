@@ -3,7 +3,8 @@
 // MOSTLY NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for
 // this board, checked against each other and against the chip's datasheet; the wiki's Lucid page
 // (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
-// the bench. Proven so far, by the blink program (blink.cpp): the LEDs and the clocks.
+// the bench. Proven so far: the LEDs and the clocks, by the blink program (blink.cpp); and
+// USART6 inside the chip, not its pads, by the self-test (selftest.cpp).
 //
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high
@@ -107,5 +108,28 @@ void init() noexcept;
 
 // True if the PLL runs from the crystal rather than the internal oscillator.
 [[nodiscard]] bool clock_from_hse() noexcept;
+
+// The chip's built-in USB loader, the program in ROM that the BOOT button starts: its first two
+// words, which like any program's are where its stack starts and where its code does.
+struct Loader {
+    std::uint32_t stack;
+    std::uint32_t entry;
+
+    // Whether these look like a program's: a stack in the chip's RAM, and code in its ROM (at an
+    // odd address, as all Thumb code is called).
+    [[nodiscard]] constexpr bool plausible() const noexcept {
+        const bool stack_in_dtcm = stack > 0x2000'0000U && stack <= 0x2002'0000U;
+        const bool stack_in_axi_sram = stack > 0x2400'0000U && stack <= 0x2408'0000U;
+        const bool entry_in_rom = entry >= 0x1FF0'0000U && entry < 0x1FF2'0000U;
+        return (stack_in_dtcm || stack_in_axi_sram) && entry_in_rom && (entry & 1U) != 0;
+    }
+};
+[[nodiscard]] Loader loader() noexcept;
+
+// Restarts the chip into that loader, without the button: the board shows up as a DFU device,
+// ready to be sent a new program or to have its report read (report.hpp). Nothing but the
+// report's page of RAM is kept. If the loader isn't where it should be (not plausible()), the
+// board restarts into this program again instead.
+[[noreturn]] void restart_into_loader() noexcept;
 
 } // namespace board

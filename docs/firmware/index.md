@@ -85,7 +85,7 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
 | DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
 | IMU (ICM-42688) | **Never run:** the module hasn't arrived. `kImuAxes` is a guess until it has |
-| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch. **Nothing else yet:** [the plan](5-lucid-h7.md). Its MPU6000 driver has never run |
+| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler. **Nothing else yet:** [the plan](5-lucid-h7.md). Its MPU6000 driver has never run |
 
 When something new first works on the bench, change this table.
 
@@ -147,7 +147,9 @@ The next run picks the record up at start-up, and the settings page asks for it
 reads it, so it lasts until the next reset; in the debugger it is `g_fault_record`. A power cut
 loses it, because RAM keeps nothing without power: the record carries a marker and a check sum,
 so what's left in RAM after power-up isn't taken for a fault. The self-test makes a fault on
-purpose and checks the record.
+purpose and checks the record. On the Lucid's chip the record has to be written a whole word at
+a time to be there after the restart: [its page](5-lucid-h7.md#what-the-first-runs-found) says
+why.
 
 Only the hard fault handler is ours. The other fault handlers aren't switched on, so every
 fault ends up there, but an interrupt with no handler of its own, or an NMI, still goes to ST's
