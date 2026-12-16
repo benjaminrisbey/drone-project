@@ -1,9 +1,9 @@
 // The TBS Lucid H7 flight controller (STM32H743): what is wired to which pin.
 //
-// NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for this
-// board, checked against each other and against the chip's datasheet; the wiki's Lucid page
+// MOSTLY NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for
+// this board, checked against each other and against the chip's datasheet; the wiki's Lucid page
 // (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
-// the bench. Nothing builds this file until the STM32H7's drivers exist.
+// the bench. Proven so far, by the blink program (blink.cpp): the LEDs and the clocks.
 //
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high
@@ -16,7 +16,7 @@
 //   Motors 3-4, TIM5 CH1-2     PA0, PA1
 //   Battery voltage, current   PC0 (1/11 of the battery), PC1 (25 mV per amp)
 //   USB                        PA11, PA12
-//   Other chips' selects       PB12 (the analogue OSD), PD4, PE2: held high so they stay quiet
+//   Other chips' selects       PB12 (the analogue OSD), PD4, PE2: pulled high so they stay quiet
 #pragma once
 
 #include "devices/mpu6000.hpp"
@@ -42,7 +42,8 @@ inline constexpr bool kLedOnHigh = false;
 inline constexpr hal::Pin kBeeper{hal::Port::A, 15};
 inline constexpr hal::Pin kVtxPower{hal::Port::C, 13};
 
-// Chip-selects of chips we don't use, on buses we might: drive them high at start-up.
+// Chip-selects of chips we don't use, on buses we might: pulled high at start-up, not driven
+// (board.cpp says why).
 inline constexpr std::array<hal::Pin, 3> kUnusedChipSelects{
     hal::Pin{hal::Port::B, 12}, hal::Pin{hal::Port::D, 4}, hal::Pin{hal::Port::E, 2}};
 
@@ -95,7 +96,16 @@ inline constexpr float kBatteryVoltageScale = 11.0F; // battery volts per volt a
 inline constexpr hal::Pin kBatteryCurrent{hal::Port::C, 1};
 inline constexpr float kBatteryAmpsPerVolt = 40.0F;
 
-// Starts the chip's clocks. Called first thing in main().
+// The CPU's clock once init() has done all it set out to.
+inline constexpr std::uint32_t kCpuHz = 400'000'000;
+
+// Puts the pins that can't be left floating at their resting levels (beeper off, every
+// chip-select high, the VTX's 9 V supply on), then runs the chip at 400 MHz from the PLL, fed by
+// the board's 8 MHz crystal (or the internal 64 MHz oscillator if the crystal doesn't start).
+// Called first thing in main().
 void init() noexcept;
+
+// True if the PLL runs from the crystal rather than the internal oscillator.
+[[nodiscard]] bool clock_from_hse() noexcept;
 
 } // namespace board

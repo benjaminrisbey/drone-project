@@ -1,0 +1,137 @@
+// The Lucid H7's start-up: the pins that can't wait, then the clocks (RM0433, chapter 6, "Power
+// control", and chapter 8, "Reset and clock control"). The working behind each number is in
+// research-notes.md, section 8.
+//
+// After reset the chip runs from its internal 64 MHz oscillator (HSI). ST's start-up code has
+// already chosen the power supply, the chip's own regulator (USE_PWR_LDO_SUPPLY in board.cmake):
+// the H743 allows no writes to RAM before that. This starts the PLL and switches to it:
+//
+//   input 8 MHz (HSE) / M 4 = 2 MHz -> x N 400 = 800 MHz -> / P 2 = 400 MHz system clock
+//
+// The CPU runs at 400 MHz, which every H743 allows (newer ones, "revision V", allow 480). The
+// buses run at half that or less, their limit: AHB and AXI at 200 MHz, all four APBs at 100 MHz.
+// The timers get 200 MHz. The PLL's Q output, 100 MHz, is the clock SPI1 to SPI3 use. At 200 MHz
+// the flash needs 2 wait states, set before switching up.
+//
+// The caches stay off for now: the data cache needs care with DMA (see the linker script).
+
+#include "board.hpp"
+
+#include <stm32h7xx.h>
+
+namespace board {
+
+namespace {
+
+// The PLL's numbers. Its input must be 2 MHz after M, whichever oscillator feeds it.
+constexpr std::uint32_t kPllInputHz = 2'000'000;
+constexpr std::uint32_t kPllMHse = 4;  // 8 MHz crystal
+constexpr std::uint32_t kPllMHsi = 32; // 64 MHz internal oscillator
+constexpr std::uint32_t kPllN = 400;
+constexpr std::uint32_t kPllP = 2; // the system clock
+constexpr std::uint32_t kPllQ = 8; // SPI1 to SPI3, and the SD card port
+constexpr std::uint32_t kPllR = 2; // unused, and switched off
+static_assert(kPllInputHz * kPllN / kPllP == kCpuHz);
+
+bool g_from_hse = false;
+
+// Spins until (reg & mask) == want, for at most `loops` reads. Returns false on the timeout.
+bool wait_bits(const volatile std::uint32_t& reg, std::uint32_t mask, std::uint32_t want,
+               std::uint32_t loops) noexcept {
+    for (std::uint32_t i = 0; i < loops; ++i) {
+        if ((reg & mask) == want) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The pins that must be at a known level before anything else happens.
+void rest_pins() noexcept {
+    // The beeper sounds when its pin is high, and PA15 has a pull-up after reset (it starts out
+    // as a debug pin, JTDI, which SWD doesn't use).
+    hal::gpio_output(kBeeper, false);
+
+    // Both IMUs' chip-selects high, so neither talks on its bus before its driver starts.
+    hal::gpio_output(kImuCs, true);
+    hal::gpio_output(kImu2Cs, true);
+
+    // The chip-selects of chips we don't use, high too, but by their pull-ups rather than by
+    // driving them: on the newer Lucids (V3 and OEM) one of these pins, PB12, is not a
+    // chip-select but the output of the board's OSD processor, and two outputs mustn't fight.
+    for (const hal::Pin pin : kUnusedChipSelects) {
+        hal::gpio_input(pin, hal::Pull::Up);
+    }
+
+    // The 9 V supply the VTX runs from: off unless this pin is driven high.
+    hal::gpio_output(kVtxPower, true);
+}
+
+} // namespace
+
+void init() noexcept {
+    rest_pins();
+
+    // The regulator's highest setting short of the one only revision V has: "voltage scale 1",
+    // needed above 300 MHz. It starts at scale 3. Without it the chip must stay as it is.
+    PWR->D3CR = (PWR->D3CR & ~PWR_D3CR_VOS) | PWR_D3CR_VOS_1 | PWR_D3CR_VOS_0;
+    const bool voltage_ready = wait_bits(PWR->D3CR, PWR_D3CR_VOSRDY, PWR_D3CR_VOSRDY, 1'000'000);
+
+    // The board's 8 MHz crystal. A crystal takes a few milliseconds to start; if it doesn't,
+    // carry on from the internal oscillator.
+    RCC->CR |= RCC_CR_HSEON;
+    g_from_hse = wait_bits(RCC->CR, RCC_CR_HSERDY, RCC_CR_HSERDY, 1'000'000);
+    if (!g_from_hse) {
+        RCC->CR &= ~RCC_CR_HSEON;
+    }
+
+    // PLL1: 2 MHz in from either source, x 400, then / 2 for the system clock and / 8 for Q.
+    // PLLCKSELR also holds the other two PLLs' M, which keep their reset values.
+    RCC->PLLCKSELR = (RCC->PLLCKSELR & ~(RCC_PLLCKSELR_PLLSRC | RCC_PLLCKSELR_DIVM1)) |
+                     ((g_from_hse ? kPllMHse : kPllMHsi) << RCC_PLLCKSELR_DIVM1_Pos) |
+                     (g_from_hse ? RCC_PLLCKSELR_PLLSRC_HSE : RCC_PLLCKSELR_PLLSRC_HSI);
+    // The input's range (PLL1RGE_1 is "2 to 4 MHz": ST's names for this field are its values 0
+    // to 3, not its bits), the wide-range oscillator (VCOSEL 0), no fractional part, and outputs
+    // P and Q on.
+    constexpr std::uint32_t kPllConfigFields = RCC_PLLCFGR_PLL1RGE | RCC_PLLCFGR_PLL1VCOSEL |
+                                               RCC_PLLCFGR_PLL1FRACEN | RCC_PLLCFGR_DIVP1EN |
+                                               RCC_PLLCFGR_DIVQ1EN | RCC_PLLCFGR_DIVR1EN;
+    RCC->PLLCFGR = (RCC->PLLCFGR & ~kPllConfigFields) | RCC_PLLCFGR_PLL1RGE_1 |
+                   RCC_PLLCFGR_DIVP1EN | RCC_PLLCFGR_DIVQ1EN;
+    // Each field holds its number less one.
+    RCC->PLL1DIVR = ((kPllN - 1U) << RCC_PLL1DIVR_N1_Pos) | ((kPllP - 1U) << RCC_PLL1DIVR_P1_Pos) |
+                    ((kPllQ - 1U) << RCC_PLL1DIVR_Q1_Pos) | ((kPllR - 1U) << RCC_PLL1DIVR_R1_Pos);
+    RCC->CR |= RCC_CR_PLL1ON;
+    const bool pll_ready = wait_bits(RCC->CR, RCC_CR_PLL1RDY, RCC_CR_PLL1RDY, 1'000'000);
+
+    if (voltage_ready && pll_ready) {
+        // The flash first: 2 wait states, and the matching "signal delay" (RM0433, table 17:
+        // an AXI clock of 185 to 210 MHz at voltage scale 1).
+        FLASH->ACR = (FLASH->ACR & ~(FLASH_ACR_LATENCY | FLASH_ACR_WRHIGHFREQ)) |
+                     FLASH_ACR_LATENCY_2WS | FLASH_ACR_WRHIGHFREQ_1;
+        (void)wait_bits(FLASH->ACR, FLASH_ACR_LATENCY | FLASH_ACR_WRHIGHFREQ,
+                        FLASH_ACR_LATENCY_2WS | FLASH_ACR_WRHIGHFREQ_1, 1000);
+
+        // Then the buses' dividers, while the clock is still slow: the CPU / 1, AHB and AXI / 2,
+        // and each APB / 2 again (APB3 in D1CFGR, APB1 and APB2 in D2CFGR, APB4 in D3CFGR).
+        RCC->D1CFGR = (RCC->D1CFGR & ~(RCC_D1CFGR_D1CPRE | RCC_D1CFGR_HPRE | RCC_D1CFGR_D1PPRE)) |
+                      RCC_D1CFGR_D1CPRE_DIV1 | RCC_D1CFGR_HPRE_DIV2 | RCC_D1CFGR_D1PPRE_DIV2;
+        RCC->D2CFGR = (RCC->D2CFGR & ~(RCC_D2CFGR_D2PPRE1 | RCC_D2CFGR_D2PPRE2)) |
+                      RCC_D2CFGR_D2PPRE1_DIV2 | RCC_D2CFGR_D2PPRE2_DIV2;
+        RCC->D3CFGR = (RCC->D3CFGR & ~RCC_D3CFGR_D3PPRE) | RCC_D3CFGR_D3PPRE_DIV2;
+
+        // And only then the switch to the PLL.
+        RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL1;
+        (void)wait_bits(RCC->CFGR, RCC_CFGR_SWS, RCC_CFGR_SWS_PLL1, 1'000'000);
+    }
+
+    // Works out SystemCoreClock (and SystemD2Clock, the buses' clock) from the registers,
+    // whatever happened above. The drivers set their baud rates and timers from them.
+    SystemCoreClockUpdate();
+}
+
+bool clock_from_hse() noexcept {
+    return g_from_hse;
+}
+
+} // namespace board

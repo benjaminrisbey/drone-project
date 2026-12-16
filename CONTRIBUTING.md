@@ -32,7 +32,7 @@ files each one cares about. A change to the shared tooling (CI's files, `flake.n
 | Format and file checks | Every pre-commit hook, on every file |
 | C++ lint | `scripts/run-clang-tidy.sh` |
 | Host build and tests | `host-debug` and `host-asan` on Linux, `host-msvc` on Windows: build, then `ctest` |
-| Firmware | Both Nucleo presets; the size in the job summary, and the release build kept for download |
+| Firmware | Each board's two presets; the sizes in the job summary, and the Nucleo's release build kept for download |
 | Settings page | `npm run format:check`, `npm test`, `npm run build` |
 | Settings link | `scripts/check-settings-link.sh`, when either side changes |
 | Wiki | `zensical build --strict`, the built wiki kept for download; on `main`, published |
