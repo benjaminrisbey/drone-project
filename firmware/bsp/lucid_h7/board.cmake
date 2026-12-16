@@ -2,9 +2,9 @@
 # board with two MPU6000 IMUs (SPI1 and SPI4). Debugged over its SWD pads (3V3, DIO, CLK, GND)
 # with the Nucleo's ST-Link. LEDs on PE3 (blue) and PE4 (green), both lit when the pin is low.
 #
-# Not built yet: the STM32H7's drivers (firmware/chip/stm32h7/) and this board's clock set-up and
-# motor outputs are still to be written. The plan is on the wiki, docs/firmware/5-lucid-h7.md, and
-# the working behind it, with a source for every pin, is research-notes.md beside this file.
+# Being brought up: so far the chip's clocks, pins and timers work, and the board's one program
+# blinks its LED (blink.cpp). The plan is on the wiki, docs/firmware/5-lucid-h7.md, and the working
+# behind it, with a source for every pin, is research-notes.md beside this file.
 
 set(BOARD_NAME "TBS Lucid H7")
 
@@ -27,6 +27,13 @@ set(BOARD_DEFINES USE_PWR_LDO_SUPPLY)
 # bank 2. A file of our own, because the flash target passes this value to a single `-f`.
 set(BOARD_OPENOCD_CONFIG "${CMAKE_CURRENT_LIST_DIR}/openocd.cfg")
 
-# The chip family's drivers (firmware/chip/<BOARD_CHIP>/). BOARD_SOURCES (board.cpp, motors.cpp)
-# joins this when those files exist.
+# The chip family's drivers (firmware/chip/<BOARD_CHIP>/): only these are written so far, so
+# firmware/CMakeLists.txt leaves the flight firmware out. Add each file here as it is written, and
+# delete the line when all six are (fault, gpio, spi, system, time, uart). motors.cpp joins
+# BOARD_SOURCES when it exists.
 set(BOARD_CHIP stm32h7)
+set(BOARD_CHIP_FILES gpio time)
+set(BOARD_SOURCES "${CMAKE_CURRENT_LIST_DIR}/board.cpp")
+
+# The board's first program (the `flash-blink` target): see the top of blink.cpp.
+set(BOARD_BLINK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/blink.cpp")

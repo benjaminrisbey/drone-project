@@ -24,20 +24,22 @@ target_compile_definitions(
 # the hal/ interfaces (chip/<family>/: every family has the same six files), and the board's own
 # files (bsp/<board>/). An OBJECT library for the same reason as above: its interrupt handlers,
 # the fault handler among them, must be linked even though nothing calls them by name.
-add_library(
-  firmware_drivers OBJECT
-  devices/crsf_receiver.cpp
-  devices/icm42688.cpp
-  devices/mpu6000.cpp
-  hal/spi_device.cpp
-  chip/${BOARD_CHIP}/fault.cpp
-  chip/${BOARD_CHIP}/gpio.cpp
-  chip/${BOARD_CHIP}/spi.cpp
-  chip/${BOARD_CHIP}/system.cpp
-  chip/${BOARD_CHIP}/time.cpp
-  chip/${BOARD_CHIP}/uart.cpp
-  ${BOARD_SOURCES}
+#
+# A board whose chip family isn't all written yet names the files that are in BOARD_CHIP_FILES
+# (bsp/<board>/board.cmake). It gets those and its own files, and no flight firmware: main.cpp and
+# the device drivers need all six.
+set(_chip_files fault gpio spi system time uart)
+set(_device_sources devices/crsf_receiver.cpp devices/icm42688.cpp devices/mpu6000.cpp
+                    hal/spi_device.cpp
 )
+if(DEFINED BOARD_CHIP_FILES)
+  set(_chip_files ${BOARD_CHIP_FILES})
+  set(_device_sources "")
+endif()
+list(TRANSFORM _chip_files PREPEND "chip/${BOARD_CHIP}/")
+list(TRANSFORM _chip_files APPEND ".cpp")
+
+add_library(firmware_drivers OBJECT ${_device_sources} ${_chip_files} ${BOARD_SOURCES})
 # Headers by folder ("hal/uart.hpp", "devices/imu.hpp"), and the board's "board.hpp".
 target_include_directories(
   firmware_drivers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -93,8 +95,16 @@ function(drone_add_firmware_program name flash_target)
   endif()
 endfunction()
 
-# The flight-controller firmware.
-drone_add_firmware_program(drone_firmware flash app/main.cpp)
+# The flight-controller firmware, for a board whose chip family has all its drivers.
+if(NOT DEFINED BOARD_CHIP_FILES)
+  drone_add_firmware_program(drone_firmware flash app/main.cpp)
+endif()
+
+# A board that is being brought up has a first program instead, which blinks its LED from the
+# clocks and timers written so far (`--target flash-blink`).
+if(BOARD_BLINK_SOURCES)
+  drone_add_firmware_program(drone_blink flash-blink ${BOARD_BLINK_SOURCES})
+endif()
 
 # The board's self-test, if it has one: a second program that checks the drivers against the
 # chip itself and prints a report on the serial port (docs/firmware, "The self-test").

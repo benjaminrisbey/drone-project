@@ -296,8 +296,8 @@ FetchContent_Declare(
 )
 ```
 
-Still missing: a preset in `CMakePresets.json` with `"DRONE_BOARD": "lucid_h7"`, this folder's
-name.
+The presets in `CMakePresets.json`, `firmware-lucid-debug` and `firmware-lucid-release`, set
+`"DRONE_BOARD": "lucid_h7"`, this folder's name.
 
 ## 10. OpenOCD
 
@@ -333,7 +333,15 @@ name.
 8. **PC13 polarity:** AP-README and BF say high = 9 V on (default on); AP's bootloader drives it
    low with an "on" comment. Trust README/BF, but check that the VTX powers up on the bench.
 9. **Current scale** 40 A/V (25 mV/A) is the board default, not measured with our ESC.
-10. **HSE crystal vs oscillator** not confirmed from a schematic (both firmwares treat it as a
-    crystal; HSEON without HSEBYP).
-11. TBS's own Lucid manual (pp. 38-39, cited in the old wiki's wiring.md) wasn't consulted; it's the place to
-    confirm pad labels.
+10. **Which Lucid ours is.** Checked 16 December 2026: ArduPilot's `TBS_LUCID_H7V3` and
+    `TBS_LUCID_H7_OEM` hwdefs include this board's and change three things. The OSD: PB12 and
+    PB13 become UART5, to an on-board STM32G431 that draws the analogue OSD, and SPI2 and the
+    MAX7456 go. The motors: M1 to M4 are PA0 to PA3 (Betaflight's V3 and OEM targets agree), with
+    PB0 and PB1 moved to outputs 9 and 10. And on the V3, the receiver's default port: UART4
+    (PB8, PB9). The LEDs, beeper, both IMUs' chip-selects, PD4, PE2, PC13 and the 8 MHz crystal
+    are the same on all three. Both IMU populations (MPU6000 or ICM-42688) appear on old and new
+    boards, so the IMUs don't tell them apart; the stock firmware's target name does.
+    `board::init()` therefore only pulls PB12 high, never drives it.
+    **Ours is the original board:** the firmware read off it before the first flash
+    (16 December 2026) was Betaflight built for the target `TBS_LUCID_H7`, not ArduPilot as the
+    top of this page says it shipped with.

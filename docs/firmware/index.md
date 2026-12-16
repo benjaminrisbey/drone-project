@@ -85,7 +85,7 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
 | DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
 | IMU (ICM-42688) | **Never run:** the module hasn't arrived. `kImuAxes` is a guess until it has |
-| Lucid H7, its MPU6000 driver | **Never run:** [the plan](5-lucid-h7.md) |
+| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch. **Nothing else yet:** [the plan](5-lucid-h7.md). Its MPU6000 driver has never run |
 
 When something new first works on the bench, change this table.
 

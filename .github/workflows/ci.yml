@@ -103,7 +103,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [firmware-nucleo-debug, firmware-nucleo-release]
+        preset:
+          - firmware-nucleo-debug
+          - firmware-nucleo-release
+          - firmware-lucid-debug
+          - firmware-lucid-release
     steps:
       - uses: actions/checkout@v7
       - name: Install tools
@@ -117,7 +121,7 @@ jobs:
           {
             echo '### Firmware size (${{ matrix.preset }})'
             echo '```'
-            arm-none-eabi-size build/${{ matrix.preset }}/firmware/drone_firmware.elf
+            arm-none-eabi-size build/${{ matrix.preset }}/firmware/*.elf
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the built firmware
