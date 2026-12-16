@@ -114,7 +114,18 @@ endif()
 
 # `--target selftest` flashes the self-test, runs it and prints its report. Flash the firmware
 # again afterwards (`--target flash`).
-if(TARGET flash-selftest)
+#
+# A board with no serial port to the computer names a script of its own in BOARD_SELFTEST_RUNNER,
+# which is given the program and does all three.
+if(BOARD_SELFTEST_RUNNER AND TARGET drone_selftest)
+  add_custom_target(
+    selftest
+    COMMAND "${PROJECT_SOURCE_DIR}/scripts/${BOARD_SELFTEST_RUNNER}"
+            "$<TARGET_FILE_DIR:drone_selftest>/drone_selftest.bin"
+    DEPENDS drone_selftest
+    USES_TERMINAL VERBATIM
+  )
+elseif(TARGET flash-selftest)
   add_custom_target(
     selftest
     COMMAND ${CMAKE_COMMAND} -E sleep 2 # the board restarts after flashing

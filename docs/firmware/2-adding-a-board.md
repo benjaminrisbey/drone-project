@@ -28,6 +28,10 @@ A new board on a chip family we already have needs, in `firmware/bsp/<board>/`:
    because which timer and DMA stream serve those pins differs from board to board. Its
    `stop_now()` is what the fault handler calls first: every motor pin a plain output, held low.
 6. **`selftest.cpp`,** if the board is to have a [self-test](4-the-nucleo.md#the-self-test).
+   The `selftest` target flashes it with OpenOCD and reads its report from a serial port. A
+   board with neither names a script in `scripts/` that does both its own way
+   (`BOARD_SELFTEST_RUNNER`), as [the Lucid's](5-lucid-h7.md#step-2-the-self-test-over-usb)
+   does over USB.
 7. **Two presets** in `CMakePresets.json`, `firmware-<name>-debug` and `firmware-<name>-release`,
    setting `DRONE_BOARD` to the folder's name (the Nucleo's presets are `firmware-nucleo-*`,
    its folder `nucleo_f411re`); then both in the CI firmware job's matrix. The release job,

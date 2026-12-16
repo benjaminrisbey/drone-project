@@ -12,6 +12,9 @@
  *     The section is NOLOAD: the startup code does not zero it, so initialise it in code.
  *     If the D-cache is ever turned on, make this region non-cacheable with the MPU
  *     (it starts at 0x24000000, so a power-of-two MPU region from there covers it).
+ *   - .report in the top 4 KiB of DTCM: the page of text a program leaves for the computer to
+ *     read back through the chip's USB loader (report.hpp). Not zeroed or copied, and at a fixed
+ *     address, 0x2001F000, which scripts/run-selftest-dfu.sh reads. The stack starts below it.
  *   - The last 128 KiB flash sector (bank 2, sector 7) is kept out of FLASH for settings.
  *     It is in bank 2, so it can be erased and written while code runs from bank 1.
  *
@@ -28,7 +31,8 @@ MEMORY
   FLASH    (rx) : ORIGIN = 0x08000000, LENGTH = 2048K - 128K
   SETTINGS (r)  : ORIGIN = 0x081E0000, LENGTH = 128K
   ITCM     (rx) : ORIGIN = 0x00000000, LENGTH = 64K   /* unused for now */
-  DTCM     (rw) : ORIGIN = 0x20000000, LENGTH = 128K
+  DTCM     (rw) : ORIGIN = 0x20000000, LENGTH = 128K - 4K
+  REPORT   (rw) : ORIGIN = 0x2001F000, LENGTH = 4K    /* the top of DTCM */
   AXI_SRAM (rw) : ORIGIN = 0x24000000, LENGTH = 512K
   SRAM1    (rw) : ORIGIN = 0x30000000, LENGTH = 128K  /* unused: needs RCC_AHB2ENR.SRAM1EN */
   SRAM2    (rw) : ORIGIN = 0x30020000, LENGTH = 128K  /* unused: needs RCC_AHB2ENR.SRAM2EN */
@@ -40,7 +44,7 @@ MEMORY
 __settings_start = ORIGIN(SETTINGS);
 __settings_end   = ORIGIN(SETTINGS) + LENGTH(SETTINGS);
 
-/* The stack starts at the top of DTCM and grows down. */
+/* The stack starts at the top of DTCM, below the report's page, and grows down. */
 _estack = ORIGIN(DTCM) + LENGTH(DTCM);
 
 /* Reserved so the link fails if DTCM is too full to leave this much stack.
@@ -145,7 +149,12 @@ SECTIONS
 
   /* Variables the startup code neither copies nor clears, so a restart keeps them: the record
    * the fault handler leaves for the next run (chip/<family>/fault.cpp). In DTCM, which the
-   * D-cache never holds, so what the handler writes is in RAM before it restarts the chip. */
+   * D-cache never holds.
+   *
+   * Write them a whole 32-bit word at a time (a volatile std::uint32_t does). This RAM keeps an
+   * error-correcting code for each word, and a write of a byte or two waits inside the chip
+   * until later ones push it through: a restart loses any still waiting (ST's AN5342). A whole
+   * word is in RAM at once. The same goes for .report below. */
   .noinit (NOLOAD) :
   {
     . = ALIGN(4);
@@ -163,6 +172,12 @@ SECTIONS
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } > DTCM
+
+  /* The report: see the top of this file. */
+  .report (NOLOAD) :
+  {
+    KEEP(*(.report))
+  } > REPORT
 
   /* Buffers that DMA reads or writes. Not zeroed or copied by the startup code.
    * 32-byte aligned so a buffer never shares a cache line with other data. */
