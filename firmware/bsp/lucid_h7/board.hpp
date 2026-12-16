@@ -11,8 +11,8 @@
 //   9 V supply for the VTX     PC13: on when the pin is high (our Walksnail VTX runs from it)
 //   Receiver (RP3), USART6     PC6 TX, PC7 RX: both firmwares' default port, to be confirmed
 //   VTX (MSP DisplayPort)      USART3: PD8 TX, PD9 RX
-//   IMU 1 (MPU6000), SPI1      PA5 SCK, PA6 MISO, PD7 MOSI, PC15 CS, PB2 data ready
-//   IMU 2 (MPU6000), SPI4      PE12 SCK, PE13 MISO, PE14 MOSI, PE11 CS, PE15 data ready
+//   IMU 1 (ICM-42688-P), SPI1  PA5 SCK, PA6 MISO, PD7 MOSI, PC15 CS, PB2 data ready
+//   IMU 2 (ICM-42688-P), SPI4  PE12 SCK, PE13 MISO, PE14 MOSI, PE11 CS, PE15 data ready
 //   Motors 1-2, TIM3 CH3-4     PB0, PB1
 //   Motors 3-4, TIM5 CH1-2     PA0, PA1
 //   Battery voltage, current   PC0 (1/11 of the battery), PC1 (25 mV per amp)
@@ -20,7 +20,7 @@
 //   Other chips' selects       PB12 (the analogue OSD), PD4, PE2: pulled high so they stay quiet
 #pragma once
 
-#include "devices/mpu6000.hpp"
+#include "devices/icm42688.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
 #include "hal/spi.hpp"
@@ -65,9 +65,11 @@ inline constexpr hal::SpiConfig kImuSpi{.index = 1,
                                         .af = 5};
 inline constexpr hal::Pin kImuCs{hal::Port::C, 15};
 inline constexpr hal::Pin kImuInt{hal::Port::B, 2};
-using ImuDriver = devices::Mpu6000;
+// Lucids were built with either of two IMU chips. Ours has two ICM-42688-Ps: both answer with
+// that chip's identity, 0x47 (the self-test's IMU lines).
+using ImuDriver = devices::Icm42688;
 
-// The second MPU6000, unused for now. Its chip-select must still be held high.
+// The second IMU, unused for now. Its chip-select must still be held high.
 inline constexpr hal::SpiConfig kImu2Spi{.index = 4,
                                          .sck = {hal::Port::E, 12},
                                          .miso = {hal::Port::E, 13},
@@ -76,11 +78,19 @@ inline constexpr hal::SpiConfig kImu2Spi{.index = 4,
 inline constexpr hal::Pin kImu2Cs{hal::Port::E, 11};
 inline constexpr hal::Pin kImu2Int{hal::Port::E, 15};
 
-// How IMU 1 sits on the board. A GUESS until it is measured on the bench
-// (docs/firmware/5-lucid-h7.md, "To check on the board"): Betaflight and ArduPilot agree that the
-// chip is upside down, and disagree about which way round. Level and still, the accelerometer
-// must read (0, 0, -1) g; then check each axis's sign.
-inline constexpr fw::AxisMap kImuAxes{.from = {0, 1, 2}, .sign = {1, 1, 1}};
+// How each IMU sits in the drone, as the board is mounted in ours: turn the board in the frame
+// and these change. Measured on 16 December 2026 from gravity, with the drone level, then
+// nose down, then right side down (docs/firmware/5-lucid-h7.md, "Which way round the IMUs sit").
+// An accelerometer at rest reads +1 g along whichever of its axes points up.
+//
+//   IMU 1: its Y points forward, its X left and its Z down.
+//   IMU 2: its X points back, its Y left and its Z down: IMU 1 a quarter-turn round.
+//
+// The gyro's axes are the accelerometer's (the chip's data sheet), so the same map serves both.
+// Its signs have not been watched on the board: do that before the first flight.
+inline constexpr fw::AxisMap kImuAxes{.from = {1, 0, 2}, .sign = {1, -1, 1}};
+inline constexpr fw::AxisMap kImu2Axes{.from = {0, 1, 2}, .sign = {-1, -1, 1}};
+static_assert(fw::is_rotation(kImuAxes) && fw::is_rotation(kImu2Axes));
 
 // Motors 1 and 2 are TIM3's channels 3 and 4; motors 3 and 4 are TIM5's channels 1 and 2. Both
 // are alternate function 2.

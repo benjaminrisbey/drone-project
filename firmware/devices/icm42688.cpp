@@ -22,7 +22,7 @@ constexpr std::uint8_t kWhoAmIReg = 0x75;
 constexpr std::uint8_t kBankSel = 0x76;
 
 // The chip takes up to 24 MHz. Jumper leads on a breadboard don't: the bus picks its nearest speed
-// at or below this (6.25 MHz on the Nucleo).
+// at or below this (6.25 MHz on the Nucleo, and on the Lucid, whose traces could take more).
 constexpr std::uint32_t kSpiHz = 8'000'000;
 
 } // namespace

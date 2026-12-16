@@ -54,6 +54,7 @@ using ImuDriver = devices::Icm42688;
 // (docs/firmware/4-the-nucleo.md, "Wiring"): flat on the desk the accelerometer must read
 // (0, 0, -1) g, and rolling right must give a positive roll rate.
 inline constexpr fw::AxisMap kImuAxes = fw::kChipFlatXForward;
+static_assert(fw::is_rotation(kImuAxes));
 
 // Motors 1 to 4 are TIM3's channels 1 to 4, on these pins (motors.cpp).
 inline constexpr std::array<hal::Pin, 4> kMotorPins{
