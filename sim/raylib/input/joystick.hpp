@@ -28,7 +28,8 @@ struct RadioReading {
 // Tells raylib how to read the radio. Call it once, after the window opens.
 void set_up_joystick();
 
-// Reads the first joystick that isn't part of the laptop. With none, the radio link is lost.
+// Reads the radio, or failing that the first joystick that isn't part of the laptop. With none,
+// the radio link is lost.
 [[nodiscard]] RadioReading read_radio();
 
 } // namespace sim

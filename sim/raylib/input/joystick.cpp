@@ -54,8 +54,29 @@ bool is_laptop_input(const char* name) {
         kWords, [n](std::string_view word) { return n.find(word) != std::string_view::npos; });
 }
 
-// The index of the first connected joystick that isn't part of the laptop, or -1 if there is none.
+// True for a joystick whose name says it's the radio: the Boxer over USB, or its ExpressLRS
+// module's Bluetooth joystick.
+bool is_radio(const char* name) {
+    if (name == nullptr) {
+        return false;
+    }
+    const std::string_view n{name};
+    constexpr std::array<std::string_view, 3> kWords{"Boxer", "RadioMaster", "ExpressLRS"};
+    return std::ranges::any_of(
+        kWords, [n](std::string_view word) { return n.find(word) != std::string_view::npos; });
+}
+
+// The index of the joystick to read, or -1 if there is none: the radio if one is connected,
+// otherwise the first that isn't part of the laptop (another radio, with a name we don't know).
+// The radio comes first because is_laptop_input can't know every laptop: a touchscreen named only
+// by its chip ("HIMX3132:00 4858:13FD") gets past it, and was read instead of a radio that
+// connected after it.
 int first_gamepad() {
+    for (int i = 0; i < kMaxGamepads; ++i) {
+        if (IsGamepadAvailable(i) && is_radio(GetGamepadName(i))) {
+            return i;
+        }
+    }
     for (int i = 0; i < kMaxGamepads; ++i) {
         if (IsGamepadAvailable(i) && !is_laptop_input(GetGamepadName(i))) {
             return i;
