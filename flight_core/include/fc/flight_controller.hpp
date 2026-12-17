@@ -1,13 +1,18 @@
 // The flight controller: all the flight control in one object, which the simulator and the
 // firmware both run. Each step takes an IMU sample and the sticks and returns the four motor
 // commands. Inside, in this order:
-//   - the gyro is calibrated at start-up (attitude.hpp), then low-pass filtered (filter.hpp);
+//   - the gyro is calibrated at start-up, and again whenever the quad sits still and disarmed
+//     (attitude.hpp), then low-pass filtered (filter.hpp);
 //   - arming decides whether the motors may run, failsafe what to fly without the radio
 //     (arming.hpp);
+//   - armed, the motors only turn at the idle until the throttle is first raised past
+//     ArmingConfig::throttle_low. A quad standing on the ground can't answer a correction, so
+//     correcting there only winds the motors up; and on the bench with no propellers the yaw
+//     loop, answered by nothing but the rotors' own inertia, ran them away;
 //   - the attitude estimate fuses the gyro and the accelerometer (attitude.hpp);
-//   - in angle mode the angle loop turns the sticks' tilt into rate setpoints (angle.hpp), in acro
-//     the sticks set them directly, and the rate loop (rate_controller.hpp) and the mixer
-//     (mixer.hpp) make the commands.
+//   - from then on, in angle mode the angle loop turns the sticks' tilt into rate setpoints
+//     (angle.hpp), in acro the sticks set them directly, and the rate loop (rate_controller.hpp)
+//     and the mixer (mixer.hpp) make the commands.
 // What a step saw and decided is kept in State, for the display, telemetry and logs.
 #pragma once
 
@@ -44,6 +49,7 @@ struct Config {
 struct State {
     ArmState arm_state{ArmState::Disarmed};
     ArmBlock arm_block{ArmBlock::NoLink}; // why it won't arm, while disarmed
+    bool throttle_raised{};               // since arming: until it is, the motors only idle
     float failsafe_s{};                   // seconds in failsafe so far
     Mode mode{Mode::Angle};               // the mode flown (failsafe flies angle)
     bool calibrated{};                    // the gyro's start-up calibration is done
@@ -63,11 +69,12 @@ public:
     explicit FlightController(const Config& cfg) noexcept;
 
     // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1: all 0
-    // while disarmed, and none below Config::motor_idle while armed. A sample with a NaN or an
-    // infinity in it is a sensor fault, and a sensor fault is answered with motors off:
-    // it is skipped, so it can't poison the calibration, the filter or the estimate, and the
-    // motors get 0 for the step (so a sensor that keeps failing keeps them stopped). The radio
-    // side still runs, so the ARM switch and the failsafe timer work as usual.
+    // while disarmed, and none below Config::motor_idle while armed (all at it until the throttle
+    // is first raised, State::throttle_raised). A sample with a NaN or an infinity in it is a
+    // sensor fault, and a sensor fault is answered with motors off: it is skipped, so it can't
+    // poison the calibration, the filter or the estimate, and the motors get 0 for the step (so a
+    // sensor that keeps failing keeps them stopped). The radio side still runs, so the ARM switch
+    // and the failsafe timer work as usual.
     MotorOutputs update(const ImuSample& imu, const RcInput& rc, float dt) noexcept;
 
     [[nodiscard]] const State& state() const noexcept;

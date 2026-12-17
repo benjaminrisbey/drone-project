@@ -133,14 +133,17 @@ TEST_CASE("filtered loop: with the filters off the rate loop measures the gyro a
     CHECK(difference.stddev() < 1e-3);
 }
 
-TEST_CASE("filtered loop: the D-term filter calms every axis's D term", "[filtered loop]") {
+TEST_CASE("filtered loop: the D-term filter calms roll's and pitch's D terms; yaw has none",
+          "[filtered loop]") {
     const fc::Vec3 off = d_term_noise(false);
     const fc::Vec3 on = d_term_noise(true);
     INFO("D-term spread off " << off.x << " " << off.y << " " << off.z << ", on " << on.x << " "
                               << on.y << " " << on.z);
     CHECK(on.x < off.x / 3.0F);
     CHECK(on.y < off.y / 3.0F);
-    CHECK(on.z < off.z / 3.0F);
+    // Yaw's D gain is 0 (rate_controller.hpp says why), so there is nothing to calm.
+    CHECK(off.z == 0.0F);
+    CHECK(on.z == 0.0F);
 }
 
 TEST_CASE("filtered loop: with noise and filters the quad hovers in acro without tumbling",

@@ -68,6 +68,24 @@ bool stopped(const fc::MotorOutputs& out) {
     return out.m == std::array<float, 4>{};
 }
 
+bool all_at(const fc::MotorOutputs& out, float command) {
+    return out.m == std::array<float, 4>{command, command, command, command};
+}
+
+// A reading the loops would answer hard: tilted, and turning about every axis.
+fc::ImuSample disturbed() {
+    fc::ImuSample s = still(20.0F, -10.0F);
+    s.gyro_dps = {.x = 100.0F, .y = -80.0F, .z = 60.0F};
+    return s;
+}
+
+// A level reading, rolling right at 100 degrees a second.
+fc::ImuSample rolling_right() {
+    fc::ImuSample s = still();
+    s.gyro_dps.x = 100.0F;
+    return s;
+}
+
 double roll_deg(const fc::FlightController& ctrl) {
     return static_cast<double>(fc::rad_to_deg(fc::to_euler(ctrl.state().attitude).roll_rad));
 }
@@ -123,6 +141,109 @@ TEST_CASE("flight controller: calibrates the gyro while still, then takes its bi
     CHECK_THAT(ctrl.state().gyro_dps.x, WithinAbs(0.0, 1e-4));
     CHECK_THAT(ctrl.state().gyro_dps.y, WithinAbs(0.0, 1e-4));
     CHECK_THAT(ctrl.state().gyro_dps.z, WithinAbs(0.0, 1e-4));
+}
+
+TEST_CASE("flight controller: pushed slowly as it powers up, it calibrates once it is still, "
+          "and yaw doesn't creep",
+          "[flight_controller]") {
+    // Found on the bench: the battery plug pushed in by hand turned the quad a degree in the
+    // second the gyro was being calibrated. That went into the average, the gyro read a degree
+    // a second out from then on, and yaw crept by as much.
+    const fc::Vec3 bias{.x = 0.6F, .y = -0.4F, .z = 0.25F};
+    fc::FlightController ctrl;
+    const auto sit = [&](float yaw_rate_dps, std::uint32_t steps) {
+        fc::ImuSample imu = still();
+        imu.gyro_dps = bias + fc::Vec3{.x = 0.0F, .y = 0.0F, .z = yaw_rate_dps};
+        run(ctrl, imu, sticks(false), steps);
+    };
+    sit(1.8F, kCalibrationSamples / 2);
+    sit(0.6F, kCalibrationSamples / 2);
+    CHECK_FALSE(ctrl.state().calibrated);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::NotCalibrated);
+    sit(0.0F, kCalibrationSamples); // let go
+    REQUIRE(ctrl.state().calibrated);
+    CHECK_THAT(ctrl.state().gyro_bias_dps.x, WithinAbs(0.6, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.y, WithinAbs(-0.4, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.25, 1e-5));
+
+    const float yaw_deg = fc::rad_to_deg(fc::to_euler(ctrl.state().attitude).yaw_rad);
+    sit(0.0F, 10000); // ten seconds on the bench
+    CHECK_THAT(ctrl.state().gyro_dps.z, WithinAbs(0.0, 1e-4));
+    CHECK_THAT(fc::rad_to_deg(fc::to_euler(ctrl.state().attitude).yaw_rad),
+               WithinAbs(yaw_deg, 0.001));
+}
+
+TEST_CASE("flight controller: disarmed, a quad sitting still goes on calibrating",
+          "[flight_controller]") {
+    // Found on the bench too: after the battery plug, the first second to pass as still left the
+    // gyro 0.1 deg/s out. It had the gentle end of the push in it, or the ESC's start-up tones.
+    // And the gyro's own bias moved by as much in the next five minutes, as the board warmed.
+    const fc::Vec3 bias{.x = 0.6F, .y = -0.4F, .z = 0.25F};
+    fc::FlightController ctrl;
+    const auto sit = [&](float yaw_rate_dps, std::uint32_t steps) {
+        fc::ImuSample imu = still();
+        imu.gyro_dps = bias + fc::Vec3{.x = 0.0F, .y = 0.0F, .z = yaw_rate_dps};
+        run(ctrl, imu, sticks(false), steps);
+    };
+    sit(0.08F, kCalibrationSamples / 2);
+    sit(0.0F, kCalibrationSamples / 2);
+    REQUIRE(ctrl.state().calibrated);
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.29, 1e-5)); // 0.04 deg/s out
+    sit(0.0F, kCalibrationSamples / 2);
+    CHECK(ctrl.state().calibrated);
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.25, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.x, WithinAbs(0.6, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.y, WithinAbs(-0.4, 1e-5));
+}
+
+TEST_CASE("flight controller: armed or in failsafe, the gyro's bias is kept as it is",
+          "[flight_controller]") {
+    // A slow, steady turn is exactly what a bias looks like. In the air it is a turn.
+    fc::ImuSample turning = still();
+    turning.gyro_dps = {.x = 0.0F, .y = 0.0F, .z = 3.0F};
+    fc::Config cfg;
+    cfg.arming.failsafe_hold_s = 5.0F; // longer than the calibration takes
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    const fc::Vec3 bias = ctrl.state().gyro_bias_dps;
+
+    SECTION("armed") {
+        run(ctrl, turning, sticks(true), 3 * kCalibrationSamples);
+        REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    }
+    SECTION("in failsafe") {
+        fc::RcInput lost = sticks(true);
+        lost.link_ok = false;
+        run(ctrl, turning, lost, 3 * kCalibrationSamples);
+        REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    }
+    CHECK(ctrl.state().gyro_bias_dps.z == bias.z);
+    CHECK_THAT(ctrl.state().gyro_dps.z, WithinAbs(3.0, 1e-3));
+}
+
+TEST_CASE("flight controller: disarmed again, it calibrates only from readings taken since",
+          "[flight_controller]") {
+    fc::FlightController ctrl;
+    run(ctrl, still(), sticks(false), kCalibrationSamples);
+    REQUIRE(ctrl.state().calibrated);
+    // The board has warmed, and at rest the gyro reads 0.3 deg/s. The quad is armed one reading
+    // short of a still second of that.
+    fc::ImuSample warm = still();
+    warm.gyro_dps = {.x = 0.0F, .y = 0.0F, .z = 0.3F};
+    run(ctrl, warm, sticks(false), kCalibrationSamples - 2);
+    ctrl.update(warm, sticks(true), kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    CHECK(ctrl.state().gyro_bias_dps.z == 0.0F);
+    run(ctrl, warm, sticks(true), 10);
+
+    // Disarmed: the first reading taken since is on the second step. It mustn't complete that
+    // second, because the flight came between.
+    run(ctrl, warm, sticks(false), 2);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Disarmed);
+    CHECK(ctrl.state().gyro_bias_dps.z == 0.0F);
+    run(ctrl, warm, sticks(false), kCalibrationSamples - 2);
+    CHECK(ctrl.state().gyro_bias_dps.z == 0.0F);
+    ctrl.update(warm, sticks(false), kDt); // a whole still second since
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.3, 1e-5));
 }
 
 TEST_CASE("flight controller: the calibration's length comes from the config",
@@ -449,6 +570,131 @@ TEST_CASE("flight controller: set_config takes only the tuning; config() says wh
     CHECK(ctrl.config().arming.failsafe_hold_s == fc::ArmingConfig{}.failsafe_hold_s);
     run(ctrl, still(), sticks(false), 10);
     CHECK_FALSE(ctrl.state().calibrated); // still the full calibration
+}
+
+// ---------------------------------------------------------------------------
+// On the ground: nothing is corrected until the throttle is first raised
+// ---------------------------------------------------------------------------
+
+TEST_CASE("flight controller: armed with the throttle down, the motors stay at the idle whatever "
+          "the gyro and the sticks say",
+          "[flight_controller]") {
+    // On the bench with no propellers, correcting here ran the motors away: the yaw loop was
+    // answered only by the rotors' own inertia (docs/firmware/5-lucid-h7.md, step 8).
+    const fc::Mode mode = GENERATE(fc::Mode::Acro, fc::Mode::Angle);
+    fc::FlightController ctrl = armed(mode);
+    fc::RcInput rc = sticks(true, mode);
+    rc.roll = 1.0F;
+    rc.yaw = -1.0F;
+    rc.throttle = 0.04F; // still below arming.throttle_low
+    for (int i = 0; i < 500; ++i) {
+        REQUIRE(all_at(ctrl.update(disturbed(), rc, kDt), fc::Config{}.motor_idle));
+    }
+    CHECK_FALSE(ctrl.state().throttle_raised);
+    for (const fc::PidTerms& t : ctrl.state().pid) {
+        CHECK(t.i == 0.0F);
+        CHECK(t.output == 0.0F);
+    }
+}
+
+TEST_CASE("flight controller: raising the throttle starts the corrections, and they go on with it "
+          "back down",
+          "[flight_controller]") {
+    const float idle = fc::Config{}.motor_idle;
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    REQUIRE(all_at(ctrl.update(rolling_right(), rc, kDt), idle));
+
+    rc.throttle = fc::ArmingConfig{}.throttle_low; // exactly at it counts
+    ctrl.update(rolling_right(), rc, kDt);
+    CHECK(ctrl.state().throttle_raised);
+
+    // Air mode, from here to the next disarm: rolling right with no throttle, the right motors
+    // (1 and 2) go above the idle to stop it.
+    rc.throttle = 0.0F;
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    CHECK(ctrl.state().throttle_raised);
+    CHECK(out.m[0] > idle + 0.1F);
+    CHECK(out.m[1] > idle + 0.1F);
+    CHECK_THAT(out.m[2], WithinAbs(static_cast<double>(idle), 1e-6));
+    CHECK_THAT(out.m[3], WithinAbs(static_cast<double>(idle), 1e-6));
+}
+
+TEST_CASE("flight controller: how far the throttle must be raised comes from the config",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.arming.throttle_low = 0.2F;
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.15F; // above the idle, so the motors follow it, uncorrected
+    CHECK(all_at(ctrl.update(rolling_right(), rc, kDt), 0.15F));
+    CHECK_FALSE(ctrl.state().throttle_raised);
+    rc.throttle = 0.2F;
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    CHECK(ctrl.state().throttle_raised);
+    CHECK(out.m[0] > out.m[2]);
+}
+
+TEST_CASE("flight controller: disarming forgets that the throttle was raised",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.3F;
+    ctrl.update(still(), rc, kDt);
+    REQUIRE(ctrl.state().throttle_raised);
+
+    // ARM off, with the throttle still up: disarmed, a high throttle raises nothing.
+    rc.arm_switch = false;
+    ctrl.update(still(), rc, kDt);
+    CHECK_FALSE(ctrl.state().throttle_raised);
+
+    ctrl.update(still(), sticks(false), kDt);
+    ctrl.update(still(), sticks(true), kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    CHECK_FALSE(ctrl.state().throttle_raised);
+    CHECK(all_at(ctrl.update(rolling_right(), sticks(true), kDt), fc::Config{}.motor_idle));
+}
+
+TEST_CASE("flight controller: a lost link before the throttle was raised leaves the motors at the "
+          "idle",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    ctrl.update(still(), rc, kDt);
+    rc.link_ok = false;
+    rc.throttle = 1.0F; // stale: a throttle the receiver last said doesn't raise anything
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(all_at(ctrl.update(disturbed(), rc, kDt), fc::Config{}.motor_idle));
+    }
+    CHECK(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    CHECK_FALSE(ctrl.state().throttle_raised);
+}
+
+TEST_CASE("flight controller: a lost link after the throttle was raised still corrects",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.4F;
+    ctrl.update(still(), rc, kDt);
+    rc.link_ok = false;
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    CHECK(ctrl.state().throttle_raised);
+    CHECK(out.m[0] > out.m[2]);
+    CHECK(out.m[1] > out.m[3]);
+}
+
+TEST_CASE("flight controller: a bad sample doesn't forget that the throttle was raised",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.3F;
+    ctrl.update(still(), rc, kDt);
+    rc.throttle = 0.0F;
+    REQUIRE(stopped(ctrl.update(with_value(0, kNaN), rc, kDt)));
+    CHECK(ctrl.state().throttle_raised);
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    CHECK(out.m[0] > out.m[2]);
 }
 
 // ---------------------------------------------------------------------------

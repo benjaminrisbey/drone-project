@@ -300,9 +300,9 @@ function pretendSettings(): Setting[] {
   }
   for (const axis of ['roll', 'pitch', 'yaw']) {
     const isYaw = axis === 'yaw'
-    add(`rates.${axis}.kp`, '', 0, 0.05, isYaw ? 0.01 : 0.005)
-    add(`rates.${axis}.ki`, '', 0, 0.05, 0.003)
-    add(`rates.${axis}.kd`, '', 0, 0.001, isYaw ? 0.00015 : 0.00006)
+    add(`rates.${axis}.kp`, '', 0, 0.05, isYaw ? 0.003 : 0.005)
+    add(`rates.${axis}.ki`, '', 0, 0.05, isYaw ? 0.007 : 0.003)
+    add(`rates.${axis}.kd`, '', 0, 0.001, isYaw ? 0 : 0.00006)
     add(`rates.${axis}.i_limit`, '', 0, 1, 0.15)
     add(`rates.${axis}.output_limit`, '', 0, 1, 1)
     add(`rates.${axis}.d_cutoff_hz`, 'Hz', 0, 500, 50)

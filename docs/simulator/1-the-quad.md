@@ -32,12 +32,27 @@ climbing).
 - **Sinking adds a little thrust,** but no more past 3 m/s, where a real prop starts losing thrust
   in its own downwash.
 
+A rotor also has inertia, `rotor_inertia_kgm2`: bell and prop together, 6 × 10⁻⁶ kg m². Speeding
+one up takes a torque, and the body gets the same torque the other way:
+
+```text
+yaw torque = −spin × rotor inertia × change in rotor speed, per second
+```
+
+- **This is most of the quad's quick yaw.** A yaw demand speeds two rotors up and slows two
+  down, and all four reactions turn the body the same way, at once. The props' drag turns it
+  the same way too, but only once the rotors have got there. Above about 1 Hz the reaction is
+  the larger.
+- **A yaw demand of 0.1 turns the body at about 79° a second this way** once the rotors have
+  followed, before drag adds anything.
+
 ## The body
 
 `step_body()`, in `quad.hpp`, adds up gravity, thrust and two kinds of drag:
 
 - **Thrust** pushes along body `-z` at each motor. Each prop's drag also twists the body against
-  its spin, which is how the quad yaws.
+  its spin, and so does each change in a rotor's speed ([the motors](#the-motors)): the two
+  ways the quad yaws.
 - **The frame's drag** grows with speed squared, and limits a fast quad.
 - **The props' drag,** against sideways motion, grows with speed and the square root of thrust,
   and slows a slow quad: at 2 m/s forwards and hover thrust, it's 25 times the frame's.
@@ -73,6 +88,10 @@ accelerometer reads):
 - **Wind and ground effect:** the air is still, even near the ground.
 - **Battery sag:** full thrust never fades.
 - **Drag on turning:** in the air, only the controller slows a spin.
-- **Prop inertia:** spinning a prop up puts no torque on the body.
+- **Delays:** a command starts moving its rotor in the same 1 ms step. On a real quad the gyro's
+  own filter and the ESC add a few milliseconds, and gains with no room for that oscillate.
+  The tests add the delay themselves where it matters
+  ([yaw's gains](../flight-controller/3-settings.md#the-rate-loop)).
+- **The rotors' gyroscopic pull:** two turn each way, so it nearly cancels.
 - **Vibration tones:** the noise has no peak at the props' speed.
 - **An accelerometer bias.**

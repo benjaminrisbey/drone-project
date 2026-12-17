@@ -113,10 +113,10 @@ void bounce(QuadState& s, const QuadParams& p, fc::Vec3 normal, float lever_m, f
 
 std::optional<HardHit> step_body(QuadState& s, const QuadParams& p,
                                  const std::array<float, 4>& thrust_n, float dt,
-                                 const Ground& ground) noexcept {
+                                 const Ground& ground, float yaw_torque_nm) noexcept {
     // Forces and torques in the body frame.
     float total_thrust_n = 0.0F;
-    fc::Vec3 torque_nm{};
+    fc::Vec3 torque_nm{.x = 0.0F, .y = 0.0F, .z = yaw_torque_nm};
     for (std::size_t i = 0; i < thrust_n.size(); ++i) {
         const float t = std::max(thrust_n[i], 0.0F);
         total_thrust_n += t;

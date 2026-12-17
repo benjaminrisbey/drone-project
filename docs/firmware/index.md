@@ -90,8 +90,8 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | DShot | Proven on the pins by the self-test, and with the ESC powered: it arms on the "stop" frames, and turns the motors in the motor test |
 | IMU (ICM-42688) | Proven: both answer and read 1 g the right way round, the first one's data-ready pin interrupts, and its gyro agrees with its accelerometer when the drone is tilted by hand ([step 8](5-lucid-h7.md#step-8-the-bench-checks)) |
 | Battery | Proven: its voltage agrees with a multimeter to 0.05 V on a 6S pack |
-| Receiver | **Not wired to the Lucid yet** (step 4). The CRSF code was proven with the real RP3 on the bench before the Lucid ([how far](../protocols/index.md#how-far-its-been-checked)) |
-| Arming and flight | **It has never armed:** [the plan](5-lucid-h7.md) |
+| Receiver | Proven in the drone, on USART6: [every control over its whole travel](5-lucid-h7.md#step-4-the-receiver). The CRSF code was proven with the same RP3 on the bench before the Lucid ([how far](../protocols/index.md#how-far-its-been-checked)) |
+| Arming and flight | Armed on the bench with no propellers: the motors turn at the idle ([how that went](5-lucid-h7.md#armed-with-no-propellers)). **It has never flown:** [the plan](5-lucid-h7.md) |
 
 When something new first works on the bench, change this table.
 
@@ -131,7 +131,9 @@ When something new first works on the bench, change this table.
 - **The motor test spins motors while disarmed.** The settings page's
   [motor test](3-settings-link.md#the-motor-test) sends values straight to the motors, at most
   15 % and for half a second a request. It needs neither the IMU nor the radio, so it works on a
-  bare board.
+  bare board. Disarmed, the gyro goes on being calibrated, and motors turning steadily can
+  pass for stillness: the bias may follow whatever they do to the frame, and is put right in
+  the second after they stop.
 
 ## When the program crashes
 

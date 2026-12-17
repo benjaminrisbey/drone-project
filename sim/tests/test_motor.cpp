@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <fc/math.hpp>
+#include <fc/quad_layout.hpp>
 #include <fc/quaternion.hpp>
 #include <fc/types.hpp>
 
@@ -10,6 +11,7 @@
 #include <sim/quad.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <numbers>
 
 using Catch::Matchers::WithinAbs;
@@ -225,6 +227,81 @@ TEST_CASE("a motor-driven quad sends each command to its own motor", "[motor]") 
     }
     CHECK(fc::to_euler(q.state().attitude).roll_rad > 0.0F);
     CHECK(q.motors()[2].speed() > q.motors()[0].speed());
+}
+
+// The rotors' reaction (motor.hpp). Full speed is 27,500 rpm, 2879.8 rad/s, and a rotor's inertia
+// 6e-6 kg m^2, so a rotor at full speed holds 0.017279 kg m^2/s; the body's yaw inertia is 0.005.
+
+TEST_CASE("speeding a clockwise rotor up turns the body anticlockwise, at once", "[motor]") {
+    // No drag torque from the props, so the rotors' reaction is all the yaw there is. Motor 1
+    // turns clockwise. One step towards full speed gains 1 - e^(-1/30) = 0.032784 of it: 5.6647e-4
+    // of angular momentum, which the body takes the other way: -0.11329 rad/s.
+    sim::QuadParams p;
+    p.yaw_torque_per_thrust_m = 0.0F;
+    sim::Quad q(p);
+    q.state().position_m.z = -10.0F;
+    q.state().on_ground = false;
+    fc::MotorOutputs cmd;
+    cmd.m = {1.0F, 0.0F, 0.0F, 0.0F};
+    q.step(cmd, kDt);
+    CHECK_THAT(q.state().rate_rps.z, WithinAbs(-0.11329, 1e-4));
+}
+
+TEST_CASE("the body's yaw and the rotors' spin keep the same angular momentum between them",
+          "[motor]") {
+    // With no drag torque nothing outside turns the quad about yaw, so whatever the rotors gain
+    // the body loses: J_z w_z + sum(spin J_rotor Omega) stays 0, as it started.
+    sim::QuadParams p;
+    p.yaw_torque_per_thrust_m = 0.0F;
+    sim::Quad q(p);
+    q.state().position_m.z = -100.0F;
+    q.state().on_ground = false;
+    const double full_radps = 27500.0 * 2.0 * std::numbers::pi / 60.0;
+    const auto total = [&] {
+        double rotors = 0.0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            rotors += static_cast<double>(fc::kQuadX[i].spin) * 6.0e-6 * full_radps *
+                      static_cast<double>(q.motors()[i].speed());
+        }
+        return (0.005 * static_cast<double>(q.state().rate_rps.z)) + rotors;
+    };
+    fc::MotorOutputs cmd;
+    for (int i = 0; i < 300; ++i) {
+        // Each motor on its own slow wave, so they speed up and slow down out of step.
+        const float t = static_cast<float>(i) * kDt;
+        cmd.m = {0.3F + (0.2F * std::sin(40.0F * t)), 0.3F + (0.2F * std::sin(55.0F * t)),
+                 0.3F + (0.2F * std::cos(70.0F * t)), 0.3F + (0.2F * std::cos(25.0F * t))};
+        q.step(cmd, kDt);
+        REQUIRE_THAT(total(), WithinAbs(0.0, 2e-6));
+    }
+    CHECK(std::fabs(q.state().rate_rps.z) > 0.01F); // it did turn
+}
+
+TEST_CASE("a yaw demand turns the quad within milliseconds, on the rotors' inertia", "[motor]") {
+    // From a hover, the anticlockwise rotors (2 and 3) are told 0.1 faster and the clockwise ones
+    // 0.1 slower: clockwise yaw. After 5 ms each rotor has moved 0.1 (1 - e^(-5/30)) = 0.01535, and
+    // the four reactions add up to 4 x 0.017279 x 0.01535 / 0.005 = 0.212 rad/s. The props' drag
+    // has hardly started: without the rotors' inertia the quad has turned 40 times less.
+    const float rotor_inertia = GENERATE(6.0e-6F, 0.0F);
+    sim::QuadParams p;
+    p.rotor_inertia_kgm2 = rotor_inertia;
+    sim::Quad q(p);
+    for (int i = 0; i < 1000; ++i) {
+        q.step(all(sim::hover_command(p)), kDt);
+    }
+    q.state().position_m.z = -100.0F;
+    q.state().on_ground = false;
+    const float hover = sim::hover_command(p);
+    fc::MotorOutputs cmd;
+    cmd.m = {hover - 0.1F, hover + 0.1F, hover + 0.1F, hover - 0.1F};
+    for (int i = 0; i < 5; ++i) {
+        q.step(cmd, kDt);
+    }
+    if (rotor_inertia > 0.0F) {
+        CHECK_THAT(q.state().rate_rps.z, WithinAbs(0.212 + 0.005, 0.005));
+    } else {
+        CHECK_THAT(q.state().rate_rps.z, WithinAbs(0.005, 0.002));
+    }
 }
 
 TEST_CASE("a climbing quad's props push less, a sinking one's a little more", "[motor]") {

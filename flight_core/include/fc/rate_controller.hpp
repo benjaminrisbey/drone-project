@@ -20,9 +20,15 @@ struct RateConfig {
     // first, then D, then I, against the step-response test (sim/tests/test_acro_loop.cpp). P
     // alone rings at any gain quick enough to be useful: the motors' 30 ms lag delays its
     // correction.
-    // Yaw needs more gain because the props' drag gives it far less torque than roll and pitch.
     // D has a 50 Hz low-pass on it (and the gyro a 60 Hz one): the same gains still pass, and the
     // motor commands at hover are ten times calmer than with no filtering.
+    // Yaw has no D and less P. Most of a quad's quick yaw is the rotors' own inertia: speeding a
+    // rotor up turns the body the other way at once, without waiting for the rotor to get there.
+    // So a yaw correction is answered straight away, and D, or much more P, makes yaw oscillate
+    // as soon as the commands reach the rotors a few milliseconds late, which on a real quad they
+    // do (Betaflight's default has no D on yaw either). These gains hold with the rotors' inertia
+    // doubled, the motors twice as quick and 4 ms of delay. I finishes the turn, since the props'
+    // drag, the only yaw torque that lasts, is weak.
     PidGains roll{.kp = 0.0050F,
                   .ki = 0.0030F,
                   .kd = 0.000060F,
@@ -35,9 +41,9 @@ struct RateConfig {
                    .i_limit = 0.15F,
                    .output_limit = 1.0F,
                    .d_cutoff_hz = 50.0F};
-    PidGains yaw{.kp = 0.0100F,
-                 .ki = 0.0030F,
-                 .kd = 0.000150F,
+    PidGains yaw{.kp = 0.0030F,
+                 .ki = 0.0070F,
+                 .kd = 0.0F,
                  .i_limit = 0.15F,
                  .output_limit = 1.0F,
                  .d_cutoff_hz = 50.0F};

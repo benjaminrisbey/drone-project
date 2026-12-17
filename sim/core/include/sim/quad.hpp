@@ -6,7 +6,8 @@
 // World frame North-East-Down (z points down, so height is -position_m.z); body frame
 // Forward-Right-Down. Each step works out
 //   m dv/dt = R ((0, 0, -sum T) + D) + m g      R turns body into world
-//   J dw/dt = tau - w x J w                     tau from the motors' thrust and the props' drag
+//   J dw/dt = tau - w x J w                     tau from the motors' thrust, the props' drag
+//                                               and the rotors' changes of speed
 // with D the air drag, for the velocity in body axes v_b:
 //   D = -1/2 rho |v_b| (CdA_x v_bx, CdA_y v_by, CdA_z v_bz) - k_r sqrt(sum T / W) (v_bx, v_by, 0)
 // The first part is the frame's own drag, which grows with speed squared and limits a fast quad.
@@ -41,11 +42,17 @@ struct QuadParams {
     fc::Vec3 drag_area_m2{.x = 0.0065F, .y = 0.008F, .z = 0.015F};
     float rotor_drag_ns_per_m{0.2F}; // the props' drag against sideways motion, at hover thrust
     float motor_tau_s{0.030F};       // time constant of the rotors' speed
+    // One rotor's moment of inertia about its shaft, bell and prop together: about 2e-6 for a
+    // 2207's bell and 4e-6 for a 5-inch three-blade prop. Speeding a rotor up turns the body the
+    // other way about yaw, and at once, where the prop's drag waits for the rotor to get there:
+    // above about 1 Hz this is most of the quad's yaw.
+    float rotor_inertia_kgm2{6.0e-6F};
     // The speed of the air into a prop at full speed that leaves it no thrust: about 1.2 times the
     // prop's pitch speed.
     float prop_zero_thrust_speed_mps{60.0F};
-    // The rotors' full speed, for drawing the props: the physics only uses fractions of it. A
-    // 5 x 4.3-inch prop's pitch speed (50 m/s) over its pitch (109 mm).
+    // The rotors' full speed: a 5 x 4.3-inch prop's pitch speed (50 m/s) over its pitch (109 mm).
+    // For drawing the props, and for the rotors' reaction (rotor_inertia_kgm2); the thrust only
+    // uses fractions of it.
     float full_rotor_speed_rpm{27500.0F};
 };
 
@@ -127,11 +134,11 @@ struct HardHit {
 void bounce(QuadState& s, const QuadParams& p, fc::Vec3 normal, float lever_m, float dt) noexcept;
 
 // Moves the body on by dt seconds, each motor pushing thrust_n[i] newtons along body -z (a negative
-// thrust counts as 0). While the motors can't lift it, the quad rests level on `ground`; coming
-// down faster than kReboundMinMps, it bounces. Returns the touchdown if it would have crashed a
-// real quad.
+// thrust counts as 0), with yaw_torque_nm more about body z: the rotors' reaction, which Quad
+// works out. While the motors can't lift it, the quad rests level on `ground`; coming down faster
+// than kReboundMinMps, it bounces. Returns the touchdown if it would have crashed a real quad.
 std::optional<HardHit> step_body(QuadState& s, const QuadParams& p,
                                  const std::array<float, 4>& thrust_n, float dt,
-                                 const Ground& ground = {}) noexcept;
+                                 const Ground& ground = {}, float yaw_torque_nm = 0.0F) noexcept;
 
 } // namespace sim

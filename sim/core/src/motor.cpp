@@ -1,10 +1,12 @@
 #include "sim/motor.hpp"
 
+#include <fc/quad_layout.hpp>
 #include <fc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <optional>
 
 namespace sim {
@@ -49,10 +51,19 @@ Quad::Quad(const QuadParams& params) noexcept : params_(params) {}
 
 std::optional<HardHit> Quad::step(const fc::MotorOutputs& commands, float dt,
                                   const Ground& ground) noexcept {
+    // A clockwise rotor gaining speed turns the body anticlockwise, -z (see motor.hpp).
+    const float full_speed_radps =
+        params_.full_rotor_speed_rpm * (2.0F * std::numbers::pi_v<float> / 60.0F);
+    float reaction_nm = 0.0F;
     for (std::size_t i = 0; i < motors_.size(); ++i) {
+        const float before = motors_[i].speed();
         motors_[i].update(commands.m[i], params_.motor_tau_s, dt);
+        if (dt > 0.0F) {
+            const float gain_radps2 = full_speed_radps * (motors_[i].speed() - before) / dt;
+            reaction_nm -= fc::kQuadX[i].spin * params_.rotor_inertia_kgm2 * gain_radps2;
+        }
     }
-    return step_body(state_, params_, thrusts_n(), dt, ground);
+    return step_body(state_, params_, thrusts_n(), dt, ground, reaction_nm);
 }
 
 void Quad::reset(const QuadState& start) noexcept {

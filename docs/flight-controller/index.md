@@ -31,7 +31,7 @@ flowchart TD
 | Stage | What it does | Header |
 |---|---|---|
 | Stick shaping | Before the step, the caller limits roll, pitch and yaw, takes out a small dead zone at the centre and softens the middle (expo) | `rc.hpp` |
-| Gyro calibration | Averages the gyro for a second at start-up, sitting still, and takes that bias off every reading | `attitude.hpp` |
+| Gyro calibration | Averages the gyro over a second of sitting still at start-up, and takes that bias off every reading. Still means no knock, and the second's two halves agreeing. While the quad is disarmed, each later still second replaces the bias | `attitude.hpp` |
 | Gyro filter | A 60 Hz low-pass filter that takes motor vibration out of the gyro | `filter.hpp` |
 | Attitude estimate | Works out which way is up by blending the gyro (quick, but drifts) with the accelerometer (noisy, but knows where down is) | `attitude.hpp` |
 | Angle loop | Angle mode only: the sticks set a tilt, and the tilt error sets how fast to rotate | `angle.hpp` |
@@ -46,6 +46,8 @@ knows the state:
 
 - **Disarmed:** the estimate goes on (trusting the accelerometer more, as the quad sits still),
   but the loops and the mixer are skipped and all four motors get 0.
+- **Armed, before the throttle is first raised:** the rate loop is skipped and all four motors
+  get the idle ([Armed, on the ground](4-arming-and-failsafe.md#armed-on-the-ground)).
 - **Failsafe:** the sticks are swapped for "level, on the last throttle" in angle mode before
   the angle loop sees them.
 - **A bad sensor reading:** the rest of the step is skipped
@@ -71,9 +73,12 @@ The MODE switch picks one.
   wind up on the ground and flip the quad on take-off.
 - **When the motors run out of room, attitude beats throttle, and roll and pitch beat yaw.**
   Roll and pitch shrink together, so the quad still turns the way it was asked, only slower.
-- **Air mode is always on.** At zero throttle a correction still raises the motors on one side
-  above the idle, so the quad keeps control with the throttle down. Armed on the ground, a stick
-  held over in acro lifts one side.
+- **Once the throttle has been raised, air mode is on until the quad is disarmed.** At zero
+  throttle a correction still raises the motors on one side above the idle, so the quad keeps
+  control with the throttle down. Back on the ground and still armed, a stick held over in acro
+  lifts one side.
+- **Yaw is mostly the rotors' inertia,** not the props' drag, for anything quick, which is why
+  yaw has [no D term](3-settings.md#the-rate-loop).
 - **Armed, no motor stops.** Each gets at least the idle, so none has to start again from
   standstill in flight. The one exception is a step with a
   [bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading).

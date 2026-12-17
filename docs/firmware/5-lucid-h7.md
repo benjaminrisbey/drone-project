@@ -1,11 +1,12 @@
 # The Lucid H7: the plan
 
-The drone's flight controller is a TBS Lucid H7: an STM32H743 at 400 MHz, with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver, it answers
-the settings link over the board's own USB socket
-([step 9](#step-9-usb)) and measures its battery's voltage
-([step 7](#step-7-the-battery)). It has never armed there: it has no receiver yet (step 4).
-Its motors have turned only in the settings page's motor test, with the propellers off, in the
-bench checks (step 8), which aren't finished. Before it came a first program that blinks
+The drone's flight controller is a TBS Lucid H7: an STM32H743 at 400 MHz, with two IMUs. Our
+firmware runs on it, on the bench: it answers the settings link over the board's own USB socket
+([step 9](#step-9-usb)), measures its battery's voltage
+([step 7](#step-7-the-battery)) and reads the receiver ([step 4](#step-4-the-receiver)). It
+has armed there with the propellers off, and its motors turn at the idle
+([how that went](#armed-with-no-propellers)). It has never flown, and the bench checks
+(step 8) aren't finished. Before it came a first program that blinks
 the LEDs
 ([step 1](#step-1-build-and-blink)) and a self-test that checks each driver
 ([step 2](#step-2-the-self-test-over-usb)). This page is what we know about the board and the
@@ -42,7 +43,7 @@ battery ([step 7](#step-7-the-battery)).
 | 9 V supply | PC13 | **Must be driven high, or the VTX gets no power** |
 | IMU 1 | SPI1: PA5 SCK, PA6 MISO, PD7 MOSI; PC15 CS; PB2 data ready | |
 | IMU 2 | SPI4: PE12 SCK, PE13 MISO, PE14 MOSI; PE11 CS; PE15 data ready | Unused at first. Hold its CS high |
-| Receiver | USART6: PC6 TX, PC7 RX | The default in both firmwares. Check which pads ours is soldered to |
+| Receiver | USART6: PC6 TX, PC7 RX | The default in both firmwares, and where ours is soldered |
 | VTX | USART3: PD8 TX, PD9 RX | |
 | Motors 1, 2 | PB0, PB1 | TIM3 channels 3 and 4 |
 | Motors 3, 4 | PA0, PA1 | TIM5 channels 1 and 2 |
@@ -80,9 +81,10 @@ Each step ends with something to see. Propellers off throughout.
    three checks pass on the board ([what they found](#step-3-spi-and-the-imus)), and the
    chips' directions are [measured](#which-way-round-the-imus-sit).
 4. **The receiver** on its port. *Done when* the settings page shows the radio's channels.
-   **Put off,** 17 December 2026: the receiver isn't wired to the board yet. Only arming waits
-   for it, and so step 8's last check. It needs the settings page, so it comes after step 9
-   whenever it is done.
+   Put off until the receiver was wired, and done after step 9, since it shows on the settings
+   link. **Done,** 17 December 2026: the receiver is on USART6, and every stick and both
+   switches reach the firmware over their whole travel
+   ([what it showed](#step-4-the-receiver)).
 5. **Motors,** the rest of `motors.cpp`: two timers, two DMA bursts, and `stop_now()` for both.
    *Done when* the self-test's DShot and stop checks pass with no frame wrong. **Done,** 17 December 2026: the six
    checks pass on the board, in the debug build and the release build
@@ -111,8 +113,9 @@ Each step ends with something to see. Propellers off throughout.
    and 3 were reversed from the settings page ([how](#reversing-a-motor)): both turn
    anticlockwise now, and still did after the power had been off and on, and 1 and 4 turn
    clockwise as before. So every motor is in its place and turns the way the firmware
-   expects. Not done: the controller's push against a tilt, which needs it armed and so the
-   receiver (step 4).
+   expects. **Armed for the first time,** the same day, the motors ran away
+   ([why](#armed-with-no-propellers)). The controller was changed for it, and with the change
+   on the drone they turn slowly when armed. Not done: the controller's push against a tilt.
 9. **USB** for the settings link. Planned last, as the biggest driver. **Moved up to follow
    step 6:** steps 7, 8 and 4 all show their results on the settings page, which reaches this
    board over USB. *Done when* the settings page shows the board's settings. **Done,**
@@ -351,6 +354,27 @@ and IMU 2's -X, -Y, Z. What says the measurement is sound:
 The maps are for the board as it is mounted in our drone: turn it in the frame and they change.
 Not measured here: the gyro's signs. Its axes are the accelerometer's, by the chip's data
 sheet, so the same map should serve. It does: [watched in step 8](#the-gyro-by-hand).
+
+## Step 4: the receiver
+
+A RadioMaster RP3 (ExpressLRS), soldered to USART6, sending
+[CRSF](../protocols/1-crsf.md) at 420,000 baud. The driver and the parser were already
+[proven with this receiver](../protocols/index.md#how-far-its-been-checked) on the bench, and
+needed no change. Checked in the drone on 17 December 2026 with `scripts/bench/rc_check.py`,
+which reads the live data and ticks off each control once it has been seen at both ends:
+
+- **The receiver runs from USB power alone,** so this needs no battery.
+- **With the radio off the firmware says so:** no channels, and "won't arm: no radio link".
+- **Every control arrived, over its whole travel:** roll 995 to 2011, pitch, throttle and yaw
+  989 to 2011, ARM at 1000 and 2000, and MODE at 1000, 1503 and 2000. They are on channels 1
+  to 6 in that order, roll, pitch, throttle, yaw, ARM, MODE, which is what the firmware expects.
+- **Switching the radio off took the link down, and on brought it back,** 13 s later, with no
+  step missed.
+- **It arms.** With the link up, the throttle down and ARM switched on, the firmware armed and
+  the motors turned. [How they turned](#armed-with-no-propellers) is in step 8.
+
+Not done on the drone: failsafe with the motors turning. Switching the radio off while armed
+has only been checked on the PC.
 
 ## Step 5: the motors
 
@@ -771,13 +795,43 @@ the attitude:
   the two figures in that row are one measurement. Its sign follows from the other two, since
   the map is a turn and not a mirror image. Asked for a clockwise turn, seen from above, the
   drone read positive.
-- **At rest the gyro doesn't read zero:** -0.29, +0.17 and -0.05 deg/s, averaged over the
-  255 s before, in which the drone wasn't touched (three to seven minutes after it was
-  plugged in). Roll and pitch didn't move for that, because the accelerometer holds them. Yaw
-  has nothing to hold it, and drifted 3.0 deg a minute. Not explained. The start-up
-  calibration averages the gyro over one second and starts again only for a reading 8 deg/s
-  from its average, so a hand still on the drone as the cable went in would pass; or the
-  chip's offset may move as it warms.
+- **At rest the gyro didn't read zero, so yaw crept:** -0.29, +0.17 and -0.05 deg/s, averaged
+  over the 255 s before, in which the drone wasn't touched (three to seven minutes after it
+  was plugged in). Roll and pitch didn't move for that, because the accelerometer holds them.
+  Yaw has nothing to hold it, and crept 3.0 deg a minute. How far out the gyro was went with
+  how the board had been powered up: restarted by a flash with nobody touching it, 0.0, -0.1
+  and 0.0 deg/s; after the USB cable was pushed in, +0.30, +0.24 and +0.31, and another time
+  +0.02, -0.07 and +0.38, with yaw creeping 22 deg a minute; after the battery was, -0.20,
+  -0.24 and -1.21, and yaw crept 30 deg in 25 s.
+- **The start-up calibration had taken a second with a hand still on the plug.** It averaged
+  the gyro for a second and started again only for a reading 8 deg/s from its average, so it
+  took the first second in which the drone wasn't being knocked. A plug going in turns the
+  drone more gently than that, and the average kept the turn until the next power-up. It
+  wasn't the chip warming: after the battery went in, the 1.21 was there at 25 s and the
+  same at 140 s. **Changed:** the second is taken as two halves, which have to agree within
+  0.1 deg/s ([`calibration.steady_dps`](../flight-controller/3-settings.md#sensing)), so the
+  calibration waits until the drone is still.
+- **With that on the drone, the USB cable pushed in by hand leaves the gyro at zero.** The
+  same day: the calibration waited until 2.2 s after power-up, with the gyro reading up to
+  1.3 deg/s as the hand let go, where it used to finish in the first second. Then at rest,
+  over 20 s, the gyro read 0.00, -0.01 and 0.00 deg/s and yaw crept 0.3 deg a minute, where
+  it had crept 22.
+- **The battery pushed in still left a tenth of a degree a second:** +0.10, +0.04 and +0.11,
+  with yaw creeping 7.5 deg a minute, where it had been 1.21 and 72. That is the size of the
+  0.1 deg/s the halves may differ by. What was in that second isn't known, since USB goes in
+  after the battery: the gentle end of the push, or the ESC's start-up tones shaking the
+  frame.
+- **The gyro's own bias moves as the board warms.** On that power-up, untouched, it read
+  +0.10, +0.04 and +0.11 deg/s 20 to 40 s after the battery went in, and +0.04, +0.08 and
+  +0.20 five minutes later, with yaw creeping 12 deg a minute. So no one calibration at
+  power-up stays right. **Changed for both:** the calibration goes on whenever the drone is
+  disarmed, and each still second replaces the bias. Armed or in failsafe the bias is kept
+  as it is.
+- **With that on the drone, the battery pushed in leaves the gyro at zero too.** The same
+  day: the first calibration finished 5.6 s after power-up, once the USB cable was in as
+  well and the hands were off. Then at rest, over 20 s, the gyro read 0.00, 0.00 and
+  0.00 deg/s and yaw didn't move. Five minutes later, on the same power-up, it read the
+  same, and yaw had moved 0.1 deg in all.
 - **Flat on the desk it reads roll 3.9 and pitch -2.2 deg.** The desk, the drone's feet or
   how the board sits in the frame: not looked into. No setting trims it.
 - **No step missed** in the 99 s.
@@ -785,7 +839,8 @@ the attitude:
 Not done:
 
 - **The controller's push against a tilt.** Disarmed, it aims for no rate and sends the
-  motors nothing, so there is nothing to see. It needs the drone armed, and so the receiver.
+  motors nothing, so there is nothing to see. It needs the drone armed, with the throttle
+  raised once ([why](../flight-controller/4-arming-and-failsafe.md#armed-on-the-ground)).
 
 ### The motors, one at a time
 
@@ -871,6 +926,66 @@ Then on the drone, the same day: propellers off, the battery in and then the USB
 
 Not noted: whether either motor needed a second press, so whether 2 s of "stop" was long
 enough at the first, and whether the ESC played a tone as it stored the setting.
+
+### Armed, with no propellers
+
+Armed for the first time on 17 December 2026: propellers off, the drone on a desk, the
+throttle down. The motors should have turned at the idle, 5.5 %. **All four ran away at
+once,** loud enough to shake the frame, until ARM was switched off about half a second later.
+
+What was measured afterwards, disarmed, with the motor test running all four at 5.5, 10 and
+15 % for three seconds each and the live data read 220 times a second:
+
+| All four at | The gyro's reading moved by | What the rate loop, as it was, would add for that |
+|---|---|---|
+| 5.5 % | 0.2 deg/s | About 1 % |
+| 10 % | 0.4 deg/s | 1 to 3 % |
+| 15 % | 0.5 to 0.7 deg/s in roll and pitch, 1.5 in yaw | 1.5 % in roll and pitch, 8 % in yaw |
+
+- **The motors and the ESC are fine.** Each step gave a steady note, and the commands the
+  firmware kept were the ones asked for.
+- **Shake reaching the gyro isn't enough to cause it.** At the idle it would add 1 %.
+- **Armed, the sound was of another kind.** In a phone's recording it was 12 dB louder than
+  all four at 15 %, and a roar with no steady note in it, where each steady speed gave clean
+  notes. Motors pushed up and down many times a second sound like that.
+- **The likely cause is the yaw loop, answered by the rotors' own inertia.** With no
+  propellers a motor can't push the frame about roll or pitch, but speeding a rotor up still
+  twists the frame the other way. The yaw loop read each twist and corrected it, and with a D
+  term and a high P its corrections fed themselves. Air mode then lifts every motor, since a
+  correction can only add to the idle.
+- **A model of the frame on the desk does the same,** run against the controller's own code:
+  the motors swing between the idle and full within a tenth of a second of arming, at 40 to
+  50 % on average, once the frame turns more than 75 to 550 deg/s for each unit of yaw demand
+  (the range is how quick the bare rotors and the ESC might be). Sums for our bare rotors on
+  this frame give 400 to 1000. With the recorded shake and no twist, the model's motors stay
+  at 6 %.
+- **Not measured on the drone:** what the armed motors were sent. A tool on the settings link
+  stops the firmware arming, so nothing recorded it; and the frame's real twist per unit of
+  demand is a sum, not a reading. The motor test could measure it, disarmed, by stepping two
+  motors up and two down.
+
+What changed for it:
+
+- **Armed, the motors only idle until the throttle is first raised**
+  ([Armed, on the ground](../flight-controller/4-arming-and-failsafe.md#armed-on-the-ground)),
+  so arming on a bench or on the ground can't start this, whatever the gains.
+- **Yaw has no D term and less P**
+  ([the rate loop](../flight-controller/3-settings.md#the-rate-loop)). The first gains came
+  from a simulator with no rotor inertia and no delay. Given both, it shows them oscillating
+  in a hover too.
+- **The simulator has the rotors' inertia** ([the motors](../simulator/1-the-quad.md#the-motors)).
+
+**On the drone the same day,** sent with `scripts/flash-dfu.sh` and read back the same:
+
+- **Armed with the throttle down, the motors turn slowly,** where they had run away. That is
+  by eye and ear: nothing on the settings link can record it, for the reason above.
+- **The board uses the new yaw gains.** Nothing saved on it overrides them.
+- **One motor's wire had come off its ESC pad.** It was soldered back on, and all four turn.
+
+Not checked yet: the throttle raised with no propellers. The yaw loop is then still answered
+only by the rotors. The model keeps the motors within 1 % of the idle in four cases of five,
+and runs them away in the fifth (the quickest rotors, the commands 4 ms late, the strongest
+twist). So on the bench, raise the throttle a little at a time with a finger on ARM.
 
 ## Step 9: USB
 
@@ -1047,7 +1162,8 @@ to us, and firmware given to anyone else needs a pair of its own.
 
 ## To check on the board
 
-- **Which serial port the receiver is on.** Not written down when the drone was built.
+- ~~**Which serial port the receiver is on.** Not written down when the drone was built.~~
+  [USART6](#step-4-the-receiver): its channels arrive there.
 - ~~**How the IMU is turned,** in the drone as built: which of the chip's axes points forward,
   right and down.~~ [Measured](#which-way-round-the-imus-sit) for both IMUs, from gravity.
 - ~~**The gyro's signs.** They follow from the accelerometer's by the chip's data sheet, and
