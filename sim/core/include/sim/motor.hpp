@@ -14,6 +14,12 @@
 // a straight line with that inflow u, to nothing at V0 (prop_zero_thrust_speed_mps):
 //   thrust = max_thrust * speed * (speed - u / V0)
 // That stops a punch-out climbing ever faster: at full throttle the quad tops out near 40 m/s.
+//
+// A rotor has inertia, so changing its speed takes a torque about its shaft, and the body gets the
+// same torque the other way:
+//   yaw torque = -spin * rotor_inertia * d(rotor speed)/dt     spin +1 clockwise, -1 anticlockwise
+// A yaw demand speeds two rotors up and slows the other two, so all four turn the body the same
+// way, the way the props' drag then holds it.
 
 #include "sim/quad.hpp"
 
@@ -59,8 +65,8 @@ public:
     Quad() = default;
     explicit Quad(const QuadParams& params) noexcept;
 
-    // Steps the motors, then the body with their thrusts, by dt seconds on `ground`. Returns the
-    // touchdown if it would have crashed a real quad.
+    // Steps the motors, then the body with their thrusts and the reaction to their changes of
+    // speed, by dt seconds on `ground`. Returns the touchdown if it would have crashed a real quad.
     std::optional<HardHit> step(const fc::MotorOutputs& commands, float dt,
                                 const Ground& ground = {}) noexcept;
 

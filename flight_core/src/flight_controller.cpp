@@ -59,6 +59,13 @@ void FlightController::update_arming(const RcInput& rc, float dt) noexcept {
     if (rc.link_ok) {
         last_good_throttle_ = rc.throttle;
     }
+    // Raised from the first time the throttle leaves the bottom, armed, until the next disarm.
+    // In failsafe the sticks aren't trusted, so it stays as it was.
+    if (state_.arm_state == ArmState::Disarmed) {
+        state_.throttle_raised = false;
+    } else if (state_.arm_state == ArmState::Armed && rc.throttle >= cfg_.arming.throttle_low) {
+        state_.throttle_raised = true;
+    }
 }
 
 // The estimate runs from calibration on, so it has settled before take-off. Sitting still with
@@ -92,6 +99,18 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
             ? angle_rate_setpoint_dps(state_.command, to_euler(state_.attitude), cfg_.angle)
             : rate_setpoint_dps(rc, cfg_.rates.max_rate_dps);
     const float throttle = state_.command.throttle;
+    if (!state_.throttle_raised) {
+        // Still on the ground: every motor at the idle (or the throttle, if that is higher),
+        // whatever the gyro reads, and the rate loop kept fresh for the take-off.
+        rates_.reset();
+        state_.pid = {};
+        state_.motors = mix({.throttle = throttle,
+                             .roll = 0.0F,
+                             .pitch = 0.0F,
+                             .yaw = 0.0F,
+                             .idle = cfg_.motor_idle});
+        return;
+    }
     const Vec3 demand = rates_.update(state_.rate_setpoint_dps, state_.gyro_dps, throttle, dt);
     state_.pid = rates_.terms();
     state_.motors = mix({.throttle = throttle,

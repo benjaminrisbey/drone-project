@@ -27,11 +27,14 @@ can run inside the firmware's control loop.
 - **`fc::MotorOutputs`:** four commands from 0 to 1, in [motor order](1-conventions.md#motors).
   All four are 0 unless armed, and while armed none is below `motor_idle`, except in a step
   with a [bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading), which gets 0.
+  Armed, all four sit at `motor_idle` until the
+  [throttle is first raised](4-arming-and-failsafe.md#armed-on-the-ground).
 - **`controller.state()`:** what the step saw and decided, for a display, telemetry or a log:
 
 | Field | What it holds |
 |---|---|
 | `arm_state`, `arm_block` | Disarmed, armed or failsafe, and [what's stopping it arming](4-arming-and-failsafe.md#arming) |
+| `throttle_raised` | The throttle has been raised since arming, so the loops are correcting |
 | `failsafe_s` | Seconds in failsafe so far |
 | `mode` | The mode flown: failsafe always flies angle mode |
 | `calibrated`, `gyro_bias_dps` | Whether the start-up calibration is done, and the bias it measured |

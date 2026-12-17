@@ -21,15 +21,33 @@ them from the idle to full; past that, [the mixer](index.md#worth-knowing) scale
 
 | Setting | Roll and pitch | Yaw | What it does |
 |---|---|---|---|
-| `kp` | 0.0050 | 0.0100 | P: correction per °/s of error |
-| `ki` | 0.0030 | 0.0030 | I: correction per °/s of error, for each second it lasts |
-| `kd` | 0.000060 | 0.000150 | D: correction per °/s² of change in the gyro reading |
+| `kp` | 0.0050 | 0.0030 | P: correction per °/s of error |
+| `ki` | 0.0030 | 0.0070 | I: correction per °/s of error, for each second it lasts |
+| `kd` | 0.000060 | 0 | D: correction per °/s² of change in the gyro reading |
 | `i_limit` | 0.15 | 0.15 | The most the I term can reach |
 | `output_limit` | 1.0 | 1.0 | The most the three terms together can ask for. 0 means no limit |
 | `d_cutoff_hz` | 50 Hz | 50 Hz | Low-pass filter on the D term, set up from each step's real `dt`. 0 turns it off |
 
-Yaw's gains are higher because the props' drag turns the quad far more weakly than their thrust
-rolls and pitches it. Below `rates.i_throttle_min`, 0.05, the I terms hold still.
+Below `rates.i_throttle_min`, 0.05, the I terms hold still.
+
+**Yaw has no D and less P.** Most of a quad's quick yaw is the rotors' own inertia: speeding a
+rotor up turns the body the other way at once
+([the simulated quad](../simulator/1-the-quad.md#the-motors)). So a yaw correction is answered
+straight away, and a D term, or much more P, sets yaw oscillating as soon as the commands reach
+the rotors a few milliseconds late, as on a real quad they do. Betaflight's default has no D on
+yaw either.
+
+- **The first yaw gains** (P 0.0100, D 0.000150) were tuned on a simulator with neither the
+  rotors' inertia nor any delay. With both, 2 ms was enough: yaw swung at 20° a second in a
+  hover. On the bench with no propellers they
+  [ran the motors away](../firmware/5-lucid-h7.md#armed-with-no-propellers).
+- **These hold** with the commands 3 ms late, and with the rotors' inertia doubled, the motors
+  twice as quick and 4 ms: a test for each in `sim/tests/test_acro_loop.cpp`.
+- **Yaw is the slow axis for it.** A step gets three quarters of the way in 20 ms and takes the
+  I term to finish, a few percent over for the first second.
+- **Roll and pitch have less to spare than yaw now.** In the simulator they hold with the
+  commands up to 4 ms late, overshooting more the later they come, and not at 6 ms. Not yet
+  flown on the real quad.
 
 `angle.max_rate_dps` limits roll and pitch only: in angle mode, yaw still turns at up to
 `rates.max_rate_dps`.
@@ -54,7 +72,7 @@ rolls and pitches it. Below `rates.i_throttle_min`, 0.05, the I terms hold still
 
 | Setting | Default | What it does |
 |---|---|---|
-| `arming.throttle_low` | 0.05 | Arming needs the throttle below this |
+| `arming.throttle_low` | 0.05 | Arming needs the throttle below this. Once armed, the loops [wait](4-arming-and-failsafe.md#armed-on-the-ground) for it to reach this |
 | `arming.failsafe_hold_s` | 1.0 s | How long [failsafe](4-arming-and-failsafe.md#failsafe) flies level before stopping the motors |
 
 ## Motors
@@ -68,4 +86,6 @@ rolls and pitches it. Below `rates.i_throttle_min`, 0.05, the I terms hold still
 - **In flight:** `set_config()` takes new `rates`, `angle`, `gyro_cutoff_hz` and `motor_idle`.
   Everything else is fixed when the controller is made.
 - **Tuning the rate loop:** P first, then D, then I, flying the simulator after each change. The
-  step-response test in `sim/tests/test_acro_loop.cpp` must still pass.
+  step-response test in `sim/tests/test_acro_loop.cpp` must still pass, and so must its tests
+  with the commands arriving late: the simulator alone has no delay, so it lets through gains a
+  real quad can't hold.

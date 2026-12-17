@@ -8,11 +8,15 @@
 
 #include "acro_step.hpp"
 #include "flight_helpers.hpp"
+#include <sim/fc_link.hpp>
+#include <sim/motor.hpp>
+#include <sim/quad.hpp>
 #include <sim/radio.hpp>
 #include <sim/simulation.hpp>
 
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -62,16 +66,121 @@ bool save_for_unreal(const std::vector<flight_test::Number>& numbers) {
     return !error;
 }
 
+// The simulation's own controller with its motor commands arriving some steps late. The
+// simulator has no delay but the rotors' lag; a real quad's loops also wait a few milliseconds
+// for the gyro's own filter and for the ESC.
+class LateLink final : public sim::FcLink {
+public:
+    LateLink(fc::FlightController& controller, int late_steps)
+        : controller_(controller), waiting_(static_cast<std::size_t>(late_steps)) {}
+
+    fc::MotorOutputs update(const fc::ImuSample& imu, const fc::RcInput& rc, float dt) override {
+        waiting_.push_back(controller_.update(imu, rc, dt));
+        const fc::MotorOutputs out = waiting_.front();
+        waiting_.pop_front();
+        return out;
+    }
+    [[nodiscard]] const fc::State& state() const override {
+        return controller_.state();
+    }
+    [[nodiscard]] const fc::Config& config() const override {
+        return controller_.config();
+    }
+    void set_config(const fc::Config& cfg) override {
+        controller_.set_config(cfg);
+    }
+
+private:
+    fc::FlightController& controller_;
+    std::deque<fc::MotorOutputs> waiting_; // the commands still on their way, oldest first
+};
+
+// A second of hovering in acro with the sticks centred: how far the true yaw rate wanders and how
+// busy the yaw demand is (both rms).
+struct YawInHover {
+    double rate_dps{};
+    double demand{};
+};
+
+// Flies `params` to a hover with the commands late_steps late, as flight_test::take_off does, and
+// measures a second of it. roll_pitch_gain scales roll's and pitch's P and D.
+YawInHover yaw_in_hover(const sim::QuadParams& params, int late_steps,
+                        float roll_pitch_gain = 1.0F) {
+    sim::SimState s;
+    s.quad = sim::Quad(params);
+    fc::Config cfg = s.controller.config();
+    cfg.rates.roll.kp *= roll_pitch_gain;
+    cfg.rates.roll.kd *= roll_pitch_gain;
+    cfg.rates.pitch.kp *= roll_pitch_gain;
+    cfg.rates.pitch.kd *= roll_pitch_gain;
+    s.controller.set_config(cfg);
+    LateLink link(s.controller, late_steps);
+    const auto fly = [&](const fc::RcInput& rc, int steps) {
+        for (int i = 0; i < steps; ++i) {
+            sim::step(s, link, rc, flight_test::kDt);
+        }
+    };
+    fc::RcInput rc = idle();
+    fly(rc, 1500);
+    rc.arm_switch = true;
+    fly(rc, 10);
+    s.quad.state().position_m.z = -20.0F;
+    s.quad.state().on_ground = false;
+    rc.throttle = sim::hover_command(params);
+    fly(rc, 500);
+
+    double rate_squares = 0.0;
+    double demand_squares = 0.0;
+    constexpr int kSteps = 1000;
+    for (int i = 0; i < kSteps; ++i) {
+        sim::step(s, link, rc, flight_test::kDt);
+        const auto rate = static_cast<double>(fc::rad_to_deg(s.quad.state().rate_rps.z));
+        const auto demand = static_cast<double>(s.controller.state().pid[2].output);
+        rate_squares += rate * rate;
+        demand_squares += demand * demand;
+    }
+    return {.rate_dps = std::sqrt(rate_squares / kSteps),
+            .demand = std::sqrt(demand_squares / kSteps)};
+}
+
 } // namespace
 
-TEST_CASE("acro: a 200 dps rate step overshoots at most 15 % and settles within 100 ms", "[acro]") {
+TEST_CASE("acro: a 200 dps rate step overshoots at most 15 % and settles within 100 ms, yaw "
+          "within 150 ms",
+          "[acro]") {
     const int axis = GENERATE(0, 1, 2);
     const float target_dps = GENERATE(200.0F, -200.0F);
     const StepResponse r = step_response(axis, target_dps);
     INFO("axis " << axis << ", step " << target_dps << " dps: overshoot " << r.overshoot * 100.0F
                  << " %, settled after " << r.settle_s * 1000.0F << " ms");
     CHECK(r.overshoot <= 0.15F);
-    CHECK(r.settle_s <= 0.100F);
+    // Yaw gets three quarters of the way in 20 ms, on the rotors' inertia, then waits for the I
+    // term and the props' weak drag to finish.
+    CHECK(r.settle_s <= (axis == 2 ? 0.150F : 0.100F));
+}
+
+TEST_CASE("acro: yaw holds steady in a hover when the commands reach the rotors late", "[acro]") {
+    // What the first yaw gains failed, tuned as they were on a simulator with no rotor inertia
+    // and no delay: a D term and three times the P. Late by 2 ms, yaw then swung at 20 dps with
+    // the demand over half the motors' whole range (and on the bench with no propellers, the
+    // motors ran away as soon as the quad was armed).
+    SECTION("our quad, 3 ms late") {
+        const YawInHover yaw = yaw_in_hover(sim::QuadParams{}, 3);
+        INFO("yaw rate " << yaw.rate_dps << " dps rms, demand " << yaw.demand << " rms");
+        CHECK(yaw.rate_dps < 2.0);
+        CHECK(yaw.demand < 0.02);
+    }
+    SECTION("rotors with twice the inertia, twice as quick, 4 ms late") {
+        // Our numbers for the rotors are sums on paper, so yaw has to hold well past them. Roll and
+        // pitch are turned down for this: they'd need less gain themselves on motors that quick.
+        sim::QuadParams p;
+        p.rotor_inertia_kgm2 *= 2.0F;
+        p.motor_tau_s /= 2.0F;
+        const YawInHover yaw = yaw_in_hover(p, 4, 0.3F);
+        INFO("yaw rate " << yaw.rate_dps << " dps rms, demand " << yaw.demand << " rms");
+        CHECK(yaw.rate_dps < 4.0);
+        CHECK(yaw.demand < 0.02);
+    }
 }
 
 TEST_CASE("acro: the step responses fly exactly the same every time", "[acro]") {
@@ -174,21 +283,45 @@ TEST_CASE("acro: with ARM off nothing spins, whatever the sticks", "[acro]") {
     CHECK(s.quad.state().on_ground);
 }
 
-TEST_CASE("acro: the I terms don't wind up while the quad sits on the ground at low throttle",
+TEST_CASE("acro: armed on the ground, the motors only idle until the throttle is raised",
           "[acro]") {
     sim::SimState s;
     fc::RcInput rc = idle();
     run(s, rc, 1.5F);
     rc.arm_switch = true;
+    // Full roll and yaw stick, the throttle down: nothing answers them, and nothing winds up.
+    rc.roll = 1.0F;
+    rc.yaw = 1.0F;
+    for (int i = 0; i < 2000; ++i) {
+        sim::step(s, rc, flight_test::kDt);
+        for (const float m : s.controller.state().motors.m) {
+            REQUIRE(m == fc::Config{}.motor_idle);
+        }
+    }
+    CHECK_FALSE(s.controller.state().throttle_raised);
+    CHECK(s.controller.state().pid[0].i == 0.0F);
+    CHECK(s.quad.state().on_ground);
+}
+
+TEST_CASE("acro: back on the ground at low throttle, the I terms hold still", "[acro]") {
+    sim::SimState s;
+    fc::RcInput rc = idle();
+    run(s, rc, 1.5F);
+    rc.arm_switch = true;
     run(s, rc, 0.01F);
+    // The throttle raised for a moment, not enough to lift off: from here the loops correct.
+    rc.throttle = 0.1F;
+    run(s, rc, 0.05F);
+    REQUIRE(s.controller.state().throttle_raised);
     rc.throttle = 0.02F;
+    sim::step(s, rc, flight_test::kDt);
+    const float held = s.controller.state().pid[0].i;
     // A small stick: the quad can't roll on the ground, so the rate error stays put (34 dps here),
     // and without the throttle floor (i_throttle_min) the I term would reach its limit in 1.5 s.
-    // (A big stick would lift one side: even at zero throttle the mixer's air mode spins up the
-    // motors that roll it.)
+    // (A big stick would lift one side: the mixer's air mode spins up the motors that roll it.)
     rc.roll = 0.05F;
     run(s, rc, 2.0F);
-    CHECK(s.controller.state().pid[0].i == 0.0F);
+    CHECK(s.controller.state().pid[0].i == held);
     CHECK(s.quad.state().on_ground);
 }
 

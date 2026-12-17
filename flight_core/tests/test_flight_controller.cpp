@@ -68,6 +68,24 @@ bool stopped(const fc::MotorOutputs& out) {
     return out.m == std::array<float, 4>{};
 }
 
+bool all_at(const fc::MotorOutputs& out, float command) {
+    return out.m == std::array<float, 4>{command, command, command, command};
+}
+
+// A reading the loops would answer hard: tilted, and turning about every axis.
+fc::ImuSample disturbed() {
+    fc::ImuSample s = still(20.0F, -10.0F);
+    s.gyro_dps = {.x = 100.0F, .y = -80.0F, .z = 60.0F};
+    return s;
+}
+
+// A level reading, rolling right at 100 degrees a second.
+fc::ImuSample rolling_right() {
+    fc::ImuSample s = still();
+    s.gyro_dps.x = 100.0F;
+    return s;
+}
+
 double roll_deg(const fc::FlightController& ctrl) {
     return static_cast<double>(fc::rad_to_deg(fc::to_euler(ctrl.state().attitude).roll_rad));
 }
@@ -449,6 +467,131 @@ TEST_CASE("flight controller: set_config takes only the tuning; config() says wh
     CHECK(ctrl.config().arming.failsafe_hold_s == fc::ArmingConfig{}.failsafe_hold_s);
     run(ctrl, still(), sticks(false), 10);
     CHECK_FALSE(ctrl.state().calibrated); // still the full calibration
+}
+
+// ---------------------------------------------------------------------------
+// On the ground: nothing is corrected until the throttle is first raised
+// ---------------------------------------------------------------------------
+
+TEST_CASE("flight controller: armed with the throttle down, the motors stay at the idle whatever "
+          "the gyro and the sticks say",
+          "[flight_controller]") {
+    // On the bench with no propellers, correcting here ran the motors away: the yaw loop was
+    // answered only by the rotors' own inertia (docs/firmware/5-lucid-h7.md, step 8).
+    const fc::Mode mode = GENERATE(fc::Mode::Acro, fc::Mode::Angle);
+    fc::FlightController ctrl = armed(mode);
+    fc::RcInput rc = sticks(true, mode);
+    rc.roll = 1.0F;
+    rc.yaw = -1.0F;
+    rc.throttle = 0.04F; // still below arming.throttle_low
+    for (int i = 0; i < 500; ++i) {
+        REQUIRE(all_at(ctrl.update(disturbed(), rc, kDt), fc::Config{}.motor_idle));
+    }
+    CHECK_FALSE(ctrl.state().throttle_raised);
+    for (const fc::PidTerms& t : ctrl.state().pid) {
+        CHECK(t.i == 0.0F);
+        CHECK(t.output == 0.0F);
+    }
+}
+
+TEST_CASE("flight controller: raising the throttle starts the corrections, and they go on with it "
+          "back down",
+          "[flight_controller]") {
+    const float idle = fc::Config{}.motor_idle;
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    REQUIRE(all_at(ctrl.update(rolling_right(), rc, kDt), idle));
+
+    rc.throttle = fc::ArmingConfig{}.throttle_low; // exactly at it counts
+    ctrl.update(rolling_right(), rc, kDt);
+    CHECK(ctrl.state().throttle_raised);
+
+    // Air mode, from here to the next disarm: rolling right with no throttle, the right motors
+    // (1 and 2) go above the idle to stop it.
+    rc.throttle = 0.0F;
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    CHECK(ctrl.state().throttle_raised);
+    CHECK(out.m[0] > idle + 0.1F);
+    CHECK(out.m[1] > idle + 0.1F);
+    CHECK_THAT(out.m[2], WithinAbs(static_cast<double>(idle), 1e-6));
+    CHECK_THAT(out.m[3], WithinAbs(static_cast<double>(idle), 1e-6));
+}
+
+TEST_CASE("flight controller: how far the throttle must be raised comes from the config",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.arming.throttle_low = 0.2F;
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.15F; // above the idle, so the motors follow it, uncorrected
+    CHECK(all_at(ctrl.update(rolling_right(), rc, kDt), 0.15F));
+    CHECK_FALSE(ctrl.state().throttle_raised);
+    rc.throttle = 0.2F;
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    CHECK(ctrl.state().throttle_raised);
+    CHECK(out.m[0] > out.m[2]);
+}
+
+TEST_CASE("flight controller: disarming forgets that the throttle was raised",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.3F;
+    ctrl.update(still(), rc, kDt);
+    REQUIRE(ctrl.state().throttle_raised);
+
+    // ARM off, with the throttle still up: disarmed, a high throttle raises nothing.
+    rc.arm_switch = false;
+    ctrl.update(still(), rc, kDt);
+    CHECK_FALSE(ctrl.state().throttle_raised);
+
+    ctrl.update(still(), sticks(false), kDt);
+    ctrl.update(still(), sticks(true), kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    CHECK_FALSE(ctrl.state().throttle_raised);
+    CHECK(all_at(ctrl.update(rolling_right(), sticks(true), kDt), fc::Config{}.motor_idle));
+}
+
+TEST_CASE("flight controller: a lost link before the throttle was raised leaves the motors at the "
+          "idle",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    ctrl.update(still(), rc, kDt);
+    rc.link_ok = false;
+    rc.throttle = 1.0F; // stale: a throttle the receiver last said doesn't raise anything
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(all_at(ctrl.update(disturbed(), rc, kDt), fc::Config{}.motor_idle));
+    }
+    CHECK(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    CHECK_FALSE(ctrl.state().throttle_raised);
+}
+
+TEST_CASE("flight controller: a lost link after the throttle was raised still corrects",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.4F;
+    ctrl.update(still(), rc, kDt);
+    rc.link_ok = false;
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    CHECK(ctrl.state().throttle_raised);
+    CHECK(out.m[0] > out.m[2]);
+    CHECK(out.m[1] > out.m[3]);
+}
+
+TEST_CASE("flight controller: a bad sample doesn't forget that the throttle was raised",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed();
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.3F;
+    ctrl.update(still(), rc, kDt);
+    rc.throttle = 0.0F;
+    REQUIRE(stopped(ctrl.update(with_value(0, kNaN), rc, kDt)));
+    CHECK(ctrl.state().throttle_raised);
+    const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
+    CHECK(out.m[0] > out.m[2]);
 }
 
 // ---------------------------------------------------------------------------

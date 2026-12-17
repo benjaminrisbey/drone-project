@@ -124,8 +124,9 @@ TEST_CASE("angle mode: the yaw stick still sets a rotation rate", "[angle mode]"
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.yaw = 0.5F;
     flight_test::run(s, rc, 0.5F);
+    // Within 5 %: for the first second yaw's I term carries the rate a few percent past.
     const double expected = 0.5 * static_cast<double>(fc::RateConfig{}.max_rate_dps.z);
-    CHECK_THAT(fc::rad_to_deg(s.quad.state().rate_rps.z), WithinAbs(expected, 10.0));
+    CHECK_THAT(fc::rad_to_deg(s.quad.state().rate_rps.z), WithinAbs(expected, 0.05 * expected));
     CHECK(tilt_deg(s) < 3.0F);
 }
 

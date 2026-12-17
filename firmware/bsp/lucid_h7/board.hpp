@@ -10,7 +10,7 @@
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high
 //   9 V supply for the VTX     PC13: on when the pin is high (our Walksnail VTX runs from it)
-//   Receiver (RP3), USART6     PC6 TX, PC7 RX: both firmwares' default port, to be confirmed
+//   Receiver (RP3), USART6     PC6 TX, PC7 RX: both firmwares' default port, and where ours is
 //   VTX (MSP DisplayPort)      USART3: PD8 TX, PD9 RX
 //   IMU 1 (ICM-42688-P), SPI1  PA5 SCK, PA6 MISO, PD7 MOSI, PC15 CS, PB2 data ready
 //   IMU 2 (ICM-42688-P), SPI4  PE12 SCK, PE13 MISO, PE14 MOSI, PE11 CS, PE15 data ready

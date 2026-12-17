@@ -39,6 +39,23 @@ Once armed, every motor turns at least at the idle, `motor_idle` in the
 [settings](3-settings.md#motors), even with the throttle down, as on Betaflight. So an armed quad
 is never silent, and no motor ever has to start again from standstill in flight.
 
+## Armed, on the ground
+
+Until the throttle is first raised to 5 %, the idle is all the motors get: the same command on
+all four, whatever the gyro reads and whatever the other sticks say. `state().throttle_raised`
+says which side of that the quad is on.
+
+- **Why:** a quad standing on the ground can't answer a correction, so correcting there only
+  winds the motors up. With no propellers it is worse: the yaw loop is answered by the rotors'
+  own inertia alone, which once
+  [ran the motors away](../firmware/5-lucid-h7.md#armed-with-no-propellers) on the bench.
+- **From the first time the throttle reaches 5 %, the loops correct,** and go on correcting
+  with the throttle back down, to nothing, until the quad is disarmed
+  ([air mode](index.md#worth-knowing)). So after landing, disarm.
+- **The 5 % is `arming.throttle_low`,** the same line the throttle must be under to arm.
+- **Disarming starts it again:** the next time it is armed, the motors idle until the throttle
+  is raised.
+
 ## Disarming
 
 Switching ARM off stops the motors at once, at any throttle. While disarmed all four motor
@@ -53,6 +70,9 @@ When the radio link is lost while armed:
 2. If the link comes back within 1 s with ARM still on, the pilot has control again.
 3. If not, the motors stop and the quad is disarmed. ARM has to be switched off and on to fly
    again.
+
+Lost [on the ground](#armed-on-the-ground), before the throttle was ever raised, the motors stay
+at the idle for that second: a throttle the receiver last reported doesn't count as raising it.
 
 The 1 s is `arming.failsafe_hold_s` in the [settings](3-settings.md#arming).
 
