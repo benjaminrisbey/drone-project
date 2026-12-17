@@ -1,17 +1,20 @@
 # The Lucid H7: the plan
 
 The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
-with two IMUs. Our firmware doesn't run on it yet. This page is what we know about the board and
-the order to do the work in.
+with two IMUs. Our firmware doesn't run on it yet: so far a first program blinks its LEDs
+([step 1](#step-1-build-and-blink)), which it does on the board. This page is what we know about
+the board and the order to do the work in.
 
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
-(`board.cmake`), the linker script, OpenOCD's config and the pins (`board.hpp`). Nothing builds
-them until the chip's drivers exist.
+(`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
+(`board.cpp`) and the blink program (`blink.cpp`); and the first two of the chip's six drivers,
+`gpio.cpp` and `time.cpp` in `firmware/chip/stm32h7/`.
 
-!!! warning "Not tested on the board"
+!!! warning "Mostly not tested on the board"
     Everything here comes from Betaflight's and ArduPilot's files for this board, checked against
     each other and against ST's manuals. Where they disagree, or only one says it, the page says
-    so. Treat each pin as unproven until the self-test has passed on it.
+    so. Treat each pin as unproven until the self-test has passed on it. Proven so far, by the
+    blink program: the two LEDs' pins, the crystal and the clock set-up.
 
 ## What's different from the Nucleo
 
@@ -46,19 +49,24 @@ them until the chip's drivers exist.
 | Battery voltage | PC0 | The battery's voltage divided by 11 |
 | Battery current | PC1 | 25 mV per amp |
 | USB | PA11, PA12 | |
-| Other chip-selects | PB12 (OSD), PD4, PE2 | Hold high |
+| Other chip-selects | PB12 (OSD), PD4, PE2 | Held high by their pull-ups, not driven: see below |
 | microSD | PC8 to PC12, PD2 | For flight logs, later |
 
-Betaflight has two more targets with "Lucid H7" in the name, `V3` and `OEM`. They are for newer
-boards with the motors on other pins: not ours.
+Betaflight and ArduPilot each have two more targets with "Lucid H7" in the name, `V3` and `OEM`.
+They are for newer boards, not ours: the motors are on other pins, and in place of the OSD chip
+there is a second processor, whose serial output is wired to PB12. Driving PB12 high on one of
+those would set two outputs against each other, which is why `board::init()` only pulls it high.
+Everything else the blink program touches is the same on all three. The firmware a board comes
+with names its target, and ours was Betaflight's `TBS_LUCID_H7`: the original board.
 
 ## The order
 
 Each step ends with something to see. Propellers off throughout.
 
-1. **Build and blink.** Add the presets, `chip/stm32h7/gpio.cpp` and `time.cpp`, and the clock
-   set-up in `board.cpp`: power supply, voltage scale, PLL to 400 MHz, flash wait states, bus
-   dividers. *Done when* the blue LED blinks once a second and a stopwatch agrees.
+1. **Build and blink.** The presets, `chip/stm32h7/gpio.cpp` and `time.cpp`, and the clock
+   set-up in `board.cpp`: voltage scale, PLL to 400 MHz, flash wait states, bus dividers.
+   **Done,** 16 December 2026, flashed over USB ([how](#step-1-build-and-blink)): the blue LED
+   blinks 60 times in a minute by a stopwatch, and the green one stays lit.
 2. **A serial port,** `uart.cpp`, and the self-test's console on it. Then the
    [fault handler](index.md#when-the-program-crashes), `fault.cpp`, with a first `motors.cpp`
    that has only `stop_now()`: from here on, a crash says where it happened. *Done when* the
@@ -78,21 +86,74 @@ Each step ends with something to see. Propellers off throughout.
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
 9. **USB** for the settings link, last: it's the biggest driver and nothing else waits for it.
 
-## To decide before starting
+## Step 1: build and blink
 
-What the code as it stands would trip over:
+No battery; propellers off. Before the first flash,
+[copy what's on the board](#keeping-a-way-back).
 
-- **A microsecond timer.** The F4's `time.cpp` counts microseconds on TIM5, and on the Lucid
-  TIM5 drives motors 3 and 4. Pick another 32-bit timer (TIM2 is the H7's other one) before
-  step 1, or step 5 breaks the clock.
-- **A program small enough for step 1.** The build compiles all six chip files and `main.cpp`,
-  which needs every `board.hpp` constant, including a `kSettingsUart` the Lucid's doesn't have
-  yet. Either stub the chip files that don't exist yet, or build a blink-only program first.
-- **Pins to drive at start-up.** Nothing drives PC13 (the 9 V supply, `kVtxPower`), IMU 2's
-  chip-select (`kImu2Cs`) or the other chip-selects (`kUnusedChipSelects`) yet: the Lucid's
-  `board::init()` must.
-- **The power supply.** `board.cmake` already sets `USE_PWR_LDO_SUPPLY`, so ST's start-up code
-  chooses the LDO; check that against the board before writing step 1's power set-up.
+**Over USB,** with nothing soldered. The chip's own loader takes a program through the board's
+USB port: hold the BOOT button while plugging the cable in, check that the loader answers, and
+send the program.
+
+```bash
+cmake --preset firmware-lucid-debug
+cmake --build --preset firmware-lucid-debug
+dfu-util -l
+dfu-util -a 0 -s 0x08000000 -D build/firmware-lucid-debug/firmware/drone_blink.bin
+```
+
+`dfu-util -l` should list `Internal Flash` at `0x08000000`. Always give `-a 0`: the loader's
+other target is the option bytes. Then unplug, and plug in again without the button: the program
+starts.
+
+**Over SWD,** for when a debugger is needed: every flash is one command, and a crashed program
+can be looked into. The Nucleo's ST-Link does it. Take both jumpers off the Nucleo's CN2, which
+disconnects its ST-Link from the Nucleo's own chip, and wire its CN4 header to the Lucid's SWD
+pads, the four beside the USB socket on the side that faces the sky (CN4's pins are in ST's
+manual for the Nucleo, UM1724):
+
+| CN4 pin | Lucid pad | |
+|---|---|---|
+| 1 | 3V3 | The ST-Link only measures this voltage: it doesn't power the Lucid |
+| 2 | CLK | |
+| 3 | GND | |
+| 4 | DIO | |
+
+Power the Lucid from its own USB port, so both boards are plugged into the computer.
+
+```bash
+cmake --build --preset firmware-lucid-debug --target flash-blink
+```
+
+The LEDs are three in a row on the face with the USB socket, at the opposite edge. With the
+board mounted in the drone that face points down, and they are hard to see: look from the side.
+
+| LED | Shows |
+|---|---|
+| Blue | Half a second on, half a second off. Count a minute of it against a stopwatch: 60 blinks |
+| Green, lit | The clocks came up as planned: 400 MHz, from the crystal |
+| Green, 1 flash every two seconds | The crystal didn't start: the chip is on its internal oscillator |
+| Green, 2 flashes | The CPU isn't at 400 MHz: the regulator or the PLL didn't come up |
+| Green, 3 flashes | The CPU's cycle counter and the microsecond timer disagree: a clock divider isn't what `time.cpp` assumes |
+
+When the SWD wires are on, read [the chip's revision](#to-check-on-the-board).
+
+What writing it settled:
+
+- **Microseconds are counted on TIM2,** the H743's other 32-bit timer: TIM5 drives motors 3
+  and 4. The beeper's pin can be one of TIM2's outputs, so it can't be given a tone that way: it
+  is a plain on-off pin, which is all a buzzer that makes its own tone needs.
+- **A board without all six chip drivers builds a program of its own**
+  ([how](2-adding-a-board.md#a-chip-family)), so nothing had to be stubbed.
+- **`board::init()` sets the pins that can't wait,** before it touches the clocks: the beeper
+  off (its pin has a pull-up after reset), every chip-select high, and the 9 V supply on. With
+  the VTX wired up, that powers it: aerial on first.
+- **The power supply is the chip's own regulator,** the LDO. The H743 has no other built in,
+  and both firmwares choose it.
+
+Still to decide: when to turn the CPU's caches on. They are off, which costs speed. The
+instruction cache is safe to turn on; the data cache needs the DMA buffers' memory marked as not
+cached first (the linker script says how).
 
 ## To check on the board
 
@@ -100,20 +161,58 @@ What the code as it stands would trip over:
 - **How each MPU6000 is turned.** Betaflight and ArduPilot agree they're upside down and disagree
   about the rest.
 - **The data-ready pins,** PB2 and PE15: only Betaflight lists them.
+- ~~**The crystal:** that it starts, and that it is 8 MHz.~~ Checked by the blink program: its
+  green LED is lit, so the crystal starts and the PLL locks to it, and its blue LED keeps time
+  with a stopwatch, so the crystal is 8 MHz and the CPU is at 400.
 - **The chip's revision,** which decides 400 or 480 MHz: read `DBGMCU_IDCODE` over SWD (`0x1003`
-  in the top half is the older one). Start at 400 MHz, which both allow.
+  in the top half is the older one, `0x2003` the newer). We run at 400 MHz, which both allow.
+
+    ```bash
+    openocd -f firmware/bsp/lucid_h7/openocd.cfg -c init -c "mdw 0x5C001000" -c shutdown
+    ```
 - **The 9 V switch's sense:** that PC13 high really is "on".
 - **The current sensor's scale,** against a known load.
 - **The fault record after a power cut.** The H7's RAM has error correction, and start-up reads
   the record before anything has written to it: check that a power cut gives "no fault", not a
   crash at start-up.
 
-## Going back to Betaflight
+## Keeping a way back
 
-Our firmware goes on through the SWD pads and overwrites what's there. Betaflight goes back on
-over USB: hold the BOOT button while plugging in, and flash it from its configurator. That
-bootloader is in the chip's ROM and can't be erased. Save Betaflight's settings (`diff all`)
-before the first switch.
+Our firmware goes on through the SWD pads and overwrites what's there. Nothing we flash can stop
+the board being flashed again. The loader that the BOOT button starts is in the chip's ROM, and
+the only thing that can switch it off or lock the chip is its option bytes, which neither our
+programs nor the flash command write.
+
+Before the first flash, copy the chip's whole flash to a file: the firmware it came with, and
+its settings. With the BOOT button held while plugging in:
+
+```bash
+dfu-util -a 0 -s 0x08000000:0x200000 -U lucid-before.bin
+```
+
+Keep the file somewhere outside the repository. The same way puts it back, exactly as it was:
+
+```bash
+dfu-util -a 0 -s 0x08000000 -D lucid-before.bin
+```
+
+Over SWD, the same two are:
+
+```bash
+openocd -f firmware/bsp/lucid_h7/openocd.cfg -c init -c halt -c "dump_image lucid-before.bin 0x08000000 0x200000" -c resume -c shutdown
+openocd -f firmware/bsp/lucid_h7/openocd.cfg -c "program lucid-before.bin 0x08000000 verify reset exit"
+```
+
+Without that file, hold the BOOT button while plugging in, then flash Betaflight from its
+configurator, or ArduPilot's `with_bl.hex` with a DFU tool. The settings don't come back that
+way, so save them first (Betaflight's `diff all`, ArduPilot's parameter file).
+
+Two things that look like a dead board and aren't:
+
+- **The board doesn't show up over USB** while our firmware is on it: there is no USB driver
+  until step 9. The configurators won't see it.
+- **OpenOCD can't reach the chip.** A program that has crashed badly can do that. Hold BOOT
+  while plugging in: the ROM's loader runs instead of the program, and SWD works again.
 
 ## Where this came from
 
