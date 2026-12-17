@@ -9,14 +9,17 @@ browser (docs/firmware/3-settings-link.md).
     settings_link.py PORT set N VALUE       change setting N, in memory
     settings_link.py PORT save              store the settings in flash
     settings_link.py PORT reset             every setting back to its default, in memory
+    settings_link.py PORT loader            restart the board into its USB loader, for a new program
     settings_link.py PORT watch SECONDS     live data every 100 ms: the board's clock and timings
     settings_link.py PORT raw [SECONDS]     print whatever the board sends unasked
 
-PORT is the board's serial port: /dev/ttyACM0 for the Nucleo on Linux. Like any request on the
-link, each of these stops the quad arming for 2 s.
+PORT is the board's serial port: on Linux, /dev/ttyACM0 for the Nucleo, and the next one up for
+the Lucid's own USB socket. Like any request on the link, each of these stops the quad arming
+for 2 s.
 
-Standard library only: the port is opened with termios, 115 200 baud, raw. rc_check.py and
-fault_motors.py, beside this file, use it as a module.
+Standard library only: the port is opened with termios, 115 200 baud, raw (the speed means
+nothing to the Lucid's USB socket). rc_check.py and fault_motors.py, beside this file, use it as
+a module.
 """
 
 import os
@@ -27,6 +30,7 @@ import termios
 import time
 
 HELLO, LIVE, SETTING, SET, SAVE, RESET = 0x5000, 0x5001, 0x5010, 0x5011, 0x5012, 0x5013
+LOADER = 0x5030
 
 # LIVE's "state" and "why it won't arm" numbers, and the bits of its flags.
 STATES = ["disarmed", "armed", "failsafe"]
@@ -210,6 +214,12 @@ def main():
     elif command == "reset":
         direction, d, ms = ask(fd, RESET)
         print(f"RESET {direction}  [{ms:.1f} ms]")
+    elif command == "loader":
+        direction, d, ms = ask(fd, LOADER)
+        if direction != ">":
+            raise SystemExit(f"LOADER ! refused: armed, in failsafe, or a board with no loader "
+                             f"to restart into  [{ms:.1f} ms]")
+        print(f"LOADER > the board is restarting into its loader  [{ms:.1f} ms]")
     elif command == "raw":
         # Whatever the board sends unasked, for a few seconds (a self-test's report).
         deadline = time.monotonic() + (float(args[0]) if args else 5.0)

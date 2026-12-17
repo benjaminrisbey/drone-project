@@ -797,7 +797,7 @@ int main() {
     board::init();
     hal::time_init();
     hal::gpio_output(board::kLed, !board::kLedOnHigh);
-    (void)g_console.init(board::kSettingsUart);
+    (void)g_console.init(board::kSettingsPort);
 
     // Back from the fault check's restart, or from a crash of the self-test itself.
     const std::optional<fw::FaultReport> report = hal::take_fault_report();

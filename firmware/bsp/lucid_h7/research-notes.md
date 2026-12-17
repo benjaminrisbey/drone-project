@@ -174,6 +174,40 @@ USB: OTG_FS on PA11/PA12 (AF10), see [UARTs](#3-uarts). Kernel clock: `RCC_D2CCI
 USBSEL = 11, CRS synchronised to USB SOF (BF uses `RCC_CRS_SYNC_SOURCE_USB2`). Also set
 `PWR_CR3.USB33DEN` and wait for `USB33RDY` (AP sets `PWR_CR3_LDOEN | PWR_CR3_USB33DEN`).
 
+**Written, 17 December 2026** (`firmware/chip/stm32h7/usb.cpp`; the wiki's step 9 has what the
+board showed). What the sources said, where they disagreed, and which the board bore out:
+
+- **CRS source for this bus's SOF.** RM0433 Table 87: `SYNCSRC` 00 is "USB2 SOF", 11 is
+  reserved. ST's HAL (`stm32h7xx_hal_rcc_ex.c`, `HAL_RCCEx_CRSConfig`): 00 on revision Y only,
+  11 (`RCC_CRS_SYNC_SOURCE_USB2`) on later ones. **On ours, revision V, 11 is right:** the CRS
+  flags a SYNC every millisecond and trims by them. The reset value, 10, is the other core's.
+  RELOAD and FELIM are right at reset for a 1 kHz SOF (RM 9.4.6). On revision Y CRS-by-SOF
+  doesn't work at all (ES0392 2.2.3). AP avoids the CRS: PLL3 (M 2, N 72, Q 6) gives 48 MHz
+  from the 8 MHz crystal. ST's own H743 CDC example uses PLL3 too.
+- **Core version.** `GSNPSID` reads `0x4F54330A`, 3.30a, so ST's driver's special case for
+  3.10a (a "transfer complete" for every SETUP) doesn't apply. `GHWCFG3` gives 952 words of
+  FIFO RAM; RM 57.14.12 says 1024.
+- **TRDT.** RM Table 528 has one row, 0x9, for AHB above 30 MHz (the high-speed case); the HAL
+  uses 6 for full speed at HCLK of 32 MHz or more, TinyUSB the same, ChibiOS 5. We use 6.
+- **No VBUS sensing:** PA9 and PA10 are USART1 on this board in both BF and AP. Clear
+  `GCCFG.VBDEN`, set `GOTGCTL.BVALOEN | BVALOVAL`. The H7 has no `NOVBUSSENS` bit.
+- **ES0392 on revision V:** 2.25.7, a zero-length IN packet can go out as something else unless
+  it is enabled in steps (SNAK, wait 20 AHB cycles, EPENA, wait 15, CNAK). Neither the HAL nor
+  TinyUSB does this; we do. 2.25.5 and 2.25.6 concern an interrupt we never unmask (CIDSCHG).
+- **A wait nobody writes down:** a core soft reset (`GRSTCTL.CSRST`) asked for within about
+  100 ns of enabling the core's clock in `RCC_AHB1ENR` never completes. Found by the release
+  build on the board.
+- **`PWR_CR3`** is reset only by power-on (RM 6.8.4), so a missing `USB33DEN` could hide behind
+  whatever ran before. It doesn't here: the bit reads 0 when our program starts, after the
+  loader as well.
+- **The ROM loader** uses HSI48 and the CRS for its own DFU (AN2606, section 63).
+- **The HSE isn't as exact as a crystal's.** The flight firmware's millisecond count gains
+  0.10 % on the computer's clock (39 ms in 40 s; the Nucleo on the same computer, 0.01 %). So
+  HSI48 with the CRS is the better USB clock here than PLL3 from the HSE, which would start
+  0.10 % out of the 0.25 % USB allows.
+- **IDs.** BF uses ST's `0483:5740`; AP uses pid.codes' `1209:5740`, registered to ArduPilot.
+  `1209:0001` to `0010` are pid.codes' test IDs, not for anything given to others.
+
 ## 7. Memory map (H743xI, RM Table 7, Section 2.4)
 
 | Region | Address | Size | Who can reach it (RM Table 3) | Use |

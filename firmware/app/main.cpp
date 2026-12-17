@@ -8,7 +8,9 @@
 //     read the IMU, turn the channels into sticks, FlightController::update, send the motors.
 // With no IMU found, the millisecond tick paces the steps instead and every sample is a sensor
 // fault, so the motors stay stopped but the settings link and the receiver still work. While the
-// settings page's motor test runs (disarmed only), its values go to the motors instead.
+// settings page's motor test runs (disarmed only), its values go to the motors instead. And the
+// loop ends one way: on a board that has a loader, the settings link can ask for a restart into
+// it (LOADER, disarmed only), for the next program.
 
 #include "board.hpp"
 #include "devices/crsf_receiver.hpp"
@@ -49,11 +51,14 @@ namespace {
 // After a request from the settings page, no arming for this long
 // (docs/firmware/3-settings-link.md).
 constexpr std::uint32_t kToolHoldMs = 2000;
+// How long LOADER's reply is given to reach the computer before the restart. It is nine bytes,
+// and the computer collects it within a millisecond or two of asking.
+constexpr std::uint32_t kLoaderReplyMs = 100;
 // A step's dt is measured, but held inside this range in case a sample went missing.
 constexpr float kMinDt = 0.0005F;
 constexpr float kMaxDt = 0.004F;
 
-hal::Uart g_settings_uart;
+board::SettingsPort g_settings_port; // a serial port, or the board's USB socket
 hal::Uart g_receiver_uart;
 hal::SpiBus g_imu_bus;
 hal::SpiDevice g_imu_spi{g_imu_bus, board::kImuCs};
@@ -77,6 +82,8 @@ bool g_tool_seen = false;
 // end of the hold can't look like the switch being flipped on.
 bool g_arm_hold = false;
 bool g_link_ok = false;
+// The settings link has asked for a restart into the chip's loader, and been told yes.
+bool g_loader_asked = false;
 
 void on_sample_ready() {
     if (g_sample_due) {
@@ -94,6 +101,17 @@ void on_tick() {
 
 bool tool_talking(std::uint32_t now_ms) {
     return g_tool_seen && (now_ms - g_last_tool_ms) < kToolHoldMs;
+}
+
+// Sends all four motors "stop", for certain, before the loop stops sending them anything. The
+// motor driver skips a frame that is asked for while the last is still going out (27 us at
+// DShot600, twice that at DShot300), and the last may have carried the motor test's values. So
+// this asks twice, far enough apart that the second can't be skipped.
+void send_stop() {
+    g_motor_commands = {};
+    g_motors.write(g_motor_commands);
+    hal::delay_us(200);
+    g_motors.write(g_motor_commands);
 }
 
 class Host final : public fw::SettingsHost {
@@ -117,8 +135,7 @@ public:
         // The motor test's may not be: end it, and send "stop" now, before the CPU stalls for the
         // erase. The ESC then sees no frames for a second or two and keeps the motors stopped.
         g_motor_test.stop();
-        g_motor_commands = {};
-        g_motors.write(g_motor_commands);
+        send_stop();
         return size > 0 && hal::settings_flash_write(std::span{record}.first(size));
     }
 
@@ -154,7 +171,28 @@ public:
     std::array<float, 4> test_motors(const std::array<float, 4>& values) override {
         return g_motor_test.request(values, hal::millis());
     }
+
+    // Only says yes: the main loop restarts once it has sent the reply (leave_for_the_loader).
+    bool restart_into_loader() override {
+        if (!board::kHasLoader) {
+            return false;
+        }
+        g_loader_asked = true;
+        return true;
+    }
 };
+
+// LOADER's second half, with its reply already queued for sending: the firmware stops here, and
+// the chip restarts into its own loader. On a board with no loader this is never reached.
+void leave_for_the_loader() {
+    // Only ever disarmed (changes_allowed), as a save is. End the motor test if it is running,
+    // and send "stop": the last thing the ESC hears from this program. After the restart the
+    // motor pins drive nothing, and an ESC that hears nothing keeps its motors stopped.
+    g_motor_test.stop();
+    send_stop();
+    hal::delay_ms(kLoaderReplyMs);
+    board::restart_into_loader();
+}
 
 // One control step, for the sample that arrived at `sample_us`.
 void step(std::uint32_t sample_us, std::uint32_t now_ms) {
@@ -245,7 +283,7 @@ int main() {
     static Host host;
     static fw::SettingsLink link{host, fc::version(), board::kName, cfg};
 
-    (void)g_settings_uart.init(board::kSettingsUart);
+    (void)g_settings_port.init(board::kSettingsPort);
     (void)g_receiver_uart.init(board::kReceiverUart);
 
     (void)g_imu_bus.init(board::kImuSpi);
@@ -263,14 +301,17 @@ int main() {
         g_receiver.poll(now);
 
         std::uint8_t byte = 0;
-        while (g_settings_uart.read(byte)) {
+        while (g_settings_port.read(byte)) {
             const std::size_t size = link.on_byte(byte, reply);
             if (size > 0) {
-                (void)g_settings_uart.write(std::span{reply}.first(size));
+                (void)g_settings_port.write(std::span{reply}.first(size));
                 // The loop's `now`, not a fresh hal::millis(): this pass's step compares with
                 // the same `now`, so the hold starts at once, even if the count just ticked on.
                 g_last_tool_ms = now;
                 g_tool_seen = true;
+                if (g_loader_asked) {
+                    leave_for_the_loader();
+                }
             }
         }
 

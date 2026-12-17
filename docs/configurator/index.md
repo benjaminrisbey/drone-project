@@ -29,7 +29,8 @@ needs Chrome or Edge, because only they can open a serial port.
 
 ## Connecting
 
-**Connect over USB** asks the browser for a serial port: on the Nucleo, the ST-Link's. The page
+**Connect over USB** asks the browser for a serial port: on the Nucleo, the ST-Link's; on the
+Lucid, the board's own, which calls itself `TBS-LUCID-H7`. The page
 then asks HELLO, and the status line shows the board's name and the firmware's version. It
 stops, and says why, when:
 
@@ -41,7 +42,8 @@ stops, and says why, when:
   knows only its own, and won't guess.
 
 On Linux, opening the port needs permission: on most distributions, membership of the
-`dialout` group.
+`dialout` group (`uucp` on Arch). For the Lucid's own port there is a rule that gives it to
+whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 
 ## What it does
 

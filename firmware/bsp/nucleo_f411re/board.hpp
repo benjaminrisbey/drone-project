@@ -30,7 +30,10 @@ inline constexpr std::string_view kName = "NUCLEO-F411RE";
 inline constexpr hal::Pin kLed{hal::Port::A, 5};
 inline constexpr bool kLedOnHigh = true;
 
-inline constexpr hal::UartConfig kSettingsUart{
+// The settings link's port: USART2, which the ST-Link half of the board carries to the computer
+// as a USB serial port.
+using SettingsPort = hal::Uart;
+inline constexpr hal::UartConfig kSettingsPort{
     .index = 2, .baud = 115'200, .tx = {hal::Port::A, 2}, .rx = {hal::Port::A, 3}, .af = 7};
 
 // At 420 000 baud a byte arrives every 24 us, so this port's interrupt is the more urgent one.
@@ -72,5 +75,11 @@ void init() noexcept;
 
 // True if the PLL runs from the ST-Link's clock rather than the internal oscillator.
 [[nodiscard]] bool clock_from_hse() noexcept;
+
+// The settings link's LOADER asks for a restart into a loader that takes the next program down
+// the settings link's own cable. The Nucleo has none: the ST-Link writes its programs, whatever
+// the chip is doing. So LOADER is refused here, and this is never called.
+inline constexpr bool kHasLoader = false;
+inline void restart_into_loader() noexcept {}
 
 } // namespace board

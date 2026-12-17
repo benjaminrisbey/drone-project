@@ -1,0 +1,12 @@
+# Lets whoever is sitting at the computer open the flight controller's USB serial port: the port
+# the settings page and the bench scripts use (docs/firmware/5-lucid-h7.md). Without this, Linux
+# gives a new serial port to the `dialout` group (`uucp` on Arch), and only its members and root
+# can open it.
+#
+#   sudo cp scripts/udev/70-drone-project.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload
+#
+# then unplug the board and plug it in again. The numbers are the firmware's own, kSettingsPort
+# in firmware/bsp/lucid_h7/board.hpp. The last part keeps ModemManager, if the computer runs
+# it, from taking the port for a modem and sending it modem commands.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
