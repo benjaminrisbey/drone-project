@@ -821,6 +821,15 @@ describe('the motor test', () => {
 
   const STOPPED = [0, 0, 0, 0]
 
+  /**
+   * The browser hides the page, as when the user switches to another tab, or shows it again.
+   * The test's clock doesn't slow down while the page is hidden, as a browser's timers do.
+   */
+  function pageBecomes(state: DocumentVisibilityState): void {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
   /** Connects with the clock stopped, so the test moves time itself. */
   async function connectNow(): Promise<void> {
     vi.useFakeTimers()
@@ -997,6 +1006,126 @@ describe('the motor test', () => {
     expect(sliders()).toEqual(['0', '0', '0', '0'])
     expect(text('motor-1-kept')).toBe('0.0 %')
     expect(slider(1).disabled).toBe(true)
+  })
+
+  describe('when the page is hidden', () => {
+    const STOPPED_BECAUSE_HIDDEN =
+      'The motors were stopped, because this page was no longer showing. ' +
+      'The motor test runs only while the page is showing. ' +
+      'Move a slider to start again.'
+
+    it('stops the motors at once, says why, and asks for nothing more', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      moveSlider(3, 2.5)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(sent).toEqual([
+        [5, 0, 0, 0],
+        [5, 0, 2.5, 0],
+      ])
+
+      // The request of 0 goes now, 50 ms before the next one was due.
+      pageBecomes('hidden')
+      expect(sliders()).toEqual(['0', '0', '0', '0'])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent).toHaveLength(3)
+      expect(sent.at(-1)).toEqual(STOPPED)
+      expect(text('motor-1-kept')).toBe('0.0 %')
+      expect(text('note')).toBe(STOPPED_BECAUSE_HIDDEN)
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(sent).toHaveLength(3)
+      expect(text('live')).toContain('0.0, 0.0, 0.0, 0.0 %')
+    })
+
+    it('stops them at once even while an answer is on its way', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+
+      // The first request is made, and the page is hidden before its answer comes.
+      moveSlider(1, 5)
+      pageBecomes('hidden')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent).toEqual([[5, 0, 0, 0], STOPPED])
+      expect(text('motor-1-kept')).toBe('0.0 %')
+      expect(text('note')).toBe(STOPPED_BECAUSE_HIDDEN)
+    })
+
+    it('stays stopped when the page shows again, until a slider is moved', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(150)
+      pageBecomes('hidden')
+      await vi.advanceTimersByTimeAsync(3000)
+      const sentBefore = sent.length
+
+      pageBecomes('visible')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(sent).toHaveLength(sentBefore)
+      expect(sliders()).toEqual(['0', '0', '0', '0'])
+      expect(text('note')).toBe(STOPPED_BECAUSE_HIDDEN)
+      // The box is still ticked: the propellers are as off as they were.
+      expect(propsOff().checked).toBe(true)
+      expect(slider(1).disabled).toBe(false)
+
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent.at(-1)).toEqual([5, 0, 0, 0])
+    })
+
+    it('locks the sliders, and unlocks them when the page shows again', async () => {
+      openPage()
+      await connectNow()
+      propsOff().click()
+      expect(slider(1).disabled).toBe(false)
+
+      pageBecomes('hidden')
+      expect([1, 2, 3, 4].map((motor) => slider(motor).disabled)).toEqual([
+        true,
+        true,
+        true,
+        true,
+      ])
+
+      pageBecomes('visible')
+      expect(slider(1).disabled).toBe(false)
+    })
+
+    it('sends nothing, even for a slider moved anyway', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+      pageBecomes('hidden')
+
+      // Unlike a drag, an event sent straight to a slider reaches it while it is disabled.
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(sent).toEqual([])
+      expect(sliders()).toEqual(['0', '0', '0', '0'])
+    })
+
+    it('leaves the note alone when no motor was turning', async () => {
+      openPage()
+      await connectNow()
+      propsOff().click()
+      type('angle.kp', '7')
+      button('write').click()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(text('note')).toBe('Wrote 1 change.')
+
+      pageBecomes('hidden')
+      pageBecomes('visible')
+      expect(text('note')).toBe('Wrote 1 change.')
+    })
   })
 
   describe('a motor’s direction', () => {
@@ -1265,6 +1394,34 @@ describe('the motor test', () => {
 
       await vi.advanceTimersByTimeAsync(300)
       expect(text('note')).toBe('Wrote 1 change.')
+      expect(directionsAreLocked()).toBe(false)
+    })
+
+    it('locks the buttons while the page is hidden', async () => {
+      await openMotorTest()
+
+      pageBecomes('hidden')
+      expect(directionsAreLocked()).toBe(true)
+
+      pageBecomes('visible')
+      expect(directionsAreLocked()).toBe(false)
+    })
+
+    it('goes on with a change when the page is hidden meanwhile, and says what was done', async () => {
+      await openMotorTest()
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(1000)
+
+      pageBecomes('hidden')
+      expect(text('note')).toBe(TELLING_MOTOR_2)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(text('note')).toBe(TOLD_MOTOR_2)
+      expect(pretend.motorsReversed).toEqual([false, true, false, false])
+      // Nothing else is held still any longer, but the motor test stays shut while hidden.
+      expect(button('disconnect').disabled).toBe(false)
+      expect(directionsAreLocked()).toBe(true)
+
+      pageBecomes('visible')
       expect(directionsAreLocked()).toBe(false)
     })
 

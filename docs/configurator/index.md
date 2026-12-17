@@ -89,15 +89,26 @@ way. **Take the propellers off first.** It uses
 [MOTORS](../firmware/3-settings-link.md#the-motor-test).
 
 - **It is locked until you tick "The propellers are off",** and while the drone is armed or
-  in failsafe, or a write, save or reset is running. Each connection starts with the box
-  unticked.
+  in failsafe, a write, save or reset is running, or the page is hidden. Each connection
+  starts with the box unticked.
 - **Each slider is one motor, from 0 to 15 %.** The firmware holds any motor at most at 15 %
   anyway. Beside each slider is what the firmware says that motor is being sent.
 - **The motors stop by themselves.** The page asks again every 0.1 s while a slider is above
   0, and the firmware stops a motor half a second after the last request. So closing the page,
   pulling the cable or a crash in the browser all stop them.
+- **It runs only while the page is showing.** When the browser hides the page, as when you
+  switch to another tab or minimise the window, the page puts every slider back to 0, sends
+  the motors 0 at once and says why. Move a slider to start again. The browser decides what
+  hidden is: a page still on the screen is showing, even while you type in another window.
+- **A hidden page would make the motor pulse.** The page waits between requests with a timer,
+  and a browser lets a hidden page's timers run only once a second. With the firmware's
+  half-second hold, a request a second turns the motor for half a second and stops it for half
+  a second, over and over. Measured in Chromium 159: a request every 0.1 s while the page
+  showed, and one every 1.0 s behind another tab
+  ([what was seen](../firmware/5-lucid-h7.md#the-motors-one-at-a-time)).
 - **Anything that locks the test puts every slider back to 0:** unticking the box, a write,
-  save or reset, arming or failsafe. So do **Stop all motors** and disconnecting.
+  save or reset, arming or failsafe, the page being hidden. So do **Stop all motors** and
+  disconnecting.
 - **The firmware decides.** It refuses the test unless it is disarmed, and the page says so.
 
 ### A motor that turns the wrong way
