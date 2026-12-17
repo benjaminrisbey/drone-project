@@ -150,6 +150,11 @@ dfu-util -a 0 -s 0x08000000 -D build/firmware-lucid-debug/firmware/drone_blink.b
 other target is the option bytes. Then unplug, and plug in again without the button: the program
 starts.
 
+`dfu-util` comes with each of the project's tool set-ups. On Linux it also needs a udev rule to
+reach the loader without root, or `dfu-util -l` says `Cannot open DFU device 0483:df11` instead
+of listing it. Ubuntu's and Arch's `dfu-util` packages bring the rule with them. Nix's doesn't,
+and `scripts/udev/70-drone-project.rules` has it too (the file says how to install it).
+
 **Over SWD,** for when a debugger is needed: every flash is one command, and a crashed program
 can be looked into. The Nucleo's ST-Link does it. Take both jumpers off the Nucleo's CN2, which
 disconnects its ST-Link from the Nucleo's own chip, and wire its CN4 header to the Lucid's SWD
