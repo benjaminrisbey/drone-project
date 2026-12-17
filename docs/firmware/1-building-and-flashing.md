@@ -21,9 +21,9 @@ fail before CI does.
 The same build makes `drone_selftest`, the board's
 [self-test](4-the-nucleo.md#the-self-test).
 
-The Lucid H7's presets, `firmware-lucid-debug` and `firmware-lucid-release`, build only
-`drone_blink` and the Lucid's own self-test so far: [the Lucid's page](5-lucid-h7.md) says how to
-flash each and what to look for.
+The Lucid H7's presets, `firmware-lucid-debug` and `firmware-lucid-release`, build the firmware,
+the Lucid's own self-test and `drone_blink`, the first program it ran:
+[the Lucid's page](5-lucid-h7.md) says how to flash each and what to look for.
 
 ## Flashing
 
@@ -40,9 +40,11 @@ On Linux, OpenOCD needs its udev rules to reach the ST-Link without root. Ubuntu
 package installs them; on NixOS, add `services.udev.packages = [ pkgs.openocd ];` to the system
 configuration.
 
-The `flash`, `flash-selftest` and `selftest` targets exist only if CMake found `openocd` when it
+The targets that flash through OpenOCD (`flash`, `flash-selftest`, and the Lucid's
+`flash-blink`), and so the Nucleo's `selftest`, exist only if CMake found `openocd` when it
 configured. If you install OpenOCD afterwards, configure again
-(`cmake --preset firmware-nucleo-debug --fresh`).
+(`cmake --preset firmware-nucleo-debug --fresh`). The Lucid's `selftest` goes over its USB socket
+and doesn't need OpenOCD.
 
 The Lucid H7 has no ST-Link. Its program goes in through its own USB socket, with a script
 ([how](5-lucid-h7.md#step-9-usb)):

@@ -61,7 +61,7 @@ rolls and pitches it. Below `rates.i_throttle_min`, 0.05, the I terms hold still
 
 | Setting | Default | What it does |
 |---|---|---|
-| `motor_idle` | 0.055 | While armed, the least any motor is given, so every motor keeps turning even with the throttle down. Betaflight's default idle, 5.5 % |
+| `motor_idle` | 0.055 | While armed, the least any motor is given, so every motor keeps turning even with the throttle down. Betaflight's default idle, 5.5 %. At 0, an armed motor can stop |
 
 ## Changing them
 

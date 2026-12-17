@@ -64,9 +64,9 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   you have typed is written or discarded.
 - **While the drone is armed or in failsafe, the settings are locked.** The firmware refuses
   changes then anyway: the page is never the safety check.
-- **If an answer is lost, or the flight controller restarts, the page closes the link,**
-  because it can no longer be sure what the flight controller holds. Connecting again shows
-  it.
+- **If a request gets no answer twice, or the flight controller restarts,** the page closes the
+  link, because it can no longer be sure what the flight controller holds. Connecting again
+  shows it.
 - **A backup file,** `drone-settings.txt`, is a `#` line naming the board and firmware, then
   one `name = value` line for each setting. Loading one only fills in the boxes, and lists any
   name the flight controller doesn't have and any line it couldn't read. It can't be loaded
