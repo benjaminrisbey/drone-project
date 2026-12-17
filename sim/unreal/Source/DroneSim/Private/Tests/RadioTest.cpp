@@ -1,5 +1,5 @@
-// The radio's checks, without the radio. unreal/README.md says what each test checks; flying with
-// the real Boxer is a checklist there.
+// The radio's checks, without the radio. sim/unreal/README.md says what each test checks; flying
+// with the real Boxer is a checklist there.
 
 #include "CoreMinimal.h"
 #include "DroneSimSettings.h"

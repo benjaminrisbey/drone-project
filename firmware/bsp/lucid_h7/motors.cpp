@@ -216,7 +216,7 @@ void Motors::send_frames(const std::array<std::uint16_t, 4>& frames) noexcept {
 
     // One frame. The counters are stopped while the frame is set up, so that no update event can
     // fall in the middle of a burst and split one slot's values across two periods. (With the
-    // counter left running, the Nucleo's self-test found about one frame in fifteen wrong.)
+    // counter left running, an earlier self-test found about one frame in fifteen wrong.)
     TIM3->CR1 &= ~TIM_CR1_CEN;
     TIM5->CR1 &= ~TIM_CR1_CEN;
     // An update event by hand: each count goes back to 0, and each timer asks the DMA for a

@@ -7,7 +7,7 @@ const HELLO: Hello = {
   listVersion: 1,
   settingCount: 2,
   firmwareVersion: '0.1.0',
-  board: 'NUCLEO-F411RE',
+  board: 'TBS-LUCID-H7',
 }
 
 const SETTINGS: Setting[] = [
@@ -34,7 +34,7 @@ const SETTINGS: Setting[] = [
 describe('backupText', () => {
   it('writes a line saying where the settings came from, then one for each', () => {
     expect(backupText(HELLO, SETTINGS)).toBe(
-      '# Drone settings from NUCLEO-F411RE, firmware 0.1.0\n' +
+      '# Drone settings from TBS-LUCID-H7, firmware 0.1.0\n' +
         'gyro_cutoff_hz = 60\n' +
         'rates.roll.kp = 0.005\n',
     )

@@ -6,7 +6,7 @@
 // depth and direction of the overlap with each thing the ball touches, tested against its
 // triangles (complex collision) where it has them. Floors are whatever the ball touches whose way
 // out points within 45 degrees of up: the quad stands on them as on the ground
-// (sim/src/surfaces.hpp).
+// (sim/core/include/sim/surfaces.hpp).
 //
 // Everything solid blocks the Drone channel unless it's set to ignore it, as grass and cables are:
 // the quad flies through those. The trees and plants ignore it too, and are FLevelTrees' to answer

@@ -48,18 +48,6 @@
       "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake"
     },
     {
-      "name": "firmware-nucleo-debug",
-      "displayName": "Firmware: Nucleo-F411RE, debug",
-      "inherits": "firmware-base",
-      "cacheVariables": { "DRONE_BOARD": "nucleo_f411re", "CMAKE_BUILD_TYPE": "Debug" }
-    },
-    {
-      "name": "firmware-nucleo-release",
-      "displayName": "Firmware: Nucleo-F411RE, release",
-      "inherits": "firmware-base",
-      "cacheVariables": { "DRONE_BOARD": "nucleo_f411re", "CMAKE_BUILD_TYPE": "Release" }
-    },
-    {
       "name": "firmware-lucid-debug",
       "displayName": "Firmware: TBS Lucid H7, debug",
       "inherits": "firmware-base",
@@ -77,8 +65,6 @@
     { "name": "host-release", "configurePreset": "host-release" },
     { "name": "host-asan", "configurePreset": "host-asan" },
     { "name": "host-msvc", "configurePreset": "host-msvc" },
-    { "name": "firmware-nucleo-debug", "configurePreset": "firmware-nucleo-debug" },
-    { "name": "firmware-nucleo-release", "configurePreset": "firmware-nucleo-release" },
     { "name": "firmware-lucid-debug", "configurePreset": "firmware-lucid-debug" },
     { "name": "firmware-lucid-release", "configurePreset": "firmware-lucid-release" }
   ],

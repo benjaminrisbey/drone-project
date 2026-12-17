@@ -59,34 +59,40 @@ bit's pulse. `dshot_timing()` works the counts out from the timer's clock, round
 
 | Timer clock | Speed | A slot | A 1 | A 0 |
 |---|---|---|---|---|
-| 100 MHz (the Nucleo) | DShot600 | 166 counts | 124 | 62 |
-| 100 MHz (the Nucleo) | DShot300 | 333 | 249 | 124 |
-| 200 MHz (the Lucid H7 at 400 MHz) | DShot600 | 333 | 249 | 124 |
+| 200 MHz (the Lucid H7 at 400 MHz) | DShot600 | 333 counts | 249 | 124 |
+| 200 MHz (the Lucid H7 at 400 MHz) | DShot300 | 666 | 499 | 249 |
 
 A frame needs a new compare value every slot, every 1.67 µs. That's too fast for code, so the
 DMA writes them, from a buffer of pulse widths that `dshot_pulses()` fills.
 
 ## Four motors at once
 
-On the Nucleo one timer drives all four motors, a channel each. At the end of each slot the
-timer's DMA burst writes all four channels' next widths, so the buffer holds the four motors'
-widths for slot 0, then for slot 1, and so on: slot k of motor m is `buffer[k * 4 + m]`.
-`dshot_pulses()` writes one motor's frame into every fourth place, its `stride`:
+On the Lucid H7 two timers drive the motors, two each, a channel a motor: motors 1 and 2 on
+TIM3, 3 and 4 on TIM5. At the end of each slot a timer's DMA burst writes both its channels'
+next widths, so its buffer holds its two motors' widths for slot 0, then for slot 1, and so on:
+slot k of the timer's motor m is `buffer[k * 2 + m]`. `dshot_pulses()` writes one motor's frame
+into every second place, its `stride`:
 
 ```cpp
 for (std::size_t m = 0; m < 4; ++m) {
-    (void)proto::dshot_pulses<std::uint32_t>(frames[m], timing, std::span{buffer}.subspan(m), 4);
+    Buffer& buffer = m < 2 ? g_tim3_buffer : g_tim5_buffer;
+    (void)proto::dshot_pulses<std::uint32_t>(frames[m], timing, std::span{buffer}.subspan(m % 2), 2);
 }
 ```
 
 Two slots of 0 follow the 16, and hold the lines low until the next frame. On the wire a frame
 is 19 timer periods: the first is silent while the DMA loads slot 0, then the 16 bits, then the
 two of 0. `dshot_pulses()` writes only the 16 bits, and returns false, writing nothing, if the
-buffer is too short for them: the slots of 0 stay as the buffer started, at 0. The timer and the
-DMA are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first
-is in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
-Lucid H7 has two timers, two motors each, so its buffers have a stride of 2
-(`firmware/bsp/lucid_h7/motors.cpp`, [step 5](../firmware/5-lucid-h7.md#step-5-the-motors)).
+buffer is too short for them: the slots of 0 stay as the buffer started, at 0. The timers and
+the DMA are set up in `firmware/bsp/lucid_h7/motors.cpp`
+([step 5](../firmware/5-lucid-h7.md#step-5-the-motors)).
+
+The timers are stopped while a frame is set up. The first DShot output left its
+timer running between frames: on the pins, slowed down, every frame was right, but at real speed
+about one frame in fifteen was wrong. The DMA could start rewriting the pulse widths just before
+a period ended, and the motors got half of one slot's widths and half of the next. An ESC
+throws such a frame away, so the motor would still have turned, on fewer commands than were
+sent.
 
 ## Commands
 

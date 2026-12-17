@@ -2,10 +2,10 @@
 // interrupt: "a byte arrived" queues it, "ready for the next byte" sends the next queued one and
 // is switched off when the queue runs dry.
 //
-// The H7's USART is a newer design than the F4's (RM0433, chapter 48). What is read and what is
-// written have a register each (RDR and TDR), the flags are in ISR, and an error flag stays set,
-// and keeps the interrupt coming, until its bit is written to ICR. Each port also has a FIFO,
-// left off: a byte is handed over as it arrives, as on the F4.
+// The H7's USART (RM0433, chapter 48): what is read and what is written have a register each (RDR
+// and TDR), the flags are in ISR, and an error flag stays set, and keeps the interrupt coming,
+// until its bit is written to ICR. Each port also has a FIFO, left off: a byte is handed over as
+// it arrives.
 
 #include "hal/uart.hpp"
 

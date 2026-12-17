@@ -26,7 +26,7 @@ if(CMAKE_CROSSCOMPILING)
   # The firmware. Every object file needs the same CPU flags, so they're set here, before any
   # target is made.
   if(NOT DRONE_BOARD)
-    message(FATAL_ERROR "Set DRONE_BOARD (use a firmware-* preset), e.g. -DDRONE_BOARD=nucleo_f411re")
+    message(FATAL_ERROR "Set DRONE_BOARD (use a firmware-* preset), e.g. -DDRONE_BOARD=lucid_h7")
   endif()
   include("${CMAKE_CURRENT_SOURCE_DIR}/firmware/bsp/${DRONE_BOARD}/board.cmake")
   add_compile_options(${BOARD_CPU_FLAGS} -ffunction-sections -fdata-sections)

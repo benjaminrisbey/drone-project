@@ -1,12 +1,31 @@
-# Lets whoever is sitting at the computer open the flight controller's USB serial port: the port
-# the settings page and the bench scripts use (docs/firmware/5-lucid-h7.md). Without this, Linux
-# gives a new serial port to the `dialout` group (`uucp` on Arch), and only its members and root
-# can open it.
+# Lets whoever is sitting at the computer reach the Lucid H7 through its USB socket
+# (docs/firmware/5-lucid-h7.md), where the board is one of two USB devices at a time: the
+# flight controller's serial port, or the chip's built-in loader.
 #
 #   sudo cp scripts/udev/70-drone-project.rules /etc/udev/rules.d/
 #   sudo udevadm control --reload
 #
-# then unplug the board and plug it in again. The numbers are the firmware's own, kSettingsPort
-# in firmware/bsp/lucid_h7/board.hpp. The last part keeps ModemManager, if the computer runs
-# it, from taking the port for a modem and sending it modem commands.
+# then unplug the board and plug it in again. On NixOS, copy the file next to the system
+# configuration and add it there instead:
+#
+#   services.udev.packages = [
+#     (pkgs.writeTextDir "lib/udev/rules.d/70-drone-project.rules"
+#       (builtins.readFile ./70-drone-project.rules))
+#   ];
+#
+# Not with services.udev.extraRules: its rules are read after systemd's 73-seat-late.rules,
+# which is where `uaccess` takes effect, so they come too late. The 70 in the name is for the
+# same reason.
+
+# The serial port: the one the settings page and the bench scripts use. Without this, Linux
+# gives a new serial port to the `dialout` group (`uucp` on Arch), and only its members and root
+# can open it. The numbers are the firmware's own, kSettingsPort in
+# firmware/bsp/lucid_h7/board.hpp. The last part keeps ModemManager, if the computer runs it,
+# from taking the port for a modem and sending it modem commands.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+
+# The loader, which dfu-util sends programs to (scripts/flash-dfu.sh). The numbers are ST's, the
+# same for every STM32's loader. Without this, only root may write to a USB device, and
+# `dfu-util -l` run by anyone else says "Cannot open DFU device 0483:df11" instead of listing
+# it. Ubuntu's and Arch's dfu-util packages come with this rule; Nix's doesn't.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", TAG+="uaccess"

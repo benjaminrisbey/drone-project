@@ -5,11 +5,11 @@
 From the repository's top folder:
 
 ```bash
-cmake --preset firmware-nucleo-debug
-cmake --build --preset firmware-nucleo-debug
+cmake --preset firmware-lucid-debug
+cmake --build --preset firmware-lucid-debug
 ```
 
-`firmware-nucleo-release` is the optimised build, the one releases use; CI builds both. The
+`firmware-lucid-release` is the optimised build, the one releases use; CI builds both. The
 files land in `build/<preset>/firmware/`: `drone_firmware.elf` for the debugger, `.bin` and
 `.hex` for other flashing tools, and a `.map` of where everything went in memory. The build
 prints how full flash and RAM are, and when a pull request changes the firmware, CI's job
@@ -19,40 +19,30 @@ CI builds with `-DDRONE_WARNINGS_AS_ERRORS=ON`; add it to your own configure to 
 fail before CI does.
 
 The same build makes `drone_selftest`, the board's
-[self-test](4-the-nucleo.md#the-self-test).
-
-The Lucid H7's presets, `firmware-lucid-debug` and `firmware-lucid-release`, build the firmware,
-the Lucid's own self-test and `drone_blink`, the first program it ran:
-[the Lucid's page](5-lucid-h7.md) says how to flash each and what to look for.
+[self-test](5-lucid-h7.md#step-2-the-self-test-over-usb), and `drone_blink`, the first program
+it ran: [the Lucid's page](5-lucid-h7.md) says how to flash each and what to look for.
 
 ## Flashing
 
-Plug the Nucleo in over USB: its built-in ST-Link does the flashing.
-
-```bash
-cmake --build --preset firmware-nucleo-debug --target flash
-```
-
-When it's running, [the LED says what state it's in](index.md#what-the-led-says). With nothing
-wired to the Nucleo that is two short blinks a second: no IMU.
-
-On Linux, OpenOCD needs its udev rules to reach the ST-Link without root. Ubuntu's `openocd`
-package installs them; on NixOS, add `services.udev.packages = [ pkgs.openocd ];` to the system
-configuration.
-
-The targets that flash through OpenOCD (`flash`, `flash-selftest`, and the Lucid's
-`flash-blink`), and so the Nucleo's `selftest`, exist only if CMake found `openocd` when it
-configured. If you install OpenOCD afterwards, configure again
-(`cmake --preset firmware-nucleo-debug --fresh`). The Lucid's `selftest` goes over its USB socket
-and doesn't need OpenOCD.
-
-The Lucid H7 has no ST-Link. Its program goes in through its own USB socket, with a script
+The program goes in through the Lucid's own USB socket, with a script
 ([how](5-lucid-h7.md#step-9-usb)):
 
 ```bash
 cmake --build --preset firmware-lucid-release
 scripts/flash-dfu.sh build/firmware-lucid-release/firmware/drone_firmware.bin
 ```
+
+When it's running, [the LED says what state it's in](index.md#what-the-led-says).
+
+With an ST-Link wired to the Lucid's SWD pads ([how](5-lucid-h7.md#step-1-build-and-blink)),
+`--target flash`, `flash-selftest` and `flash-blink` write a program through OpenOCD instead.
+Those targets exist only if CMake found `openocd` when it configured. If you install OpenOCD
+afterwards, configure again (`cmake --preset firmware-lucid-debug --fresh`). The `selftest`
+target goes over the USB socket and doesn't need OpenOCD.
+
+On Linux, OpenOCD needs its udev rules to reach the ST-Link without root. Ubuntu's `openocd`
+package installs them; on NixOS, add `services.udev.packages = [ pkgs.openocd ];` to the system
+configuration.
 
 ## Seeing what it's doing
 
@@ -69,20 +59,33 @@ scripts/bench/settings_link.py /dev/ttyACM0 live
 
 `list` prints every setting, and `watch 10` asks for live data for ten seconds and reports the
 slowest step and how well the board's clock keeps time. Run it with no arguments for the rest.
-The port is the Nucleo's here. The Lucid's own USB socket is the next one the computer hands
-out, `/dev/ttyACM1` with both plugged in.
+The port is the Lucid's USB socket. With an ST-Link plugged in first, it's the next one the
+computer hands out, `/dev/ttyACM1`.
 
-For anything else there's the debugger. Start OpenOCD, which connects to the board:
+Two more scripts beside it check things over the settings link:
+
+| Script | What it checks |
+|---|---|
+| `rc_check.py /dev/ttyACM0 120` | The real receiver. Move every stick to both ends, flip the ARM and mode switches, and switch the radio off and on: it stops when it has seen each channel move and the link drop and come back, or says what it didn't see when the 120 s are up |
+| `fault_motors.py /dev/ttyACM0 fault` | Prints what the fault handler wrote down, register by register ([Faults](3-settings-link.md#faults)) |
+| `fault_motors.py /dev/ttyACM0 motors --props-off` | The motor test's rules: more than 15 % is held at 15 %, a request holds for half a second, and the motors stop by themselves. `motors-save` checks that saving ends a test |
+
+!!! warning "The motor checks spin the motors"
+    With an ESC connected, `motors` and `motors-save` turn the motors at up to 15 %. Propellers
+    off. They refuse to start without `--props-off`.
+
+For anything else there's the debugger, through an ST-Link on the SWD pads. Start OpenOCD,
+which connects to the board:
 
 ```bash
-openocd -f board/st_nucleo_f4.cfg
+openocd -f firmware/bsp/lucid_h7/openocd.cfg
 ```
 
 Then, in another terminal, start the debugger (`arm-none-eabi-gdb`, or `gdb-multiarch` on
 Ubuntu) on the build you flashed:
 
 ```text
-arm-none-eabi-gdb build/firmware-nucleo-debug/firmware/drone_firmware.elf
+arm-none-eabi-gdb build/firmware-lucid-debug/firmware/drone_firmware.elf
 (gdb) target extended-remote :3333
 (gdb) print g_slowest_step_us
 (gdb) print g_imu_who_am_i
@@ -119,8 +122,9 @@ registers the CPU saved: the seventh is the address of the instruction that faul
 Firmware goes on a quad with its props on only from a release (the
 [safety rules](https://github.com/benjaminrisbey/drone-project/blob/main/CONTRIBUTING.md#safety)).
 To make one, push a tag like `v0.3.0` on `main`: CI runs the tests, builds
-`firmware-nucleo-release` and attaches its `.elf`, `.bin` and `.hex` to a GitHub release of that
-name.
+`firmware-lucid-release` and attaches its `.elf`, `.bin` and `.hex` to a GitHub release of that
+name. Each file carries the board's name: `drone_firmware-lucid_h7-v0.3.0.bin` is the one
+`scripts/flash-dfu.sh` takes.
 
 Before tagging:
 

@@ -24,15 +24,16 @@ jobs:
           ctest --preset host-release
       - name: Build the firmware
         run: |
-          cmake --preset firmware-nucleo-release -DDRONE_WARNINGS_AS_ERRORS=ON
-          cmake --build --preset firmware-nucleo-release
+          cmake --preset firmware-lucid-release -DDRONE_WARNINGS_AS_ERRORS=ON
+          cmake --build --preset firmware-lucid-release
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          out=build/firmware-nucleo-release/firmware
+          # The files carry the board's name (its folder in firmware/bsp/).
+          out=build/firmware-lucid-release/firmware
           for ext in elf bin hex; do
-            cp "$out/drone_firmware.$ext" "drone_firmware-nucleo_f411re-$TAG.$ext"
+            cp "$out/drone_firmware.$ext" "drone_firmware-lucid_h7-$TAG.$ext"
           done
-          gh release create "$TAG" --verify-tag --generate-notes drone_firmware-nucleo_f411re-"$TAG".*
+          gh release create "$TAG" --verify-tag --generate-notes drone_firmware-lucid_h7-"$TAG".*

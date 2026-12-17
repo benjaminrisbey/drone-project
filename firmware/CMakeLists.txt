@@ -115,16 +115,14 @@ if(BOARD_BLINK_SOURCES)
 endif()
 
 # The board's self-test, if it has one: a second program that checks the drivers against the
-# chip itself and prints a report on the serial port (docs/firmware, "The self-test").
+# chip itself and prints a report (docs/firmware, "The self-test").
 if(BOARD_SELFTEST_SOURCES)
   drone_add_firmware_program(drone_selftest flash-selftest ${BOARD_SELFTEST_SOURCES})
 endif()
 
-# `--target selftest` flashes the self-test, runs it and prints its report. Flash the firmware
-# again afterwards (`--target flash`).
-#
-# A board with no serial port to the computer names a script of its own in BOARD_SELFTEST_RUNNER,
-# which is given the program and does all three.
+# `--target selftest` flashes the self-test, runs it and prints its report, through the script in
+# scripts/ that the board names in BOARD_SELFTEST_RUNNER, which is given the program. Flash the
+# firmware again afterwards (`--target flash`).
 if(BOARD_SELFTEST_RUNNER AND TARGET drone_selftest)
   add_custom_target(
     selftest
@@ -133,12 +131,4 @@ if(BOARD_SELFTEST_RUNNER AND TARGET drone_selftest)
     DEPENDS drone_selftest
     USES_TERMINAL VERBATIM
   )
-elseif(TARGET flash-selftest)
-  add_custom_target(
-    selftest
-    COMMAND ${CMAKE_COMMAND} -E sleep 2 # the board restarts after flashing
-    COMMAND "${PROJECT_SOURCE_DIR}/scripts/run-selftest.sh"
-    USES_TERMINAL VERBATIM
-  )
-  add_dependencies(selftest flash-selftest)
 endif()

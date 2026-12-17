@@ -1,9 +1,8 @@
 // The bus clocks the STM32H7's peripherals run from, read back from the RCC's registers so the
 // drivers stay right whatever clock set-up the board chose (RM0433, chapter 8).
 //
-// The H7 has one more divider than the F4. The CPU's clock (SystemCoreClock) is divided once for
-// the AHB and AXI buses (HCLK, which ST's code keeps in SystemD2Clock), and HCLK again for each
-// APB bus.
+// The CPU's clock (SystemCoreClock) is divided once for the AHB and AXI buses (HCLK, which ST's
+// code keeps in SystemD2Clock), and HCLK again for each APB bus.
 #pragma once
 
 #include <stm32h7xx.h>

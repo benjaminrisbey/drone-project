@@ -1,7 +1,6 @@
 # The Lucid H7: the plan
 
-The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
-with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver, it answers
+The drone's flight controller is a TBS Lucid H7: an STM32H743 at 400 MHz, with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver, it answers
 the settings link over the board's own USB socket
 ([step 9](#step-9-usb)) and measures its battery's voltage
 ([step 7](#step-7-the-battery)). It has never armed there: it has no receiver yet (step 4).
@@ -33,25 +32,6 @@ battery ([step 7](#step-7-the-battery)).
     sector, the USB socket, as the serial port the settings link is on, and the converter that
     measures the battery, against the chip's own reference voltage. And, by the flight
     firmware with a 6S pack plugged in, the battery pin's scale, against a multimeter.
-
-## What's different from the Nucleo
-
-| | Nucleo-F411RE | Lucid H7 |
-|---|---|---|
-| Chip | STM32F411, Cortex-M4, 100 MHz | STM32H743, Cortex-M7, 400 MHz (480 on newer chips) |
-| Registers | F4's | H7's: the serial ports, SPI, flash and clocks all differ, so a new `chip/stm32h7/` |
-| Clock | 8 MHz from the ST-Link | Its own 8 MHz crystal. The power supply must be set up before the PLL |
-| RAM | One block | Several. DMA can't reach the fastest one, where our variables go, so DMA buffers go in another (`.dma_buffers` in the linker script) |
-| Fault handler | `chip/stm32f4/fault.cpp` | The same code: Cortex-M7 faults the same way. Its record sits in DTCM, which the data cache never holds, and is written a whole word at a time, which this chip's RAM [needs](#what-the-first-runs-found) for it to be there after the restart |
-| Flash | 512 KiB, one bank | 2 MiB in two banks. The settings sit in the second, so saving doesn't stop the program |
-| IMU | ICM-42688 on a breadboard | Two of the same chip on the board, so the same driver. (We expected MPU6000s, which some Lucids have: the driver written for them, `devices/mpu6000.cpp`, has never run on a chip) |
-| Motors | One timer for all four | Two timers, two motors each, so two DMA bursts |
-| Timer clock | 100 MHz | 200 MHz: a DShot600 bit is 333 counts |
-| Settings link | The ST-Link's serial port | The board's USB port, with the chip itself as the USB device ([step 9](#step-9-usb)) |
-| Self-test's report | Printed on that serial port | No serial port reaches the computer without soldering. Left in RAM, and read out through the chip's own USB loader |
-| Sending a program | The ST-Link, whatever the chip is doing | The chip's own USB loader, which the BOOT button starts, or the firmware when asked ([`scripts/flash-dfu.sh`](#sending-the-firmware)) |
-| Battery | None: its voltage is always 0 | Voltage, through one of the chip's converters ([step 7](#step-7-the-battery)). The self-test reads the current's pin too. The firmware doesn't yet |
-| Debugger | On the board | The Nucleo's ST-Link, wired to the SWD pads |
 
 ## The pins
 
@@ -105,8 +85,7 @@ Each step ends with something to see. Propellers off throughout.
    switches reach the firmware over their whole travel
    ([what it showed](#step-4-the-receiver)).
 5. **Motors,** the rest of `motors.cpp`: two timers, two DMA bursts, and `stop_now()` for both.
-   *Done when* the self-test's DShot and stop checks pass with no frame wrong, as on
-   [the Nucleo](4-the-nucleo.md#what-the-self-test-found). **Done,** 17 December 2026: the six
+   *Done when* the self-test's DShot and stop checks pass with no frame wrong. **Done,** 17 December 2026: the six
    checks pass on the board, in the debug build and the release build
    ([what they found](#step-5-the-motors)). Not yet with a motor turning: that is step 8. A
    powered ESC has since beeped that it armed on the firmware's "stop"
@@ -163,20 +142,23 @@ dfu-util -a 0 -s 0x08000000 -D build/firmware-lucid-debug/firmware/drone_blink.b
 other target is the option bytes. Then unplug, and plug in again without the button: the program
 starts.
 
+`dfu-util` comes with each of the project's tool set-ups. On Linux it also needs a udev rule to
+reach the loader without root, or `dfu-util -l` says `Cannot open DFU device 0483:df11` instead
+of listing it. Ubuntu's and Arch's `dfu-util` packages bring the rule with them. Nix's doesn't,
+and `scripts/udev/70-drone-project.rules` has it too (the file says how to install it).
+
 **Over SWD,** for when a debugger is needed: every flash is one command, and a crashed program
-can be looked into. The Nucleo's ST-Link does it. Take both jumpers off the Nucleo's CN2, which
-disconnects its ST-Link from the Nucleo's own chip, and wire its CN4 header to the Lucid's SWD
-pads, the four beside the USB socket on the side that faces the sky (CN4's pins are in ST's
-manual for the Nucleo, UM1724):
+can be looked into. Wire an ST-Link to the Lucid's SWD pads, the four beside the USB socket on
+the side that faces the sky:
 
-| CN4 pin | Lucid pad | |
+| ST-Link | Lucid pad | |
 |---|---|---|
-| 1 | 3V3 | The ST-Link only measures this voltage: it doesn't power the Lucid |
-| 2 | CLK | |
-| 3 | GND | |
-| 4 | DIO | |
+| VDD (target voltage) | 3V3 | The ST-Link only measures this voltage: it doesn't power the Lucid |
+| SWCLK | CLK | |
+| GND | GND | |
+| SWDIO | DIO | |
 
-Power the Lucid from its own USB port, so both boards are plugged into the computer.
+Power the Lucid from its own USB port, so both it and the ST-Link are plugged into the computer.
 
 ```bash
 cmake --build --preset firmware-lucid-debug --target flash-blink
@@ -214,8 +196,8 @@ cached first (the linker script says how).
 
 No battery; propellers off. Nothing to solder.
 
-The Nucleo's self-test prints its report on a serial port that the ST-Link carries to the
-computer. The Lucid has no such thing: its serial ports are solder pads, and its USB socket needs
+A self-test would usually print its report on a serial port. The Lucid has none to hand: its
+serial ports are solder pads, and its USB socket needs
 a driver of ours, which came last ([step 9](#step-9-usb)) and which a self-test shouldn't lean
 on. But the chip's ROM holds a program that does speak USB,
 the loader that the BOOT button starts, and it can read the chip's memory out as well as write
@@ -319,10 +301,9 @@ self-test has three more lines.
 
 What was written for it:
 
-- **`chip/stm32h7/spi.cpp`.** The H7's SPI is a newer design than the F4's: it has FIFOs, and a
-  transfer has to be started as well as enabled. Started once and given no length, the bus
-  clocks whenever a byte is waiting to go, which makes it behave like the F4's: write a byte,
-  wait for the one that came back. Its data registers must be read and written a byte at a
+- **`chip/stm32h7/spi.cpp`.** The H7's SPI has FIFOs, and a transfer has to be started as well
+  as enabled. Started once and given no length, the bus clocks whenever a byte is waiting to
+  go: write a byte, wait for the one that came back. Its data registers must be read and written a byte at a
   time: a 32-bit write queues four bytes.
 - **SPI1's clock is not its bus's.** SPI1 to SPI3 run from the PLL's Q output, 100 MHz, which
   `clocks.hpp` now works out from the PLL's registers; SPI4 runs from APB2, also 100 MHz.
@@ -339,10 +320,9 @@ IMU 2: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: acce
 
 - **The IMUs are ICM-42688-Ps, not MPU6000s.** Lucids were built with either, and we had
   assumed the other. The first run, with the MPU6000 driver, failed on both chips' identity,
-  `0x47` where an MPU6000 says `0x68`. The ICM-42688-P is the chip the Nucleo's breadboard
-  module carries, so its driver was already written; `board.hpp` now names it. That module
-  hasn't arrived, so these runs are the first that driver has made on a chip. It needed no
-  change: the chip takes its set-up, which is read back, and gives 1 g and 1000 samples a second.
+  `0x47` where an MPU6000 says `0x68`. A driver for the ICM-42688-P was already written;
+  `board.hpp` now names it. These runs are the first that driver has made on a chip. It needed
+  no change: the chip takes its set-up, which is read back, and gives 1 g and 1000 samples a second.
 - **Both buses and both chip-selects work.**
 - **PB2 is the first IMU's data-ready pin,** which only Betaflight's file said.
 - **The second IMU's Z reads about 0.07 g high,** in every pose: level it shows about 0.94 g
@@ -409,7 +389,7 @@ No battery; propellers off. The flight controller stays plugged into the ESC. Ru
 | `DShot600, paced` | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
 | `PWM` | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
 
-What differs from [the Nucleo's](4-the-nucleo.md):
+What this board needs:
 
 - **Two timers, so two of everything.** Motors 1 and 2 are on TIM3 and motors 3 and 4 on TIM5,
   each with a DMA stream and a buffer of its own. `write()` sets both up and then starts one
@@ -444,8 +424,8 @@ PWM: M1 1000.00, M2 1250.00, M3 1500.00, M4 2000.00 us; one every 2500 us  [PASS
 - **No frame wrong,** in either build, on the first run. That is the release build above; in
   the debug build a DShot600 frame takes 57 µs and a DShot300 frame 85, well inside the loop's
   millisecond.
-- **The four pins are the motors' pins, in order.** The four frames read back are the ones
-  [the Nucleo](4-the-nucleo.md#what-the-self-test-found) reads back for the same four commands.
+- **The four pins are the motors' pins, in order.** Each read back the frame sent to its
+  motor.
 - **The pins read back right with the ESC plugged in and not powered:** it doesn't hold the
   lines down.
 - **`stop_now()` is safe before the outputs exist.** It writes to the timers and the DMA with
@@ -465,14 +445,14 @@ second bank. `chip/stm32h7/system.cpp` now has the two functions `hal/system.hpp
 chip for: `settings_flash()`, the sector as it reads now, and `settings_flash_write()`, which
 erases it and writes a record at its start.
 
-What differs from [the Nucleo's](4-the-nucleo.md):
+What this chip's flash needs:
 
 - **Three locks, and a save opens one.** Each of the H7's two banks has a lock and a key of
   its own, and the option bytes have a third. The program is in bank 1 and the settings in
   bank 2. A save unlocks bank 2 and locks it again, so nothing in the driver can erase or write
   the program, or change the option bytes.
 - **The program keeps running through a save.** Bank 2 is erased while the CPU runs from
-  bank 1, so interrupts are served for the second it takes. The F4 stands still for it.
+  bank 1, so interrupts are served for the second it takes.
 - **Flash is written 32 bytes at a time,** a "flash word", and each flash word keeps an
   error-correcting code of its own. It can be written once after an erase. So the driver
   erases, checks that every flash word of the sector reads as erased, writes, and reads the
@@ -573,7 +553,7 @@ measure. The chip measures the pin with an analog-to-digital converter, and the 
 multiplies by 11 again. That 11 is Betaflight's and ArduPilot's figure for this board. A
 multimeter agrees with it at 2.56 V, and at a 6S pack's 23.9 V to 0.05 V.
 
-Three new files for it, and one for the Nucleo:
+Three new files for it:
 
 - **`chip/stm32h7/adc.cpp`,** the converter's driver, behind `hal/adc.hpp`. A reading is
   started and collected later, or waited for, which takes 33 us.
@@ -582,8 +562,6 @@ Three new files for it, and one for the Nucleo:
   and collected on a later one, so the loop never waits for the converter.
 - **`fw/battery.hpp`,** in the part of the firmware that also builds for the PC: the scale and
   the smoothing (each reading moves the figure an eighth of the way), with unit tests.
-- **`bsp/nucleo_f411re/battery.cpp`:** the Nucleo can't measure a battery, so its voltage is
-  always 0, which the live data takes as "not measured".
 
 What the driver has to get right on this chip:
 
@@ -890,9 +868,22 @@ slider at a time (17 December 2026). The first time a motor has turned under thi
   other way at a little over twice the speed would look the same.
 - **In motor 1's video the motor pulsed:** on for about 0.55 s and off for 0.5 s, a dozen times.
   That is the firmware's half-second hold with a request coming about once a second, not every
-  0.1 s. The likely cause, not confirmed: the page waits between requests with a timer, and a
-  browser slows a page's timers to one a second while the page isn't showing. It fails the
-  safe way, with the motor stopped.
+  0.1 s. It failed the safe way, with the motor stopped.
+- **A hidden page asks once a second,** measured in Chromium 159 with the pretend flight
+  controller (17 December 2026). The page waits between requests with a timer, and a browser
+  lets a hidden page's timers run only once a second. While the page showed, MOTORS went out
+  every 0.1 s: 50 requests in 4.9 s. Behind another tab it went out every 1.0 s: 20 requests in
+  19 s, none more than 1 ms early or late. With the half-second hold that is half a second on
+  and half a second off, close to the video's 0.55 s and 0.5 s.
+- **The page now stops the motor test when it is hidden**
+  ([The motor test](../configurator/index.md#the-motor-test)): every slider goes back to 0, one
+  request of 0 goes at once, and a note says why. Measured the same way: one request of 0 as
+  the tab was hidden, then none in the 20 s behind the other tab, and none once it showed
+  again. The firmware's hold is as it was.
+- **Not seen on the drone.** Whether the page was hidden while motor 1's video was made isn't
+  known, so the hidden page fits the pulse but isn't proven to be its cause. The measurement
+  used the pretend flight controller, not a USB port. And no motor has been watched since the
+  change: it should stop once when the page is hidden, and stay stopped.
 - **Which way a motor turns is kept in the ESC,** not in this firmware. AM32's public source
   takes DShot commands for it: 7 and 8 set the direction and 12 saves it, each acted on once
   it has come six times in a row to an ESC that is armed with its motor stopped.
@@ -904,13 +895,12 @@ The firmware had only ever sent throttle. It now has a message for the settings 
 turn and to store it, with those [DShot commands](../protocols/2-dshot.md#commands). Checked
 first with no ESC (17 December 2026):
 
-- **The command's frame is right on both boards' pins.** The self-test's new line,
+- **The command's frame is right on the pins.** The self-test's new line,
   `DShot command on the pins`, read `0x0110` back from motor 2's pin, which is "turn the
   reversed way" worked out by hand, and "stop" from the other three. On the Lucid, with no
   battery, the whole self-test then read 18 passed, 0 failed.
-- **A change lasts 2.1 s on the Nucleo, and the loop misses no step** while it is sent.
-  Meanwhile the motor test's request came back as 0 for every motor, and a save, another
-  motor's change and the same motor's other direction were each refused.
+- **While a change is sent,** the motor test's request comes back as 0 for every motor, and a
+  save, another motor's change and the same motor's other direction are each refused.
 - **The same change asked for twice** got the same answer and went on as one change.
 - **The Lucid holds this firmware,** sent over USB and read back the same.
 
@@ -1000,8 +990,7 @@ twist). So on the bench, raise the throttle a little at a time with a finger on 
 
 No battery; propellers off. Nothing to solder.
 
-The Nucleo's settings link is a serial port, and the ST-Link half of that board turns it into
-USB. The Lucid's USB socket goes straight to the chip, so the chip must be a USB device itself
+The Lucid's USB socket goes straight to the chip, so the chip must be a USB device itself
 and say what kind. Ours says "a serial port" (USB's CDC-ACM class). Linux, Windows and macOS
 each have a driver for that, and the settings page opens it like any other port. Nothing above
 the port changes: `main.cpp` reads and writes bytes.
@@ -1016,7 +1005,8 @@ It is written in two halves:
   the `init`, `read` and `write` that `hal::Uart` has.
 
 A board now says which kind of port its settings link is on:
-`using SettingsPort = hal::UsbSerial;` on the Lucid, `hal::Uart` on the Nucleo
+`using SettingsPort = hal::UsbSerial;` on the Lucid, where a board with a serial-to-USB chip
+would say `hal::Uart`
 ([adding a board](2-adding-a-board.md#a-board)).
 
 What USB needs of the chip that nothing before it did:
@@ -1053,7 +1043,7 @@ board's port to whoever is sitting at the computer; the file says how to install
 
 - **The computer finds it,** in half a second to a second, as `drone-project TBS-LUCID-H7`
   with the chip's unique number for a serial number. Linux's serial driver takes it and makes
-  a port for it (`/dev/ttyACM1` here, after the Nucleo's). The debug build's line, and what
+  a port for it (`/dev/ttyACM1` here). The debug build's line, and what
   `lsusb` says:
 
     ```text
@@ -1134,8 +1124,7 @@ LIVE > t=1106 ms, disarmed, won't arm: no radio link, flags: angle mode  [0.2 ms
 
 - **It starts, finds its IMU and runs its steps,** with none missed in 40 s. The slowest step
   took 52 us in the release build and 157 us in the debug build, of the 1000 us there are.
-- **It answers in a fifth of a millisecond.** Through the Nucleo's ST-Link, at 115 200 baud,
-  an answer takes about 4 ms.
+- **It answers in a fifth of a millisecond.**
 - **All 27 settings read back,** at their defaults (`settings_link.py PORT list`).
 - **Its own save works.** Setting 3 was set to 60 and saved, which took 1.0 s. After a restart
   it read 60. Then RESET and SAVE: the settings' sector, copied out through the loader, was
@@ -1149,7 +1138,7 @@ LIVE > t=1106 ms, disarmed, won't arm: no radio link, flags: angle mode  [0.2 ms
   hand, and each time a script needed it.
 - **The board's clock runs 0.10 % fast.** Over 40 s the board counted 39 ms more than the
   computer did (`settings_link.py PORT watch 40`), and at the same rate in three shorter runs.
-  The Nucleo, on the same computer, is within 0.01 %. That is the clock everything but USB is
+  That is the clock everything but USB is
   timed by, made from the 8 MHz part on the chip's HSE pins. A crystal is rarely more than
   0.005 % out, so that part may be a ceramic resonator, which nobody has checked. Nothing in
   the firmware minds a thousandth: a step's length is measured by the same clock as the gyro's
@@ -1165,9 +1154,6 @@ Not done yet:
 
 - **Any computer but this one,** which runs Linux. Windows and macOS have the same kind of
   driver, and neither has seen the board.
-- **The Nucleo with this firmware.** It builds, and LOADER's refusal on a board with no loader
-  is checked on the PC. The Nucleo itself still runs an older build, which refuses LOADER as
-  a message it doesn't know.
 
 The pair of numbers the board gives the computer, `1209:0001`, is for testing at home: it is
 one of sixteen that [pid.codes](https://pid.codes/1209/0001/) keeps for that, it isn't unique
@@ -1195,6 +1181,10 @@ to us, and firmware given to anyone else needs a pair of its own.
 - ~~**The battery's scale,** 11: the settings page's voltage against a multimeter's, with a
   battery plugged in.~~ [Compared](#with-a-battery): 23.85 V against 23.9 V on a 6S pack.
 - **The current sensor's scale,** against a known load.
+- **The motor test with the page hidden.** Spin a motor from the settings page, then switch to
+  another tab. It should stop once and stay stopped, and the page should say why when it shows
+  again. So far only [measured in a browser](#the-motors-one-at-a-time), with the pretend
+  flight controller.
 - ~~**The fault record after a power cut.**~~ The H7's RAM has error correction, and start-up
   reads the record, and the other marks kept in `.noinit`, before anything has written to them.
   Checked 16 December 2026: the board was unplugged and plugged in again without the button, and

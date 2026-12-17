@@ -188,7 +188,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       expect(hello).toMatchObject({
         listVersion: 1,
         firmwareVersion: '0.1.0',
-        board: 'NUCLEO-F411RE',
+        board: 'TBS-LUCID-H7',
       })
       expect(hello.settingCount).toBeGreaterThan(0)
     })

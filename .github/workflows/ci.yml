@@ -78,6 +78,19 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+      # Unreal builds flight_core and sim_core from wrappers we commit
+      # (sim/unreal/cmake/UnrealWrappers.cmake), which have to be written again whenever a file is
+      # added to either library or taken out. This writes them, and fails if that changed them.
+      - name: Unreal's wrappers match the libraries' source lists
+        if: matrix.preset == 'host-debug'
+        run: |
+          cmake --build --preset host-debug --target unreal_wrappers
+          # So that git diff shows a wrapper that's new, too.
+          git add --intent-to-add sim/unreal/Source/DroneSimCore/Private/Generated
+          if ! git diff --exit-code -- sim/unreal/Source/DroneSimCore/Private/Generated; then
+            echo "::error::Unreal's wrappers are out of date: run cmake --build --preset host-debug --target unreal_wrappers and commit what changes."
+            exit 1
+          fi
 
   host-windows:
     name: Host build and tests (Windows, MSVC)
@@ -104,8 +117,6 @@ jobs:
       fail-fast: false
       matrix:
         preset:
-          - firmware-nucleo-debug
-          - firmware-nucleo-release
           - firmware-lucid-debug
           - firmware-lucid-release
     steps:
@@ -125,15 +136,15 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the built firmware
-        if: matrix.preset == 'firmware-nucleo-release'
+        if: matrix.preset == 'firmware-lucid-release'
         uses: actions/upload-artifact@v7
         with:
-          name: firmware-nucleo-f411re
+          name: firmware-lucid-h7
           path: |
-            build/firmware-nucleo-release/firmware/drone_firmware.elf
-            build/firmware-nucleo-release/firmware/drone_firmware.bin
-            build/firmware-nucleo-release/firmware/drone_firmware.hex
-            build/firmware-nucleo-release/firmware/drone_firmware.map
+            build/firmware-lucid-release/firmware/drone_firmware.elf
+            build/firmware-lucid-release/firmware/drone_firmware.bin
+            build/firmware-lucid-release/firmware/drone_firmware.hex
+            build/firmware-lucid-release/firmware/drone_firmware.map
 
   configurator:
     name: Settings page

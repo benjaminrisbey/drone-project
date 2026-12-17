@@ -1,5 +1,5 @@
-// Pins. The F4 and the H7 have the same GPIO registers, so this interface fits both of our chips;
-// each chip's folder (chip/<family>/gpio.cpp) knows where its ports are and how to clock them.
+// Pins. The chip family's folder (chip/<family>/gpio.cpp) knows where its ports are and how to
+// clock them.
 #pragma once
 
 #include <cstdint>

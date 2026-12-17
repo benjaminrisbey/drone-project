@@ -1,5 +1,5 @@
 // Time on the STM32H7. TIM2, one of the H743's two 32-bit timers, counts microseconds in
-// hardware. (The other, TIM5, is what the F4 uses, and on the Lucid it drives two of the motors.)
+// hardware. (The other, TIM5, drives two of the Lucid's motors.)
 // SysTick interrupts every millisecond, and its handler brings the millisecond count up to date
 // from TIM2: so the two can't drift apart, and milliseconds aren't lost when the handler can't
 // run for a while.

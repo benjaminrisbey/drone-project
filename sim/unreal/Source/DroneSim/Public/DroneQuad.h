@@ -3,8 +3,8 @@
 // The quad on screen: the model in Content/Quad, put where the simulation's last snapshot says it
 // is, its props turning at the simulated rotor speeds, and the camera the player looks through. It
 // ticks after physics, so it shows the steps the subsystem ran before physics in the same frame.
-// Every position and attitude goes through sim::to_unreal() (sim/src/unreal_frames.hpp): nothing
-// here converts frames by hand.
+// Every position and attitude goes through sim::to_unreal()
+// (sim/unreal/bridge/include/sim/unreal_frames.hpp): nothing here converts frames by hand.
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"

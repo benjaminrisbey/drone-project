@@ -267,7 +267,7 @@ board showed). What the sources said, where they disagreed, and which the board 
   loader as well.
 - **The ROM loader** uses HSI48 and the CRS for its own DFU (AN2606, section 63).
 - **The HSE isn't as exact as a crystal's.** The flight firmware's millisecond count gains
-  0.10 % on the computer's clock (39 ms in 40 s; the Nucleo on the same computer, 0.01 %). So
+  0.10 % on the computer's clock (39 ms in 40 s). So
   HSI48 with the CRS is the better USB clock here than PLL3 from the HSE, which would start
   0.10 % out of the 0.25 % USB allows.
 - **IDs.** BF uses ST's `0483:5740`; AP uses pid.codes' `1209:5740`, registered to ArduPilot.
@@ -487,7 +487,7 @@ The presets in `CMakePresets.json`, `firmware-lucid-debug` and `firmware-lucid-r
 
 ## 10. OpenOCD
 
-- `interface/stlink.cfg` (hla driver; covers ST-Link V2-1, which the Nucleo-F411RE has) plus
+- `interface/stlink.cfg` (hla driver; covers the ST-Link V2, V2-1 and V3) plus
   **`target/stm32h7x_dual_bank.cfg`**. Plain `target/stm32h7x.cfg` sets `DUAL_BANK 0` and only
   declares flash bank 1 (0x08000000), so OpenOCD couldn't erase or write the settings sector in
   bank 2. `stm32h7x_dual_bank.cfg` is just `set DUAL_BANK 1` + `source [find target/stm32h7x.cfg]`.

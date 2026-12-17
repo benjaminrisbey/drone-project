@@ -97,7 +97,7 @@ std::vector<std::uint8_t> send(fw::SettingsLink& link, const std::vector<std::ui
 
 struct Fixture {
     FakeHost host;
-    fw::SettingsLink link{host, "0.1.0", "NUCLEO-F411RE", fc::Config{}};
+    fw::SettingsLink link{host, "0.1.0", "TBS-LUCID-H7", fc::Config{}};
 };
 
 } // namespace

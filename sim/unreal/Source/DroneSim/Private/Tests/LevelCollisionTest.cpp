@@ -1,7 +1,7 @@
 // Checks of what the quad hits in a level's own collision (FUnrealSurfaces). Each plays the test
 // field in the editor (Play In Editor), an empty level, puts boxes or meshes of its own there, and
 // throws the quad at them with FDroneSimulation::Throw: a disarmed quad, given a start and a
-// speed, stepped as the game steps it. unreal/README.md says what each test checks.
+// speed, stepped as the game steps it. sim/unreal/README.md says what each test checks.
 
 #include "Components/StaticMeshComponent.h"
 #include "CoreMinimal.h"

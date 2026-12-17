@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Watches the board's live data while you move the radio's sticks and switches: the check that
-a real receiver works end to end (docs/firmware/4-the-nucleo.md).
+a real receiver works end to end (docs/firmware/1-building-and-flashing.md).
 
     rc_check.py PORT SECONDS
 
