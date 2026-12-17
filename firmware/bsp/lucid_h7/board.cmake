@@ -28,9 +28,11 @@ set(BOARD_DEFINES USE_PWR_LDO_SUPPLY)
 # bank 2. A file of our own, because the flash target passes this value to a single `-f`.
 set(BOARD_OPENOCD_CONFIG "${CMAKE_CURRENT_LIST_DIR}/openocd.cfg")
 
-# The chip family's drivers (firmware/chip/<BOARD_CHIP>/). All six files are there, but
-# system.cpp has no settings in flash yet, so the flight firmware can't be built: while this line
-# is here, firmware/CMakeLists.txt leaves it out. Delete the line when system.cpp is finished.
+# The chip family's drivers (firmware/chip/<BOARD_CHIP>/). All six files are written. The
+# BOARD_CHIP_FILES line stays all the same, because while it is here firmware/CMakeLists.txt
+# leaves the flight firmware out, and main.cpp can't be built for this board yet: it asks for
+# board::kSettingsUart, and this board's settings link is to be its USB socket, which has no
+# driver (step 9 of the plan). Delete the line when board.hpp has that port.
 set(BOARD_CHIP stm32h7)
 set(BOARD_CHIP_FILES fault gpio spi system time uart)
 set(BOARD_SOURCES

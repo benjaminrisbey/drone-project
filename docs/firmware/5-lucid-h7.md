@@ -10,8 +10,9 @@ What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
 (`board.cpp`), the blink program (`blink.cpp`), the self-test (`selftest.cpp`), the page of
 memory it reports on (`report.cpp`) and the motor outputs (`motors.cpp`); and the chip's drivers in
-`firmware/chip/stm32h7/`: `fault.cpp`, `gpio.cpp`, `spi.cpp`, `time.cpp`, `uart.cpp`, and a
-`system.cpp` that has the pin interrupts and not yet the settings in flash.
+`firmware/chip/stm32h7/`: `fault.cpp`, `gpio.cpp`, `spi.cpp`, `system.cpp`, `time.cpp` and
+`uart.cpp`. All six a chip needs are there. The flight firmware itself still isn't built for the
+board: its settings link needs a port, and this board's is its USB socket (step 9).
 
 !!! warning "Mostly not tested on the board"
     Everything here comes from Betaflight's and ArduPilot's files for this board, checked against
@@ -20,7 +21,8 @@ memory it reports on (`report.cpp`) and the motor outputs (`motors.cpp`); and th
     LEDs' pins, the crystal and the clock set-up, by the blink program; and by the self-test, the
     chip's revision, USART6 inside the chip (not its pads), the fault handler, the way into and
     out of the chip's USB loader, both IMUs with their buses and chip-selects, the first IMU's
-    data-ready pin, and the four motor pins with their timers.
+    data-ready pin, the four motor pins with their timers, and saving to the settings' flash
+    sector.
 
 ## What's different from the Nucleo
 
@@ -95,7 +97,9 @@ Each step ends with something to see. Propellers off throughout.
    checks pass on the board, in the debug build and the release build
    ([what they found](#step-5-the-motors)). Not yet with the ESC powered: that is step 8.
 6. **Settings in flash,** the rest of `system.cpp`. *Done when* a saved setting survives a
-   power cut.
+   power cut. **Done,** 17 December 2026: the self-test saves, reads back and mends a
+   spoiled sector on the board, in the debug build and the release build, and a saved record
+   came through a power cut unchanged ([what it found](#step-6-settings-in-flash)).
 7. **The battery,** a small ADC driver. *Done when* the settings page shows the pack's voltage
    to within 0.1 V of a multimeter.
 8. **The bench checks:** each motor's place and direction (the settings page's
@@ -390,6 +394,112 @@ PWM: M1 1000.00, M2 1250.00, M3 1500.00, M4 2000.00 us; one every 2500 us  [PASS
 
 Not tested: a powered ESC, or a motor. Which motor is on which output, and which way each
 turns, is step 8.
+
+## Step 6: settings in flash
+
+No battery; propellers off. Nothing to solder.
+
+The settings are kept in the flash's last sector: 128 KiB at `0x081E0000`, sector 7 of the
+second bank. `chip/stm32h7/system.cpp` now has the two functions `hal/system.hpp` asks every
+chip for: `settings_flash()`, the sector as it reads now, and `settings_flash_write()`, which
+erases it and writes a record at its start.
+
+What differs from [the Nucleo's](4-the-nucleo.md):
+
+- **Three locks, and a save opens one.** Each of the H7's two banks has a lock and a key of
+  its own, and the option bytes have a third. The program is in bank 1 and the settings in
+  bank 2. A save unlocks bank 2 and locks it again, so nothing in the driver can erase or write
+  the program, or change the option bytes.
+- **The program keeps running through a save.** Bank 2 is erased while the CPU runs from
+  bank 1, so interrupts are served for the second it takes. The F4 stands still for it.
+- **Flash is written 32 bytes at a time,** a "flash word", and each flash word keeps an
+  error-correcting code of its own. It can be written once after an erase. So the driver
+  erases, checks that every flash word of the sector reads as erased, writes, and reads the
+  whole sector back.
+- **A flash word whose bits and code don't match can't be read.** The flash answers with a
+  bus error, which the CPU takes as a fault.
+
+!!! warning "A power cut during a save"
+    ST's manual doesn't promise what the sector holds if the chip loses power or is reset
+    during an erase or a write, and a flash word left half done is one that can't be read. The
+    firmware reads its settings as it starts, so without care that is a board that faults at
+    every start, until the sector is erased from outside. Betaflight has no handling for it;
+    ArduPilot's bootloader looks for such words and erases the sector.
+
+    Our driver reads the sector first with that one fault ignored. A sector with such a word in
+    it counts as holding no settings: the firmware starts on the defaults, and its next save
+    erases the sector, which mends it. What a power cut during a save can cost is the saved
+    settings, not the board.
+
+The self-test has three lines for it:
+
+| Line | Checks | Runs |
+|---|---|---|
+| `settings flash` | Where the sector is, that the option bytes don't write-protect it, that every flash word of it can be read, and that all three locks are on. It also prints what the sector holds | Every time. Reads only |
+| `settings save` | A record with every setting changed is saved, then a record of the defaults over it. Each time the sector holds that record and nothing else, and it reads back as the same settings. A write bigger than the sector is refused. The millisecond count keeps time through a save. The locks are on again afterwards | Only when asked |
+| `settings, a bad flash word` | Eight flash words at the far end of the sector are written a second time without an erase, which makes what a save cut short can leave. Reading them makes no fault, the sector counts as holding nothing, and a save mends it | Only when asked |
+
+The last two erase the sector, so they would wipe saved settings. They run only when the sector
+holds a request for them, and only this puts one there, through the loader, erasing the sector
+to do it:
+
+```bash
+scripts/run-selftest-dfu.sh --try-saving build/firmware-lucid-debug/firmware/drone_selftest.bin
+```
+
+They leave a record of the default settings, which the firmware reads as it would read none.
+
+What the runs found, 17 December 2026 (the release build):
+
+```text
+settings flash: 128 KiB at 0x081E0000, bank 2's sector 7, not write-protected, every flash word of it readable (3157 us to read them all); both banks and the option bytes locked, holding a request to try saving  [PASS]
+settings save: a record of 122 bytes with 27 of 27 settings changed: saved, the sector holding it and nothing else, and read back as the same settings (990 ms). Over it, a record of the defaults: saved, the sector holding it and nothing else, and read back as the same settings (978 ms, record CRC 0x6FF70320). A write one byte bigger than the sector: refused, the record kept. Through the first save the millisecond count read 1001 ms and the timer 1001: interrupts were served. Both banks and the option bytes locked afterwards  [PASS]
+settings, a bad flash word: 8 flash words written a second time with no erase between (the flash's status after: 0x00010000). Read with the fault ignored: 5 refused, 3 handed over with one bit corrected. The first refusal: CFSR 0x00008200, fault address 0x081FFF00, the flash's status 0x04010000 at read 1 of it, the flash word it blames at 0x081FFF00. The sector then counted as holding nothing. A save mended it: every flash word readable, the defaults' record read back (record CRC 0x6FF70320). Both banks and the option bytes locked afterwards  [PASS]
+17 passed, 0 failed.
+```
+
+- **All 17 pass,** in the debug build and the release build. With no request, the
+  self-test has 15 checks, and says the save wasn't tried.
+- **A save takes a second:** 0.98 to 0.99 s in the release build, 1.02 s in the debug build.
+  ST's data sheet gives 1.1 s for the erase, 2.2 s at most, and at least 10 000 erases in the
+  sector's life.
+- **Reading the sector with the fault ignored takes 3 ms** (10 in the debug build). The
+  firmware does it once, as it starts.
+- **Five of the eight spoiled words were refused.** The CPU's record, `0x00008200`, is a bus
+  fault with the address known, and the address is the word's own. The flash's flag and the
+  word it blames agree.
+- **The other three were handed over as "one bit corrected",** with wrong bits. With that much
+  wrong, the code can take the damage for a single bad bit. The flash's own check isn't the
+  last word, then: the CRC in the settings record is.
+- **The flash's own flag can come late.** In one run of the release build the flash's status,
+  read straight after a refused read, didn't have its flag up yet, though the CPU's record
+  did. The driver goes by the CPU's record.
+- **Read from outside the program too.** The chip's loader reads the sector out
+  (`dfu-util -a 0 -s 0x081E0000:131072 -U file`): the record, with a CRC-32 that a computer
+  agrees with, then `0xFF` to the end, the eight spoiled words included.
+
+- **A saved record comes through a power cut.** With the record the save checks leave in the
+  sector, the board was unplugged for ten seconds and plugged in again without the button. The
+  self-test it ran as it powered up found the record, with the same CRC:
+
+    ```text
+    settings flash: 128 KiB at 0x081E0000, bank 2's sector 7, not write-protected, every flash word of it readable (10073 us to read them all); both banks and the option bytes locked, holding saved settings (0 of 27 away from their defaults; record CRC 0x6FF70320)  [PASS]
+    ```
+
+    And the sector read out through the loader before the cut and after it is the same, byte
+    for byte. The record is one of the default values, so that nothing the checks leave behind
+    changes how the firmware flies. To repeat it: run the save checks, copy the sector out,
+    unplug, plug in, run `scripts/run-selftest-dfu.sh` with no argument, and copy the sector
+    out again.
+
+Not tested:
+
+- **A real power cut during a save.** The self-test makes the damage another way, by writing
+  flash words twice.
+- **The flight firmware's own save** on this board: its SAVE comes over the settings link,
+  which needs USB (step 9). Until then `main.cpp` isn't built for the Lucid.
+- **The data cache.** It is off. The driver empties it over the sector after a save if it is
+  ever on, and that line has never run.
 
 ## To check on the board
 
