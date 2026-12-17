@@ -47,10 +47,11 @@ cmake --build --preset firmware-nucleo-debug --target selftest
 Self-test, NUCLEO-F411RE, firmware 0.1.0
 clock: 100000000 Hz, from the ST-Link's 8 MHz clock; 100 ticks took 100000 us  [PASS]
 DShot on the pins: M1 0x0000, M2 0x5104, M3 0x9BEC, M4 0xFFEE: read back from the pins, slowed 10000 times  [PASS]
-DShot600: 20000 frames, 0 us apart: time high within 0 .. 0 ticks of the bits sent; a frame takes 35 us  [PASS]
+DShot command on the pins: M1 0x0000, M2 0x0110, M3 0x0000, M4 0x0000: read back from the pins, slowed 10000 times  [PASS]
+DShot600: 20000 frames, 0 us apart: time high within 0 .. 0 ticks of the bits sent; a frame takes 102 us  [PASS]
 ...
-fault handler: the board restarted; the record says PC 0x08001940 (where the fault was made), in the main loop, CFSR 0x00010000, HFSR 0x40000000  [PASS]
-12 passed, 0 failed.
+fault handler: the board restarted; the record says PC 0x08004E3C (where the fault was made), in the main loop, CFSR 0x00010000, HFSR 0x40000000  [PASS]
+13 passed, 0 failed.
 ```
 
 Flash the firmware again afterwards (`--target flash`). The command runs
@@ -66,12 +67,13 @@ the fault handler check; the report carries on after it.
 !!! warning "ESC unplugged, or propellers off"
     The test makes throttle signals, but with the pins switched away from the timer, so they stay
     inside the chip. What reaches the motor pins is "stop" (a DShot frame of 0, and PWM's
-    1000 µs), and one frame slowed 10 000 times, which no ESC accepts. Don't rely on that.
+    1000 µs), and two frames slowed 10 000 times, which no ESC accepts. Don't rely on that.
 
 | Check | What it proves | How |
 |---|---|---|
 | Clock | The chip runs at 100 MHz from the ST-Link's crystal, and the millisecond count keeps time | Reads the clock registers, and times 100 ticks |
 | DShot on the pins | The right frame comes out of the right pin, first bit first, and the line ends low | Sends one frame 10 000 times slower and reads the pins |
+| DShot command on the pins | A [command](../protocols/2-dshot.md#commands) for one motor's ESC ("turn the reversed way", for motor 2) comes out of that motor's pin, and "stop" out of the other three | The same, with the frame that changing [a motor's direction](3-settings-link.md#a-motors-direction) sends |
 | DShot600, DShot300 | Every frame at real speed has exactly the pulses of its bits, with random throttle on all four motors | A second timer counts only while a motor's output is high |
 | DShot600, paced | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
 | PWM | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |

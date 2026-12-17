@@ -3,20 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../../index.html?raw'
 import type { Transport } from '../../src/link/link.ts'
 import {
+  DIRECTION,
   encodeHello,
   encodeMotors,
   HELLO,
   MOTORS,
+  parseDirection,
   parseMotors,
   parseSet,
   SET,
   SETTING,
+  type MotorDirection,
   type Setting,
 } from '../../src/link/messages.ts'
 import { encodePacket, PacketReader } from '../../src/link/msp.ts'
 import { startPage, type PageParts } from '../../src/page/page.ts'
 import { PretendFlightController } from '../../src/link/pretend.ts'
 import { UNDEFINED_INSTRUCTION_FIELDS } from '../helpers/faults.ts'
+import { examplePacket } from '../helpers/packets.ts'
 import { TestTransport } from '../helpers/transport.ts'
 import { showValue, showWithUnit } from '../../src/page/values.ts'
 
@@ -97,13 +101,18 @@ async function unsavedWarningIs(shown: boolean): Promise<void> {
   await vi.waitFor(() => expect(element('unsaved').hidden).toBe(!shown))
 }
 
-/** Calls `seen` with each message's number, just after the pretend flight controller gets it. */
-function watchRequests(seen: (message: number) => void): void {
+/**
+ * Calls `seen` with each message's number and its data, just after the pretend flight
+ * controller gets it.
+ */
+function watchRequests(
+  seen: (message: number, data: Uint8Array) => void,
+): void {
   const reader = new PacketReader()
   const realWrite = pretend.write.bind(pretend)
   vi.spyOn(pretend, 'write').mockImplementation(async (bytes) => {
     await realWrite(bytes)
-    for (const packet of reader.read(bytes)) seen(packet.message)
+    for (const packet of reader.read(bytes)) seen(packet.message, packet.data)
   })
 }
 
@@ -988,6 +997,334 @@ describe('the motor test', () => {
     expect(sliders()).toEqual(['0', '0', '0', '0'])
     expect(text('motor-1-kept')).toBe('0.0 %')
     expect(slider(1).disabled).toBe(true)
+  })
+
+  describe('a motor’s direction', () => {
+    const TELLING_MOTOR_2 =
+      "Telling motor 2's ESC to turn its reversed way. This takes two seconds."
+    const TOLD_MOTOR_2 =
+      'Motor 2 was told to turn its reversed way, and to keep it. Spin it to check. ' +
+      'If it turns the same way as before, try once more: ' +
+      'an ESC ignores this while its motor is still turning.'
+    const LINK_CLOSED =
+      "The flight controller didn't answer. The link is closed."
+
+    /** The two buttons of each motor: motor 1's Normal and Reversed, then motor 2's. */
+    function directionButtons(): HTMLButtonElement[] {
+      return [1, 2, 3, 4].flatMap((motor) => [
+        button(`motor-${motor}-normal`),
+        button(`motor-${motor}-reversed`),
+      ])
+    }
+
+    function directionsAreLocked(): boolean {
+      const locked = directionButtons().map((one) => one.disabled)
+      expect(new Set(locked).size).toBe(1)
+      return locked[0]!
+    }
+
+    /** Each MOTORS and DIRECTION request the pretend flight controller gets, in order. */
+    function watchMotorRequests(): (number[] | MotorDirection)[] {
+      const sent: (number[] | MotorDirection)[] = []
+      watchRequests((message, data) => {
+        if (message === MOTORS) sent.push(parseMotors(data))
+        if (message === DIRECTION) sent.push(parseDirection(data))
+      })
+      return sent
+    }
+
+    /** Opens the page, connects with the clock stopped, and ticks the box. */
+    async function openMotorTest(): Promise<void> {
+      openPage()
+      await connectNow()
+      propsOff().click()
+    }
+
+    /** What can be pressed or typed in while nothing runs, and can't while something does. */
+    function heldStill(): boolean[] {
+      return [
+        boxesAreLocked(),
+        button('save').disabled,
+        button('reset').disabled,
+        element<HTMLInputElement>('restore').disabled,
+        button('disconnect').disabled,
+        propsOff().disabled,
+        slider(1).disabled,
+        slider(4).disabled,
+        directionsAreLocked(),
+      ]
+    }
+
+    it('has two buttons for each motor, locked until the box says the propellers are off', async () => {
+      openPage()
+      await connectNow()
+      const labels = directionButtons().map((one) => one.textContent?.trim())
+      expect(labels).toEqual([1, 2, 3, 4].flatMap(() => ['Normal', 'Reversed']))
+      expect(directionsAreLocked()).toBe(true)
+
+      propsOff().click()
+      expect(directionsAreLocked()).toBe(false)
+
+      propsOff().click()
+      expect(directionsAreLocked()).toBe(true)
+    })
+
+    it.each([
+      ['direction request', 'motor-2-reversed'],
+      ['direction normal request', 'motor-4-normal'],
+    ])('sends the example "%s" for %s', async (name, id) => {
+      openPage()
+      const write = vi.spyOn(pretend, 'write')
+      await connectNow()
+      propsOff().click()
+
+      button(id).click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(write).toHaveBeenCalledWith(examplePacket(name))
+    })
+
+    it('says what it is doing for 2.5 s, then what was done', async () => {
+      await openMotorTest()
+
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(text('note')).toBe(TELLING_MOTOR_2)
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(text('note')).toBe(TELLING_MOTOR_2)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(text('note')).toBe(TOLD_MOTOR_2)
+      expect(pretend.motorsReversed).toEqual([false, true, false, false])
+    })
+
+    it('says so for a motor told to turn its normal way', async () => {
+      await openMotorTest()
+
+      button('motor-4-normal').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(text('note')).toBe(
+        "Telling motor 4's ESC to turn its normal way. This takes two seconds.",
+      )
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(text('note')).toContain(
+        'Motor 4 was told to turn its normal way, and to keep it.',
+      )
+    })
+
+    it('holds everything still for those 2.5 s, as while a write runs, and then lets go', async () => {
+      await openMotorTest()
+      const free = heldStill().map(() => false)
+      const held = heldStill().map(() => true)
+      expect(heldStill()).toEqual(free)
+
+      button('motor-2-reversed').click()
+      expect(heldStill()).toEqual(held)
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(heldStill()).toEqual(held)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(heldStill()).toEqual(free)
+      expect(sliders()).toEqual(['0', '0', '0', '0'])
+    })
+
+    it('won’t write a typed change until those 2.5 s are over', async () => {
+      await openMotorTest()
+      type('angle.kp', '7')
+      expect(button('write').disabled).toBe(false)
+
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(button('write').disabled).toBe(true)
+      expect(button('discard').disabled).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(button('write').disabled).toBe(false)
+      expect(listedChanges()).toEqual([['angle.kp', '6', '7']])
+    })
+
+    it('puts every slider back to 0, and asks for no motor to turn from then on', async () => {
+      openPage()
+      const sent = watchMotorRequests()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      moveSlider(3, 2.5)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(sent.at(-1)).toEqual([5, 0, 2.5, 0])
+
+      button('motor-2-reversed').click()
+      expect(sliders()).toEqual(['0', '0', '0', '0'])
+      await vi.advanceTimersByTimeAsync(3000)
+
+      const asked = sent.findIndex((one) => !Array.isArray(one))
+      expect(sent[asked]).toEqual({ motor: 1, reversed: true })
+      // The motor test's last request, and nothing after it.
+      expect(sent.slice(asked + 1)).toEqual([STOPPED])
+      expect(text('motor-1-kept')).toBe('0.0 %')
+      expect(text('motor-3-kept')).toBe('0.0 %')
+      expect(text('live')).toContain('0.0, 0.0, 0.0, 0.0 %')
+    })
+
+    it('sends one request however often the buttons are pressed meanwhile', async () => {
+      openPage()
+      const sent = watchMotorRequests()
+      await connectNow()
+      propsOff().click()
+
+      button('motor-2-reversed').click()
+      button('motor-2-reversed').click()
+      // Unlike click(), an event sent straight to a button reaches it while it is disabled.
+      button('motor-2-reversed').dispatchEvent(new Event('click'))
+      await vi.advanceTimersByTimeAsync(1000)
+      button('motor-2-normal').dispatchEvent(new Event('click'))
+      button('motor-3-reversed').dispatchEvent(new Event('click'))
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(sent).toEqual([{ motor: 1, reversed: true }])
+      expect(text('note')).toBe(TOLD_MOTOR_2)
+    })
+
+    it('takes the next direction once the first is over', async () => {
+      openPage()
+      const sent = watchMotorRequests()
+      await connectNow()
+      propsOff().click()
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(2500)
+
+      button('motor-3-reversed').click()
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(sent).toEqual([
+        { motor: 1, reversed: true },
+        { motor: 2, reversed: true },
+      ])
+      expect(text('note')).toContain(
+        'Motor 3 was told to turn its reversed way',
+      )
+      expect(pretend.motorsReversed).toEqual([false, true, true, false])
+    })
+
+    it('spins a motor again once the direction is set', async () => {
+      await openMotorTest()
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(2500)
+
+      moveSlider(2, 5)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(text('motor-2-kept')).toBe('5.0 %')
+      expect(text('live')).toContain('0.0, 5.0, 0.0, 0.0 %')
+    })
+
+    it('says why when the flight controller refuses, and lets go at once', async () => {
+      await openMotorTest()
+      // Armed a moment ago: the page hasn't heard yet.
+      pretend.state = 'armed'
+
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(text('note')).toBe(
+        'The flight controller refused to set the direction. ' +
+          'It sets one only while disarmed, and only when it drives the motors with DShot.',
+      )
+      expect(button('disconnect').disabled).toBe(false)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(pretend.motorsReversed).toEqual([false, false, false, false])
+    })
+
+    it('sends nothing while the box is unticked, even for a button pressed anyway', async () => {
+      openPage()
+      const sent = watchMotorRequests()
+      await connectNow()
+
+      // Unlike click(), an event sent straight to a button reaches it while it is disabled.
+      button('motor-2-reversed').dispatchEvent(new Event('click'))
+      await vi.advanceTimersByTimeAsync(300)
+      expect(sent).toEqual([])
+      expect(text('note')).toBe('')
+      expect(button('save').disabled).toBe(false)
+    })
+
+    it('locks the buttons when the drone arms, and unlocks them when it disarms', async () => {
+      await openMotorTest()
+
+      pretend.state = 'armed'
+      await vi.advanceTimersByTimeAsync(300)
+      expect(element('locked').hidden).toBe(false)
+      expect(directionsAreLocked()).toBe(true)
+
+      pretend.state = 'disarmed'
+      await vi.advanceTimersByTimeAsync(300)
+      expect(directionsAreLocked()).toBe(false)
+    })
+
+    it('locks the buttons while a write is running', async () => {
+      await openMotorTest()
+      type('angle.kp', '7')
+      button('write').click()
+      expect(directionsAreLocked()).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(300)
+      expect(text('note')).toBe('Wrote 1 change.')
+      expect(directionsAreLocked()).toBe(false)
+    })
+
+    it('ends the wait at once when the link is lost, and the status says so', async () => {
+      await openMotorTest()
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(text('note')).toBe(TELLING_MOTOR_2)
+
+      pretend.unplugged = true
+      await vi.advanceTimersByTimeAsync(700)
+      expect(text('status')).toBe(LINK_CLOSED)
+      expect(isConnected()).toBe(false)
+      // Whether the ESC was told isn't known, so the page doesn't say that it was.
+      expect(text('note')).toBe('')
+
+      // Well inside the 2.5 s, nothing is held still for the next connection.
+      pretend.unplugged = false
+      button('connect-pretend').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(isConnected()).toBe(true)
+      expect(boxesAreLocked()).toBe(false)
+      expect(button('save').disabled).toBe(false)
+      expect(button('disconnect').disabled).toBe(false)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(text('note')).toBe('')
+    })
+
+    it('ends the wait at once when the flight controller restarts', async () => {
+      await openMotorTest()
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(0)
+
+      pretend.restart()
+      await vi.advanceTimersByTimeAsync(150)
+      expect(text('status')).toBe(
+        'The flight controller restarted. Connect again to see its settings.',
+      )
+      expect(text('note')).toBe('')
+
+      button('connect-pretend').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(button('save').disabled).toBe(false)
+      expect(pretend.motorsReversed).toEqual([false, false, false, false])
+    })
+
+    it('leaves the note alone when the link is lost before the answer', async () => {
+      await openMotorTest()
+      type('angle.kp', '7')
+      button('write').click()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(text('note')).toBe('Wrote 1 change.')
+
+      pretend.unplugged = true
+      button('motor-2-reversed').click()
+      await vi.advanceTimersByTimeAsync(700)
+      expect(text('status')).toBe(LINK_CLOSED)
+      expect(text('note')).toBe('Wrote 1 change.')
+      expect(isConnected()).toBe(false)
+    })
   })
 })
 

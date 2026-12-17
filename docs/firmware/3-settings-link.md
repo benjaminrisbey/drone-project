@@ -41,16 +41,16 @@ Every message is one packet of MSP version 2:
 - **The page asks and the firmware answers**, one request at a time. The answer carries the
   same message number: a reply, or a refusal with no data when the firmware doesn't know the
   message, can't use the value (a setting that doesn't exist, a value that isn't a number,
-  MOTORS without four values), or won't do it now. A packet that is a reply or a refusal gets no
-  answer at all.
+  MOTORS without four values, DIRECTION for a fifth motor), or won't do it now. A packet that
+  is a reply or a refusal gets no answer at all.
 - **No answer in 250 ms** and the page asks once more, then counts the link as broken. Saving
   may take 3 s.
 - **Every request is safe to send twice.** A message sets a value; it never adds to one.
 - **HELLO first.** The page stops if that's refused or the version isn't one it knows.
 - **Changes are in memory until saved.** A changed setting takes effect at once, and is kept
   over a restart only after SAVE.
-- **Nothing changes unless disarmed.** SET, SAVE, RESET, MOTORS and LOADER are refused while
-  armed or in failsafe.
+- **Nothing changes unless disarmed.** SET, SAVE, RESET, MOTORS, DIRECTION and LOADER are
+  refused while armed or in failsafe.
 - **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
   whatever the page does, and after that only once the ARM switch has been off.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
@@ -71,6 +71,7 @@ mistake our firmware for theirs.
 | `0x5012` | SAVE | nothing | nothing, once the settings are stored |
 | `0x5013` | RESET | nothing | nothing: every setting is back at its default, in memory |
 | `0x5020` | MOTORS | 4 × `u16` motors 1 to 4, in 0.1 % | 4 × `u16` the values used: one over 15.0 % is held at 15.0 %. See [the motor test](#the-motor-test) |
+| `0x5021` | DIRECTION | `u8` which motor, from 0; `u8` 0 for the ESC's normal way, 1 for its reversed way | the same two bytes: the firmware has started telling the ESC. See [a motor's direction](#a-motors-direction) |
 | `0x5030` | LOADER | nothing | nothing; a tenth of a second later the firmware stops, and the chip restarts into its own loader. See [the loader](#the-loader) |
 
 The firmware lists the settings it has, so the page keeps no list of its own: a new setting in
@@ -166,8 +167,39 @@ it.
   under what lifts the quad if a propeller was left on.
 - **Disarmed only.** It's refused while armed or in failsafe, and ends if the quad arms. (It
   can't arm meanwhile anyway: a tool is talking.)
-- **SAVE ends it** before it erases the flash, because the program stops for the erase.
+- **SAVE ends it** before it erases the flash, because the program stops for the erase. So
+  does [DIRECTION](#a-motors-direction).
 - **LIVE's motors are what the motors are sent,** test or not.
+
+## A motor's direction
+
+Which way a motor turns is a setting its ESC keeps, not the flight controller. DIRECTION has
+the firmware tell one motor's ESC, with the DShot
+[commands](../protocols/2-dshot.md#commands) "turn the normal way" or "turn the reversed way",
+then "store your settings". The settings page's motor test sends it, with the propellers off.
+
+The reply comes at once, and the telling takes 2.1 s, a frame every control step:
+
+| For | Every motor is sent | But that motor |
+|---|---|---|
+| 2 s | Stop | |
+| 10 frames | Stop | The direction |
+| 10 frames | Stop | Store your settings |
+| 0.1 s | Stop | |
+
+- **The 2 s is for the motor to come to rest.** An ESC takes a command only with its motor
+  stopped, and one the motor test was turning a moment ago is still coasting. 2 s is a guess at
+  the longest that lasts.
+- **The ESC answers nothing,** so neither the firmware nor the page knows which way a motor is
+  set, or whether a change took. Spin the motor to see. (AM32's public source has the ESC play
+  a tone once it has stored its settings. Whether ours does hasn't been noted.)
+- **It ends the motor test,** and until it's done MOTORS is answered with every value 0.
+- **Nothing cuts it short but arming.** SAVE and LOADER are refused until it's done: both stop
+  the program, and half a change could leave the ESC turning the new way without having stored
+  it. (It can't arm meanwhile anyway: a tool is talking.)
+- **One at a time.** A DIRECTION for another motor or the other way is refused until it's done.
+  The same one again gets the same reply and changes nothing, so it's still safe to send twice.
+- **DShot only.** A board whose outputs are PWM refuses it: PWM has no commands.
 
 ## The loader
 
@@ -188,8 +220,8 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
 - **Only on a board with such a loader on the settings link's cable.** A board says so in its
   `board.hpp` (`kHasLoader`). The Nucleo doesn't: its programs come through its ST-Link,
   whatever the chip is doing, so it refuses LOADER.
-- **A firmware from before LOADER refuses it too,** as it does any message it doesn't know. So
-  the list's version is still 1.
+- **A firmware from before LOADER refuses it too,** as it does any message it doesn't know
+  (DIRECTION as well). So the list's version is still 1.
 - **Getting back** is starting a program from the loader: send one (`scripts/flash-dfu.sh`), or
   unplug the board and plug it in again.
 

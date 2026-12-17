@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DIRECTION,
+  encodeDirection,
   encodeFault,
   encodeHello,
   encodeIndex,
@@ -11,6 +13,7 @@ import {
   HELLO,
   LIVE,
   MOTORS,
+  parseDirection,
   parseFault,
   parseHello,
   parseIndex,
@@ -201,6 +204,28 @@ describe('the example packets', () => {
       encodePacket({ direction: '!', message: MOTORS, data: NO_DATA }),
     ).toEqual(examplePacket('motors refusal'))
   })
+
+  it.each([
+    ['direction request', '<', { motor: 1, reversed: true }],
+    ['direction reply', '>', { motor: 1, reversed: true }],
+    ['direction normal request', '<', { motor: 3, reversed: false }],
+    ['direction normal reply', '>', { motor: 3, reversed: false }],
+  ] as const)('%s: both ways', (name, direction, fields) => {
+    expect(parseDirection(exampleData(name))).toEqual(fields)
+    expect(
+      encodePacket({
+        direction,
+        message: DIRECTION,
+        data: encodeDirection(fields),
+      }),
+    ).toEqual(examplePacket(name))
+  })
+
+  it('direction: the refusal', () => {
+    expect(
+      encodePacket({ direction: '!', message: DIRECTION, data: NO_DATA }),
+    ).toEqual(examplePacket('direction refusal'))
+  })
 })
 
 describe('motors', () => {
@@ -212,6 +237,17 @@ describe('motors', () => {
 
   it('sends 0 for a motor it is not given', () => {
     expect(parseMotors(encodeMotors([7.5]))).toEqual([7.5, 0, 0, 0])
+  })
+})
+
+describe('a motor’s direction', () => {
+  it('counts the motor from 0, and sends 0 for normal and 1 for reversed', () => {
+    expect([...encodeDirection({ motor: 0, reversed: false })]).toEqual([0, 0])
+    expect([...encodeDirection({ motor: 3, reversed: true })]).toEqual([3, 1])
+  })
+
+  it('throws for a direction that is neither normal nor reversed', () => {
+    expect(() => parseDirection(Uint8Array.of(1, 2))).toThrow(RangeError)
   })
 })
 
@@ -303,6 +339,10 @@ describe('data that is cut short', () => {
     ['which setting', () => parseIndex(NO_DATA)],
     ['fault', () => parseFault(exampleData('fault reply').subarray(0, 28))],
     ['motors', () => parseMotors(exampleData('motors reply').subarray(0, 7))],
+    [
+      'direction',
+      () => parseDirection(exampleData('direction reply').subarray(0, 1)),
+    ],
   ])('%s: throws', (_name, parse) => {
     expect(parse).toThrow(RangeError)
   })

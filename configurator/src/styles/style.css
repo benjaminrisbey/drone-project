@@ -141,6 +141,14 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
+/* Each motor's two direction buttons beside its name. */
+.directions {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+}
+
 th,
 td {
   text-align: left;

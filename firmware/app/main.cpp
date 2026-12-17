@@ -30,13 +30,16 @@
 #include <fw/fault_report.hpp>
 #include <fw/imu_convert.hpp>
 #include <fw/live_data.hpp>
+#include <fw/motor_direction.hpp>
 #include <fw/motor_test.hpp>
 #include <fw/rc_mapping.hpp>
 #include <fw/settings_link.hpp>
 #include <fw/settings_store.hpp>
+#include <proto/dshot.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -71,6 +74,7 @@ hal::Battery g_battery;
 devices::CrsfReceiver g_receiver{g_receiver_uart};
 fc::FlightController g_controller;
 fw::MotorTest g_motor_test;
+fw::MotorDirection g_motor_direction;
 // What the motors were last sent: the flight controller's outputs, or the motor test's values.
 std::array<float, 4> g_motor_commands{};
 // What the fault handler wrote down before the restart that began this run, if any.
@@ -135,6 +139,11 @@ public:
     bool save(const fc::Config& cfg) override {
         std::array<std::uint8_t, 256> record{};
         const std::size_t size = fw::encode_settings(cfg, record);
+        // Not while a motor's ESC is being told which way to turn: the erase would cut that run
+        // of frames short, and could leave the ESC turning the new way without having stored it.
+        if (g_motor_direction.busy()) {
+            return false;
+        }
         // Only ever disarmed (changes_allowed), so the flight controller's outputs are stopped.
         // The motor test's may not be: end it, and send "stop" now, before the CPU stalls for the
         // erase. The ESC then sees no frames for a second or two and keeps the motors stopped.
@@ -173,13 +182,30 @@ public:
         return g_last_fault;
     }
 
+    // While a motor's ESC is being told which way to turn, every motor stays stopped: the ESC
+    // takes the command only then. The reply says so, as the values used: all 0.
     std::array<float, 4> test_motors(const std::array<float, 4>& values) override {
+        if (g_motor_direction.busy()) {
+            g_motor_test.stop();
+            return {};
+        }
         return g_motor_test.request(values, hal::millis());
     }
 
+    // The main loop sends the change's frames, one a step. PWM has no commands to send it with.
+    bool set_motor_direction(std::size_t motor, bool reversed) override {
+        if (board::kMotorProtocol == hal::MotorProtocol::Pwm ||
+            !g_motor_direction.start(motor, reversed)) {
+            return false;
+        }
+        g_motor_test.stop(); // an ESC takes the command only with its motor stopped
+        return true;
+    }
+
     // Only says yes: the main loop restarts once it has sent the reply (leave_for_the_loader).
+    // Not while a motor's ESC is being told which way to turn, for the reason save() gives.
     bool restart_into_loader() override {
-        if (!board::kHasLoader) {
+        if (!board::kHasLoader || g_motor_direction.busy()) {
             return false;
         }
         g_loader_asked = true;
@@ -194,6 +220,7 @@ void leave_for_the_loader() {
     // and send "stop": the last thing the ESC hears from this program. After the restart the
     // motor pins drive nothing, and an ESC that hears nothing keeps its motors stopped.
     g_motor_test.stop();
+    g_motor_direction.stop();
     send_stop();
     hal::delay_ms(kLoaderReplyMs);
     board::restart_into_loader();
@@ -235,8 +262,18 @@ void step(std::uint32_t sample_us, std::uint32_t now_ms) {
     // While the motor test runs, its values instead. It runs only while disarmed, when the
     // outputs are all stopped anyway, and it ends itself if the quad arms.
     const bool disarmed = g_controller.state().arm_state == fc::ArmState::Disarmed;
-    g_motor_commands = g_motor_test.commands(now_ms, disarmed).value_or(outputs.m);
-    g_motors.write(g_motor_commands);
+    if (const auto change = g_motor_direction.next(disarmed)) {
+        // A motor's ESC is being told which way to turn: this step's frame is the change's, with
+        // every motor stopped. It too runs only while disarmed.
+        g_motor_commands = {};
+        if (change->command == proto::kDshotStop ||
+            !g_motors.write_command(change->motor, change->command)) {
+            g_motors.write(g_motor_commands);
+        }
+    } else {
+        g_motor_commands = g_motor_test.commands(now_ms, disarmed).value_or(outputs.m);
+        g_motors.write(g_motor_commands);
+    }
 
     g_steps = g_steps + 1;
     const std::uint32_t took_us = hal::micros() - start_us;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace hal {
@@ -24,6 +25,12 @@ public:
     // With DShot this starts one frame; call it once per control step.
     void write(const std::array<float, 4>& commands) noexcept;
 
+    // Sends one motor's ESC a DShot command (proto/dshot.hpp: a number from 1 to 47, such as
+    // "turn the other way"), and the other three "stop". One frame, as write() sends: call it in
+    // write()'s place for that step. Returns false, having sent nothing, if the outputs are PWM,
+    // which has no commands, if `motor` isn't 0 .. 3, or if `command` isn't a command.
+    bool write_command(std::size_t motor, std::uint16_t command) noexcept;
+
     // Forces every motor line low at once, whatever the outputs were doing, and keeps it low until
     // init() runs again: no more frames or pulses, so the ESC stops the motors. For the fault
     // handler (hal/fault.hpp), so it uses no state, only the chip's registers.
@@ -35,6 +42,9 @@ public:
     }
 
 private:
+    // DShot only: starts one frame, these 16 bits for each motor (proto::dshot_frame).
+    void send_frames(const std::array<std::uint16_t, 4>& frames) noexcept;
+
     MotorProtocol protocol_{MotorProtocol::Pwm};
     std::uint32_t skipped_{};
 };

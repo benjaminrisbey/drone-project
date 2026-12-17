@@ -3,6 +3,8 @@
 
 import type { Transport } from './link.ts'
 import {
+  DIRECTION,
+  encodeDirection,
   encodeFault,
   encodeHello,
   encodeLive,
@@ -14,6 +16,7 @@ import {
   LIST_VERSION,
   LIVE,
   MOTORS,
+  parseDirection,
   parseIndex,
   parseMotors,
   parseSet,
@@ -23,6 +26,7 @@ import {
   SETTING,
   type FaultReport,
   type Live,
+  type MotorDirection,
   type SetValue,
   type Setting,
 } from './messages.ts'
@@ -37,6 +41,8 @@ const MOTOR_TEST_MOST_PERCENT = 15
 /** How long one MOTORS request keeps the motors turning, on its own clock. */
 const MOTOR_TEST_HOLD_MS = 500
 const MOTORS_STOPPED = [0, 0, 0, 0]
+/** How long it takes to send an ESC a direction, as in the firmware, on its own clock. */
+const DIRECTION_TAKES_MS = 2100
 
 /** What FAULT says when the run before this start ended well. */
 export const NO_FAULT: FaultReport = {
@@ -61,12 +67,19 @@ export class PretendFlightController implements Transport {
   stored: number[] = this.settings.map((setting) => setting.value)
   /** How its run before this one ended, as FAULT tells it. Set it to try the fault notice. */
   fault: FaultReport = NO_FAULT
+  /**
+   * Whether each motor's pretend ESC turns its reversed way, motor 1 first. A direction change
+   * tells the ESC at its end. The real firmware holds no such list: only the ESC knows.
+   */
+  readonly motorsReversed: boolean[] = [false, false, false, false]
 
   private readonly reader = new PacketReader()
   private listener: (bytes: Uint8Array) => void = () => {}
   private timeMs = RUNNING_FOR_MS
   /** What the last MOTORS asked for, as kept, and until when on its clock it holds. */
   private motorTest = { percent: MOTORS_STOPPED, untilMs: 0 }
+  /** The direction change it is sending, and until when on its clock. Null while it sends none. */
+  private directionChange: (MotorDirection & { untilMs: number }) | null = null
 
   write(bytes: Uint8Array): Promise<void> {
     for (const { direction, message, data } of this.reader.read(bytes)) {
@@ -94,6 +107,8 @@ export class PretendFlightController implements Transport {
   /**
    * As if the power went off and on: it holds what was saved, disarmed, with its clock at 0, its
    * motors stopped, and no fault to tell of, as a power cut clears what the fault handler kept.
+   * Each motor still turns the way its ESC was last told, as an ESC keeps that. A direction
+   * change that was still being sent is lost.
    */
   restart(): void {
     this.settings.forEach((setting, index) => {
@@ -103,6 +118,7 @@ export class PretendFlightController implements Transport {
     this.timeMs = 0
     this.fault = NO_FAULT
     this.endMotorTest()
+    this.directionChange = null
   }
 
   /** The data to reply with, or null to refuse. */
@@ -127,7 +143,8 @@ export class PretendFlightController implements Transport {
         case SET:
           return this.set(parseSet(data))
         case SAVE:
-          if (this.state !== 'disarmed') return null
+          // The firmware saves nothing while it is sending a direction change.
+          if (this.state !== 'disarmed' || this.directionChange) return null
           // The firmware ends the motor test first: the program stops while the flash is erased.
           this.endMotorTest()
           this.stored = this.settings.map((setting) => setting.value)
@@ -138,11 +155,13 @@ export class PretendFlightController implements Transport {
           return NO_DATA
         case MOTORS:
           return this.testMotors(parseMotors(data))
+        case DIRECTION:
+          return this.setDirection(parseDirection(data))
         default:
           return null
       }
     } catch {
-      // The request's data was too short to read.
+      // The request's data was too short to read, or held a value that means nothing.
       return null
     }
   }
@@ -158,6 +177,11 @@ export class PretendFlightController implements Transport {
 
   private testMotors(percent: number[]): Uint8Array | null {
     if (this.state !== 'disarmed') return null
+    if (this.directionChange) {
+      // The firmware is sending every motor "stop" for the ESC's sake, and goes on doing so.
+      this.endMotorTest()
+      return encodeMotors(MOTORS_STOPPED)
+    }
     const kept = percent.map((value) =>
       Math.min(value, MOTOR_TEST_MOST_PERCENT),
     )
@@ -166,6 +190,35 @@ export class PretendFlightController implements Transport {
       untilMs: this.timeMs + MOTOR_TEST_HOLD_MS,
     }
     return encodeMotors(kept)
+  }
+
+  private setDirection(asked: MotorDirection): Uint8Array | null {
+    const { motor, reversed } = asked
+    if (this.state !== 'disarmed' || motor >= this.motorsReversed.length) {
+      return null
+    }
+    const sending = this.directionChange
+    if (sending) {
+      // The change it is sending may be asked for again, as after a lost reply. No other may.
+      const same = sending.motor === motor && sending.reversed === reversed
+      return same ? encodeDirection(asked) : null
+    }
+    // The firmware stops every motor first: an ESC takes this only once its motor has stopped.
+    this.endMotorTest()
+    this.directionChange = {
+      motor,
+      reversed,
+      untilMs: this.timeMs + DIRECTION_TAKES_MS,
+    }
+    return encodeDirection(asked)
+  }
+
+  /** Once a direction change has had its time, the pretend ESC has been told. */
+  private finishDirectionChange(): void {
+    const change = this.directionChange
+    if (!change || this.timeMs < change.untilMs) return
+    this.motorsReversed[change.motor] = change.reversed
+    this.directionChange = null
   }
 
   /** What the motors are sent now: the motor test's values while they hold, else nothing. */
@@ -184,6 +237,7 @@ export class PretendFlightController implements Transport {
   /** A quad sitting on the bench, rocking a little so the numbers can be seen to move. */
   private nextLive(): Live {
     this.timeMs += LIVE_STEP_MS
+    this.finishDirectionChange()
     const seconds = this.timeMs / 1000
     return {
       timeMs: this.timeMs,

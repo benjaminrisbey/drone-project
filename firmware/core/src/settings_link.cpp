@@ -70,6 +70,9 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
     case kMsgMotors:
         ok = motors(in, reply);
         break;
+    case kMsgDirection:
+        ok = direction(in, reply);
+        break;
     case kMsgLoader:
         ok = loader();
         break;
@@ -181,6 +184,23 @@ bool SettingsLink::motors(proto::ByteReader& request, proto::ByteWriter& reply) 
     for (const float used : host_.test_motors(values)) {
         reply.u16(to_tenths_of_percent(used));
     }
+    return true;
+}
+
+// The motor counts from 0, and the direction is 0 for the ESC's normal way or 1 for reversed:
+// anything else is refused, not rounded to the nearest that would do.
+bool SettingsLink::direction(proto::ByteReader& request, proto::ByteWriter& reply) noexcept {
+    constexpr std::uint8_t kMotors = 4;
+    const std::uint8_t motor = request.u8();
+    const std::uint8_t way = request.u8();
+    if (!request.ok() || motor >= kMotors || way > 1 || !host_.changes_allowed()) {
+        return false;
+    }
+    if (!host_.set_motor_direction(motor, way == 1)) {
+        return false;
+    }
+    reply.u8(motor);
+    reply.u8(way);
     return true;
 }
 
