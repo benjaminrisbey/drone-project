@@ -16,7 +16,8 @@
  *     read back through the chip's USB loader (report.hpp). Not zeroed or copied, and at a fixed
  *     address, 0x2001F000, which scripts/run-selftest-dfu.sh reads. The stack starts below it.
  *   - The last 128 KiB flash sector (bank 2, sector 7) is kept out of FLASH for settings.
- *     It is in bank 2, so it can be erased and written while code runs from bank 1.
+ *     It is in bank 2, so it can be erased and written while code runs from bank 1, and so that
+ *     saving unlocks only a bank the program isn't in (chip/stm32h7/system.cpp).
  *
  * Symbols used by ST's startup file (startup_stm32h743xx.s):
  *   _estack, _sidata, _sdata, _edata, _sbss, _ebss
