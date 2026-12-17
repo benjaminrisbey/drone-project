@@ -9,7 +9,7 @@ about the board and the order to do the work in.
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
 (`board.cpp`), the blink program (`blink.cpp`), the self-test (`selftest.cpp`), the page of
-memory it reports on (`report.cpp`) and a first `motors.cpp`; and the chip's drivers in
+memory it reports on (`report.cpp`) and the motor outputs (`motors.cpp`); and the chip's drivers in
 `firmware/chip/stm32h7/`: `fault.cpp`, `gpio.cpp`, `spi.cpp`, `time.cpp`, `uart.cpp`, and a
 `system.cpp` that has the pin interrupts and not yet the settings in flash.
 
@@ -19,8 +19,8 @@ memory it reports on (`report.cpp`) and a first `motors.cpp`; and the chip's dri
     so. Treat each pin as unproven until the self-test has passed on it. Proven so far: the two
     LEDs' pins, the crystal and the clock set-up, by the blink program; and by the self-test, the
     chip's revision, USART6 inside the chip (not its pads), the fault handler, the way into and
-    out of the chip's USB loader, both IMUs with their buses and chip-selects, and the first
-    IMU's data-ready pin.
+    out of the chip's USB loader, both IMUs with their buses and chip-selects, the first IMU's
+    data-ready pin, and the four motor pins with their timers.
 
 ## What's different from the Nucleo
 
@@ -86,19 +86,23 @@ Each step ends with something to see. Propellers off throughout.
    measure which way round the chip sits, and set `kImuAxes`. **Done,** 16 December 2026: the
    three checks pass on the board ([what they found](#step-3-spi-and-the-imus)), and the
    chips' directions are [measured](#which-way-round-the-imus-sit).
-4. **The receiver** on its port. *Done when* the settings page shows the radio's channels. The
-   settings page reaches the board over USB, so either step 9 moves up to here or the self-test
-   reports the channels instead: to decide when we get here.
+4. **The receiver** on its port. *Done when* the settings page shows the radio's channels.
+   **Put off,** 17 December 2026: the receiver isn't wired to the board yet, and nothing else
+   waits for it. It needs the settings page, so it comes after step 9 whenever it is done.
 5. **Motors,** the rest of `motors.cpp`: two timers, two DMA bursts, and `stop_now()` for both.
    *Done when* the self-test's DShot and stop checks pass with no frame wrong, as on
-   [the Nucleo](4-the-nucleo.md#what-the-self-test-found).
+   [the Nucleo](4-the-nucleo.md#what-the-self-test-found). **Done,** 17 December 2026: the six
+   checks pass on the board, in the debug build and the release build
+   ([what they found](#step-5-the-motors)). Not yet with the ESC powered: that is step 8.
 6. **Settings in flash,** the rest of `system.cpp`. *Done when* a saved setting survives a
    power cut.
 7. **The battery,** a small ADC driver. *Done when* the settings page shows the pack's voltage
    to within 0.1 V of a multimeter.
 8. **The bench checks:** each motor's place and direction (the settings page's
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
-9. **USB** for the settings link, last: it's the biggest driver and nothing else waits for it.
+9. **USB** for the settings link. Planned last, as the biggest driver. **Moved up to follow
+   step 6:** steps 7, 8 and 4 all show their results on the settings page, which reaches this
+   board over USB.
 
 ## Step 1: build and blink
 
@@ -327,6 +331,65 @@ and IMU 2's -X, -Y, Z. What says the measurement is sound:
 The maps are for the board as it is mounted in our drone: turn it in the frame and they change.
 Not measured: the gyro's signs. Its axes are the accelerometer's, by the chip's data sheet, so
 the same map should serve; watch it before the first flight (rolling right must read positive).
+
+## Step 5: the motors
+
+No battery; propellers off. The flight controller stays plugged into the ESC. Run it as
+[step 2](#step-2-the-self-test-over-usb) says; the self-test has six lines for the motors.
+
+| Line | Checks | How |
+|---|---|---|
+| `motors stop now` | What the fault handler does first: every motor pin goes low and stays low. Before the outputs have ever been started, while PWM runs, and as DShot frames go on being started | Reads the pins |
+| `DShot on the pins` | The right frame comes out of the right pin, first bit first, and the line ends low | Sends one frame 10 000 times slower and reads the pins |
+| `DShot600`, `DShot300` | Every frame at real speed has exactly the pulses of its bits, with random throttle on all four motors | A second timer counts only while a motor's output is high |
+| `DShot600, paced` | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
+| `PWM` | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
+
+What differs from [the Nucleo's](4-the-nucleo.md):
+
+- **Two timers, so two of everything.** Motors 1 and 2 are on TIM3 and motors 3 and 4 on TIM5,
+  each with a DMA stream and a buffer of its own. `write()` sets both up and then starts one
+  after the other, so the second pair's frame begins some tens of nanoseconds after the first's.
+- **The buffers sit in other memory.** DMA can't reach DTCM, where the rest of our variables
+  are, so the two buffers are in AXI SRAM (`.dma_buffers` in the linker script). That memory
+  isn't zeroed when the program starts, so `init()` does it.
+- **Any DMA stream serves any request.** A multiplexer in front of each stream (DMAMUX1) is told
+  which: request 27 is TIM3's update event, 59 is TIM5's.
+- **Two timers to measure with.** TIM1 counts while one of TIM3's outputs is high, and TIM8
+  while one of TIM5's is. Both have 16 bits, which holds a DShot frame's pulses; for PWM they
+  count ten ticks a microsecond.
+
+!!! warning "What reaches the ESC"
+    The self-test sends the ESC "stop" (a DShot frame of 0, and PWM's 1000 µs pulse), and one
+    DShot frame slowed 10 000 times, with pulses of 6 and 12 ms that no ESC protocol accepts.
+    Everything at real speed, with throttle in it, is made with the pins switched away from the
+    timers. The board runs the self-test each time it is powered, for as long as it holds it:
+    so no battery while it does, and propellers off.
+
+What the first runs found, 17 December 2026:
+
+```text
+motors stop now: PWM pulsing on M1 M2 M3 M4; high after stop_now(), with the clocks still off, PWM or 20 DShot frames: none; timers stopped  [PASS]
+DShot on the pins: M1 0x0000, M2 0x5104, M3 0x9BEC, M4 0xFFEE: read back from the pins, slowed 10000 times  [PASS]
+DShot600: 20000 frames, 0 us apart: time high within 0 .. 0 ticks of the bits sent; a frame takes 32 us  [PASS]
+DShot600, paced: 2000 frames, 900 us apart: time high within 0 .. 0 ticks of the bits sent; a frame takes 32 us  [PASS]
+DShot300: 8000 frames, 0 us apart: time high within 0 .. 0 ticks of the bits sent; a frame takes 60 us  [PASS]
+PWM: M1 1000.00, M2 1250.00, M3 1500.00, M4 2000.00 us; one every 2500 us  [PASS]
+```
+
+- **No frame wrong,** in either build, on the first run. That is the release build above; in
+  the debug build a DShot600 frame takes 57 µs and a DShot300 frame 85, well inside the loop's
+  millisecond.
+- **The four pins are the motors' pins, in order.** The four frames read back are the ones
+  [the Nucleo](4-the-nucleo.md#what-the-self-test-found) reads back for the same four commands.
+- **The pins read back right with the ESC plugged in and not powered:** it doesn't hold the
+  lines down.
+- **`stop_now()` is safe before the outputs exist.** It writes to the timers and the DMA with
+  their clocks still off, which the chip ignores: a fault early in start-up can't fault again
+  there.
+
+Not tested: a powered ESC, or a motor. Which motor is on which output, and which way each
+turns, is step 8.
 
 ## To check on the board
 

@@ -3,8 +3,9 @@
 // MOSTLY NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for
 // this board, checked against each other and against the chip's datasheet; the wiki's Lucid page
 // (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
-// the bench. Proven so far: the LEDs and the clocks, by the blink program (blink.cpp); and
-// USART6 inside the chip, not its pads, by the self-test (selftest.cpp).
+// the bench. Proven so far: the LEDs and the clocks, by the blink program (blink.cpp); and by
+// the self-test (selftest.cpp), USART6 inside the chip, not its pads, both IMUs with the first
+// one's data-ready pin, and the four motor pins.
 //
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high
