@@ -21,8 +21,9 @@
 // nanoseconds after motors 1 and 2's.
 //
 // The buffers are in AXI SRAM, because DMA can't reach DTCM, where the rest of our variables are
-// (stm32h743.ld). The data cache is off (board.cpp); turned on, it would need the care that file
-// describes, or the DMA would send what was in the buffers before write() filled them.
+// (stm32h743.ld). The data cache is off (board.cpp). Should it be turned on, each frame's buffers
+// are cleaned before the DMA reads them (send_frames()): written out of the cache to the RAM the
+// DMA reads, or the DMA would send what was in the buffers before write() filled them.
 
 #include "hal/motors.hpp"
 
@@ -106,6 +107,16 @@ void set_up_stream(DMA_Stream_TypeDef* stream, DMAMUX_Channel_TypeDef* mux, std:
     stream->FCR = 0; // "direct mode": each word goes straight through, no FIFO
 }
 
+// If the data cache is on, the CPU's writes to `buffer` may still be in it, and the DMA reads
+// RAM: so the cache lines that hold it are written out first. The buffers are 32-byte aligned, a
+// cache line, so cleaning theirs touches no other variable's. With the cache off there is
+// nothing to clean.
+void clean_from_cache(Buffer& buffer) noexcept {
+    if ((SCB->CCR & SCB_CCR_DC_Msk) != 0) {
+        SCB_CleanDCache_by_Addr(buffer.data(), static_cast<std::int32_t>(sizeof(buffer)));
+    }
+}
+
 float clamp_unit(float value) noexcept {
     if (!(value > 0.0F)) { // also true for NaN
         return 0.0F;
@@ -162,8 +173,8 @@ bool Motors::init(MotorProtocol protocol) noexcept {
     }
 
     // The pins last, once the timers are sending stop: 1000 us pulses on PWM, a low line on DShot.
-    // (Until then they float, as they do whenever the chip is in reset: an ESC's signal input has
-    // its own pull-down for that.)
+    // (Until then they are held low, by board::init(). They float only while the chip is in reset
+    // or in its USB loader: an ESC's signal input has its own pull-down for that.)
     for (const Pin& pin : board::kMotorPins) {
         gpio_alternate(pin, board::kMotorPinsAf);
     }
@@ -224,6 +235,8 @@ void Motors::send_frames(const std::array<std::uint16_t, 4>& frames) noexcept {
     // once.)
     TIM3->EGR = TIM_EGR_UG;
     TIM5->EGR = TIM_EGR_UG;
+    clean_from_cache(g_tim3_buffer);
+    clean_from_cache(g_tim5_buffer);
     DMA1->LIFCR = kStreamFlags; // clear the last frame's "finished" flags, or a stream won't start
     DMA1_Stream0->M0AR = reinterpret_cast<std::uint32_t>(g_tim3_buffer.data());
     DMA1_Stream0->NDTR = g_tim3_buffer.size();
