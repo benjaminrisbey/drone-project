@@ -28,13 +28,14 @@ set(BOARD_DEFINES USE_PWR_LDO_SUPPLY)
 # bank 2. A file of our own, because the flash target passes this value to a single `-f`.
 set(BOARD_OPENOCD_CONFIG "${CMAKE_CURRENT_LIST_DIR}/openocd.cfg")
 
-# The chip family's drivers (firmware/chip/<BOARD_CHIP>/): the six every family has, and one
-# more for the USB socket, which is this board's settings link.
+# The chip family's drivers (firmware/chip/<BOARD_CHIP>/): the six every family has, and two
+# more, for the USB socket, which is this board's settings link, and for the converter that
+# measures its battery.
 set(BOARD_CHIP stm32h7)
-set(BOARD_CHIP_EXTRAS usb)
+set(BOARD_CHIP_EXTRAS adc usb)
 set(BOARD_SOURCES
-    "${CMAKE_CURRENT_LIST_DIR}/board.cpp" "${CMAKE_CURRENT_LIST_DIR}/motors.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/report.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/battery.cpp" "${CMAKE_CURRENT_LIST_DIR}/board.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/motors.cpp" "${CMAKE_CURRENT_LIST_DIR}/report.cpp"
 )
 
 # The board's first program (the `flash-blink` target): see the top of blink.cpp.

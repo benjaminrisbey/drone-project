@@ -152,6 +152,71 @@ Agree. Current comes from the ESC through the 8-pin cable (AP-README: up to 130 
 figure is the board default; calibrate against a known load with our 60 A ESC. ADC on the H743 is
 16-bit by default; scale accordingly (Vref = 3.3 V assumed).
 
+**Written, 17 December 2026** (`firmware/chip/stm32h7/adc.cpp`, `battery.cpp` beside this file;
+the wiki's step 7 has what the board showed). What the sources said, where they disagreed, and
+which the board bore out:
+
+- **Which ADC.** The internal inputs are on ADC3 only: 17 is VBAT/4, 18 the temperature sensor,
+  19 VREFINT (RM0433 Table 209; the HAL's `ADC_CHANNEL_VREFINT` and friends agree). PC0 and PC1
+  are `ADC123_INP10` and `INP11` (DS12110 Table 9), both "slow" channels. AP's
+  `STM32H743xx.py` leaves them out of its `ADC3_map`; ST's documents and BF's tag map have
+  them, and **on the board ADC3 reads both.** BF and AP read the pins with ADC1 and use ADC3
+  for the internal inputs. We use ADC3 for all of it.
+- **Clock.** `CKMODE = 11`, adc_sclk / 4, with adc_sclk = HCLK = 200 MHz. **Revision V divides
+  by 2 again** in front of the analog block whatever CKMODE is (RM0433 25.4.3, Fig. 136), so
+  fADC = 25 MHz and `BOOST[1:0] = 10` (00 to 6.25 MHz, 01 to 12.5, 10 to 25, 11 to 50; the
+  HAL's `ADC_ConfigureBoostMode` has the same steps and the same halving). BF's comment on
+  its `ADC_CLOCK_SYNC_PCLK_DIV4` line says 50 MHz at a 200 MHz bus; upstream ChibiOS's BOOST
+  macro ignores the halving too. Revision Y has one BOOST bit, no halving and a 36 MHz limit:
+  not written, refused. AP clocks its ADCs from PLL3 instead (32 MHz, asynchronous).
+- **`ADCSEL`.** Reset value 00 is pll2_p_ck, and PLL2 is off. BF sets it to per_ck (HSI,
+  64 MHz) with the comment "(Only) ADC3 (sometimes) fails to self calibrate without these?
+  Need to verify". We set it too. **The board showed no difference:** 400 starts with it, 150
+  without, none failed.
+- **Calibration.** Offset and linearity together (`ADCAL | ADCALLIN`), single-ended: 165 010
+  / fADC (DS12110 Table 174), 6.6 ms, and a start measures 6.9 ms on the board. The LL
+  header's own notes give other figures (16 384 and 131 072 cycles). AN5354 2.5 says the
+  offset calibration must be run after power-up, and that the factory's linearity codes
+  (`0x1FF1EC00`, six words for each ADC; the HAL's `HAL_ADCEx_LinearCalibration_FactorLoad`)
+  must be loaded before use, or a linearity calibration run, "preferably" at fADC = 10 MHz
+  and VREF of 2 V or less. Ours runs at 25 MHz and 3.3 V. BF and ChibiOS run the offset only
+  and load nothing. **On the board the linearity part made no difference** to VREFINT
+  (24 129 to 24 132 without it) or to PC0 at 0.233 V; a start without it takes 0.3 ms.
+  `CALFACT_S` comes out at 976 to 978 either way.
+- **Enabling.** RM0433: clear `ADRDY` by writing 1, set `ADEN`, wait for `ADRDY`. The HAL
+  adds that an `ADEN` set within four ADC clock cycles of `ADCAL` clearing is dropped, and
+  keeps setting it until `ADRDY`. That rule isn't in RM0433 Rev 9. We wait 10 us and do the
+  same.
+- **`ADC_CR`'s rs bits** (`ADCAL`, `JADSTP`, `ADSTP`, `JADSTART`, `ADSTART`, `ADDIS`, `ADEN`):
+  the LL masks them out of every read-modify-write (`ADC_CR_BITS_PROPERTY_RS`); ChibiOS uses
+  plain `|=`. We mask.
+- **`PCSEL`** must be set for a pin's channel (RM0433 25.4.12). For 17 to 19 the RM is silent,
+  the HAL sets nothing and AP sets them all. We follow the HAL, and **the internal inputs
+  read right without it.**
+- **`CFGR`** resets to `0x80000000`: `JQDIS`. Kept set. Every ADC erratum listed for revision
+  V (ES0392 Rev 16, 2.9.1 to 2.9.6, 2.9.12, 2.9.13) is about the injected queue, dual mode or
+  the watchdog output, none about one ADC converting a regular channel on a software trigger.
+- **Resolution.** 16 bits is `RES = 000` on both revisions. The other codes differ between Y
+  and V (12-bit is 010 or 110), and the HAL and ChibiOS write different ones.
+- **Sampling.** 810.5 cycles, 32.4 us at 25 MHz, for every input. VREFINT needs 4.3 us and
+  the temperature sensor 9 us (DS12110 Tables 117, 180); a slow channel at 680 ohms needs
+  0.35 us (Table 175). BF uses 810.5 for the internal inputs and 387.5 for pins.
+- **Factory values** (16-bit, VDDA = 3.3 V): `VREFINT_CAL` at `0x1FF1E860`, 30 C; `TS_CAL1`
+  at `0x1FF1E820`, 30 C; `TS_CAL2` at `0x1FF1E840`, **130 C on revision V**, 110 C on Y
+  (DS12110 Tables 118, 181; the LL's `TEMPSENSOR_CAL2_TEMP` picks by `IDCODE`). AP's
+  `AnalogIn.cpp` has 110 for every revision. On the board: VREFINT reads 24 114 to 24 145,
+  VDDA 3.305 V, the chip 33 to 34 C.
+- **The analog switches' booster** (`SYSCFG_PMCR.BOOSTEN`) is for a supply under 2.7 V
+  (RM0433, AN5354; DS12110 says 2.4 V). Ours is 3.3 V: left off.
+- **PC0 reads 0.233 V with no battery,** 2.56 V at the battery's wires, with the board powered
+  over USB. Not traced. PC1 reads 0.
+- **The divider (x11) agrees with a multimeter at 2.56 V** (17 December 2026: an XL830L on
+  the battery's plug read 2.56 to 2.57 V, the firmware 2.54 to 2.56 V), and at a 6S pack's
+  voltage (the settings page 23.85 V with the pack plugged in and no fuse, the meter 23.9 V
+  on the pack once unplugged).
+- **Not checked against anything outside the chip:** the current sensor's 40 A/V is still
+  BF's and AP's figure alone.
+
 ## 6. microSD and USB
 
 | Signal | Pin | AF |

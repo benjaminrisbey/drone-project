@@ -21,6 +21,9 @@
 //     the same way. TIM1 measures TIM3's two motors, and TIM8 measures TIM5's.
 //   - The receiver's serial port is put in half-duplex mode, which joins its receiver to its own
 //     TX line inside the chip: it hears the bytes it sends itself.
+//   - The converter that measures the battery measures two things inside the chip whose right
+//     answers are known, its reference voltage and its temperature, and then the battery's pin,
+//     which with no battery reads only what leaks back from the USB socket's 5 V.
 //   - The settings' flash sector is read, and that is all: nothing here erases or writes it
 //     unless it holds a request to, which only `scripts/run-selftest-dfu.sh --try-saving` puts
 //     there (it erases the sector to do so). Then the self-test saves to it for real: see "The
@@ -41,10 +44,14 @@
 // pulses the firmware sends when it starts, and one DShot frame slowed 10 000 times (pulses of 6
 // and 12 ms, which no ESC protocol accepts) to read back from the pins. Everything at real speed,
 // with throttle in it, is made with the pins switched away from the timers. Even so: no battery,
-// and propellers off. The board runs this each time it is powered, for as long as it holds it.
+// and propellers off. The battery check runs before the motor checks, and if it finds a battery
+// plugged in they send nothing and fail. The board runs this each time it is powered, for as
+// long as it holds it.
 
 #include "board.hpp"
 #include "chip/stm32h7/clocks.hpp"
+#include "hal/adc.hpp"
+#include "hal/battery.hpp"
 #include "hal/fault.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
@@ -528,12 +535,193 @@ bool check_serial_port() {
     return queued == kCount && heard == kCount && in_order && lost == 0;
 }
 
+// ---- The converter that measures the battery ----------------------------------------------------
+
+// What one input read over kAdcReadings readings.
+struct AdcReadings {
+    std::uint32_t mean{};
+    std::uint32_t lowest{};
+    std::uint32_t highest{};
+    bool all_came{};
+};
+
+constexpr std::uint32_t kAdcReadings = 64;
+constexpr std::uint32_t kAdcStarts = 50;
+// Under this, in millivolts of battery, no battery is plugged in: it is more than the USB
+// socket's 5 V can put on the battery's wires by leaking back through the board (2.6 V on ours),
+// and less than a two-cell pack has unless it is ruined.
+constexpr std::uint32_t kNoBatteryMv = 5500;
+// How long the firmware's own reading is given to settle, and how far it may be from the
+// figure worked out here.
+constexpr std::uint32_t kBatterySettleMs = 300;
+constexpr std::uint32_t kBatteryAgreeMv = 100;
+
+// Set by the battery check if it finds one plugged in. The motor checks after it then send
+// nothing: the self-test's rule is no battery, and this is the self-test keeping it.
+bool g_battery_connected = false;
+
+// For the top of each motor check: true, with the reason printed, if it mustn't run.
+bool battery_forbids() {
+    if (g_battery_connected) {
+        put("not run: a battery is connected");
+    }
+    return g_battery_connected;
+}
+
+AdcReadings read_input(hal::Adc& adc, hal::AdcInput input) {
+    AdcReadings found{.lowest = 0xFFFFU, .all_came = true};
+    std::uint32_t sum = 0;
+    for (std::uint32_t i = 0; i < kAdcReadings; ++i) {
+        const auto reading = adc.read(input);
+        if (!reading) {
+            found.all_came = false;
+            return found;
+        }
+        sum += *reading;
+        found.lowest = std::min<std::uint32_t>(found.lowest, *reading);
+        found.highest = std::max<std::uint32_t>(found.highest, *reading);
+    }
+    found.mean = (sum + (kAdcReadings / 2U)) / kAdcReadings;
+    return found;
+}
+
+// A reading as millivolts at the pin, given the supply's.
+std::uint32_t pin_mv(std::uint32_t reading, float supply_volts) {
+    return static_cast<std::uint32_t>(
+        (static_cast<float>(reading) / hal::kAdcFullScale * supply_volts * 1000.0F) + 0.5F);
+}
+
+// With no battery there is no battery voltage to check, so this checks the converter, against
+// the two things inside the chip whose right answers are known: the reference voltage, which the
+// factory measured on this chip at 3.3 V, and the temperature sensor. If the converter's clock,
+// its calibration or its arithmetic were wrong, the supply wouldn't come out near 3.3 V and the
+// chip near room temperature. Then the two battery pins. The current pin should read nothing,
+// and the voltage pin little: the USB socket's 5 V leaks back to the battery's wires through
+// the board, but more than kNoBatteryMv there means a battery is plugged in, which the
+// self-test's rule forbids. It runs before the motor checks so that they can keep that rule.
+bool check_battery() {
+    hal::gpio_analog(board::kBatteryVoltage);
+    hal::gpio_analog(board::kBatteryCurrent);
+    // Started many times over, because a start that fails now and then would be easy to miss:
+    // each start is a reset of the converter and a new calibration.
+    hal::Adc adc;
+    std::uint32_t failed_starts = 0;
+    std::uint32_t slowest_start_us = 0;
+    for (std::uint32_t i = 0; i < kAdcStarts; ++i) {
+        const std::uint32_t init_start = hal::micros();
+        failed_starts += adc.init() ? 0U : 1U;
+        slowest_start_us = std::max(slowest_start_us, hal::micros() - init_start);
+    }
+    put("converter at ");
+    put_u32(hal::Adc::clock_hz());
+    put(" Hz; started ");
+    put_u32(kAdcStarts);
+    put(" times, ");
+    put_u32(failed_starts);
+    put(" failed, the slowest ");
+    put_u32(slowest_start_us);
+    put(" us; calibration ");
+    put_u32(ADC3->CALFACT & ADC_CALFACT_CALFACT_S);
+    if (failed_starts != 0 || !adc.init()) {
+        return false;
+    }
+
+    // One reading the way the firmware takes them: started, then asked for until it comes.
+    if (!adc.start(hal::Adc::reference())) {
+        put("; a reading wouldn't start");
+        return false;
+    }
+    const std::uint32_t reading_start = hal::micros();
+    std::optional<std::uint16_t> first;
+    while (!first && hal::micros() - reading_start < 10'000U) {
+        first = adc.result();
+    }
+    const std::uint32_t reading_us = hal::micros() - reading_start;
+    if (!first) {
+        put("; a reading never finished");
+        return false;
+    }
+    put("; a reading takes ");
+    put_u32(reading_us);
+    put(" us");
+
+    const AdcReadings reference = read_input(adc, hal::Adc::reference());
+    const AdcReadings temperature = read_input(adc, hal::Adc::temperature());
+    const AdcReadings voltage = read_input(adc, board::kBatteryVoltageInput);
+    const AdcReadings current = read_input(adc, board::kBatteryCurrentInput);
+    if (!reference.all_came || !temperature.all_came || !voltage.all_came || !current.all_came) {
+        put("; a reading never finished");
+        return false;
+    }
+
+    const float supply = hal::Adc::supply_volts(static_cast<std::uint16_t>(reference.mean));
+    const auto supply_mv = static_cast<std::uint32_t>((supply * 1000.0F) + 0.5F);
+    const float chip_c =
+        hal::Adc::temperature_c(static_cast<std::uint16_t>(temperature.mean), supply);
+    const std::uint32_t voltage_mv = pin_mv(voltage.mean, supply);
+    const std::uint32_t battery_mv = static_cast<std::uint32_t>(
+        (static_cast<float>(voltage_mv) * board::kBatteryVoltageScale) + 0.5F);
+    const std::uint32_t current_mv = pin_mv(current.mean, supply);
+
+    put("; reference reads ");
+    put_u32(reference.mean);
+    put(" (");
+    put_u32(reference.lowest);
+    put(" .. ");
+    put_u32(reference.highest);
+    put("), so the supply is ");
+    put_u32(supply_mv);
+    put(" mV; chip at ");
+    put_fixed(chip_c);
+    put(" C; voltage pin ");
+    put_u32(voltage_mv);
+    put(" mV (");
+    put_u32(pin_mv(voltage.lowest, supply));
+    put(" .. ");
+    put_u32(pin_mv(voltage.highest, supply));
+    put("), a battery of ");
+    put_u32(battery_mv);
+    put(" mV; current pin ");
+    put_u32(current_mv);
+    put(" mV");
+
+    // Then the firmware's own way to the same figure (battery.cpp): started as the firmware
+    // starts it, and asked as often as the main loop asks.
+    hal::Battery battery;
+    const bool firmware_started = battery.init();
+    const std::uint32_t settle_start = hal::millis();
+    while (hal::millis() - settle_start < kBatterySettleMs) {
+        battery.poll(hal::millis());
+    }
+    const std::uint32_t firmware_mv = battery.millivolts();
+    put(firmware_started ? "; the firmware reads " : "; THE FIRMWARE'S READING DIDN'T START: ");
+    put_u32(firmware_mv);
+    put(" mV");
+
+    // The regulator's 3.3 V within 5 %, readings of the reference within 1 % of each other, a
+    // chip between a cold room and its own warmth, the firmware agreeing, and no battery.
+    const bool supply_ok = supply_mv > 3135U && supply_mv < 3465U;
+    const bool steady = (reference.highest - reference.lowest) * 100U < reference.mean;
+    const bool temperature_ok = chip_c > 5.0F && chip_c < 90.0F;
+    const bool agrees = firmware_started && firmware_mv < battery_mv + kBatteryAgreeMv &&
+                        battery_mv < firmware_mv + kBatteryAgreeMv;
+    const bool no_battery = battery_mv < kNoBatteryMv;
+    g_battery_connected = !no_battery;
+    if (!no_battery) {
+        put(": A BATTERY IS CONNECTED, and the self-test is run with none");
+    }
+    return supply_ok && steady && temperature_ok && agrees && no_battery;
+}
+
 // What the fault handler does first, hal::Motors::stop_now(), without a fault. First before the
 // outputs have ever been started, as a fault early in start-up would find them: the timers' and
 // the DMA's clocks are still off. Then with the outputs pulsing: afterwards no motor pin goes
 // high, even as the loop's write() goes on starting DShot frames. Only "stop" reaches the pins:
 // PWM's 1000 us pulse and DShot's frame of 0, which the firmware sends at start too.
 bool check_motors_stop_now() {
+    if (battery_forbids()) {
+        return false;
+    }
     constexpr std::array<float, 4> kStop{0.0F, 0.0F, 0.0F, 0.0F};
     const bool clocks_off = (RCC->AHB1ENR & RCC_AHB1ENR_DMA1EN) == 0 &&
                             (RCC->APB1LENR & (RCC_APB1LENR_TIM3EN | RCC_APB1LENR_TIM5EN)) == 0;
@@ -567,6 +755,9 @@ bool check_motors_stop_now() {
 // One DShot600 frame for each motor, slowed 10 000 times, read back from the pins themselves:
 // the right frame on the right pin, most significant bit first, 16 pulses and then low.
 bool check_dshot_pins() {
+    if (battery_forbids()) {
+        return false;
+    }
     constexpr std::uint32_t kSlowdown = 10'000;
     constexpr std::array<float, 4> kCommands{0.0F, 0.3F, 0.6F, 1.0F};
     constexpr std::uint32_t kToleranceUs = 150;
@@ -645,6 +836,9 @@ bool check_dshot_pins() {
 // `gap_us` is the pause between frames: none, or as long as the firmware's loop leaves.
 bool check_dshot_timing(hal::MotorProtocol protocol, std::uint32_t kbaud, std::uint32_t frames,
                         std::uint32_t gap_us) {
+    if (battery_forbids()) {
+        return false;
+    }
     constexpr std::int32_t kToleranceTicks = 16; // one tick a bit
 
     if (chip::timer_hz(true) != chip::timer_hz(false)) {
@@ -733,6 +927,9 @@ bool check_dshot300() {
 
 // PWM: one pulse of each motor measured, and the time from one pulse to the next.
 bool check_pwm() {
+    if (battery_forbids()) {
+        return false;
+    }
     constexpr std::array<float, 4> kCommands{0.0F, 0.25F, 0.5F, 1.0F};
     constexpr std::array<std::uint32_t, 4> kExpectedUs{1000, 1250, 1500, 2000};
     constexpr std::uint32_t kPeriodUs = 2500;
@@ -1433,6 +1630,7 @@ constexpr std::array kChecks{
     Check{.name = "IMU 1 interrupt", .run = check_imu_interrupt},
     Check{.name = "IMU 2", .run = check_imu2},
     Check{.name = "serial port", .run = check_serial_port},
+    Check{.name = "battery", .run = check_battery},
     Check{.name = "motors stop now", .run = check_motors_stop_now},
     Check{.name = "DShot on the pins", .run = check_dshot_pins},
     Check{.name = "DShot600", .run = check_dshot600},

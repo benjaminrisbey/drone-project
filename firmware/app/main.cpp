@@ -2,8 +2,10 @@
 // its bsp/<board>/board.hpp.
 //
 // Start-up: clocks, timers, motors (stopped), what the fault handler left if the last run
-// crashed, settings from flash, serial ports, then the IMU. Then the loop, for ever:
-//   - take what the receiver sent (CRSF) and what the settings page asked (MSP, answered at once);
+// crashed, settings from flash, serial ports, the battery's voltage, then the IMU. Then the
+// loop, for ever:
+//   - take what the receiver sent (CRSF) and what the settings page asked (MSP, answered at once),
+//     and keep the battery's voltage up to date;
 //   - when the IMU has a new sample (its data-ready pin interrupts at 1 kHz), run one step:
 //     read the IMU, turn the channels into sticks, FlightController::update, send the motors.
 // With no IMU found, the millisecond tick paces the steps instead and every sample is a sensor
@@ -14,6 +16,7 @@
 
 #include "board.hpp"
 #include "devices/crsf_receiver.hpp"
+#include "hal/battery.hpp"
 #include "hal/fault.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
@@ -64,6 +67,7 @@ hal::SpiBus g_imu_bus;
 hal::SpiDevice g_imu_spi{g_imu_bus, board::kImuCs};
 board::ImuDriver g_imu{g_imu_spi};
 hal::Motors g_motors;
+hal::Battery g_battery;
 devices::CrsfReceiver g_receiver{g_receiver_uart};
 fc::FlightController g_controller;
 fw::MotorTest g_motor_test;
@@ -153,6 +157,7 @@ public:
                 live.arm_block = fw::LiveArmBlock::SwitchNotCycled;
             }
         }
+        live.battery_mv = g_battery.millivolts(); // 0 on a board that can't measure it
         live.link_up = g_link_ok;
         live.slowest_step_us = g_slowest_step_us;
         live.missed_steps = g_missed_steps;
@@ -285,6 +290,7 @@ int main() {
 
     (void)g_settings_port.init(board::kSettingsPort);
     (void)g_receiver_uart.init(board::kReceiverUart);
+    (void)g_battery.init();
 
     (void)g_imu_bus.init(board::kImuSpi);
     g_imu_spi.init();
@@ -299,6 +305,7 @@ int main() {
     for (;;) {
         const std::uint32_t now = hal::millis();
         g_receiver.poll(now);
+        g_battery.poll(now);
 
         std::uint8_t byte = 0;
         while (g_settings_port.read(byte)) {
