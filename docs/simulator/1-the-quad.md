@@ -91,7 +91,7 @@ accelerometer reads):
 - **Delays:** a command starts moving its rotor in the same 1 ms step. On a real quad the gyro's
   own filter and the ESC add a few milliseconds, and gains with no room for that oscillate.
   The tests add the delay themselves where it matters
-  ([yaw's gains](../flight-controller/3-settings.md#the-rate-loop)).
+  ([the rate loop's gains](../flight-controller/3-settings.md#the-rate-loop)).
 - **The rotors' gyroscopic pull:** two turn each way, so it nearly cancels.
 - **Vibration tones:** the noise has no peak at the props' speed.
 - **An accelerometer bias.**

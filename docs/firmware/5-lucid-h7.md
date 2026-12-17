@@ -987,6 +987,11 @@ only by the rotors. The model keeps the motors within 1 % of the idle in four ca
 and runs them away in the fifth (the quickest rotors, the commands 4 ms late, the strongest
 twist). So on the bench, raise the throttle a little at a time with a finger on ARM.
 
+**Before propellers go on,** roll's and pitch's gains were put through the same question, and
+came down to about a quarter ([the rate loop](../flight-controller/3-settings.md#the-rate-loop)).
+The first ones had the same fault as yaw's: tuned with no delay, and in the simulator 1 ms of
+it could set them oscillating. That is from the simulator only: nothing has flown.
+
 ## Step 9: USB
 
 No battery; propellers off. Nothing to solder.

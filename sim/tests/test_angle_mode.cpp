@@ -8,6 +8,7 @@
 #include <fc/vec3.hpp>
 
 #include "flight_helpers.hpp"
+#include "late_link.hpp"
 #include <sim/simulation.hpp>
 
 #include <algorithm>
@@ -106,6 +107,33 @@ TEST_CASE("angle mode: it hovers hands-off for 30 s on the estimate", "[angle mo
     CHECK(worst_tilt < 2.0F); // no oscillation, no flips
     CHECK(std::hypot(moved.x, moved.y) < 5.0F);
     CHECK_FALSE(s.quad.state().on_ground);
+}
+
+TEST_CASE("angle mode: it tilts and levels off calmly when the commands reach the rotors late",
+          "[angle mode]") {
+    // The mode a first hover is flown in, on the quad that leaves the loops least room: motors
+    // twice as quick and a frame twice as easy to turn as ours, and the commands 4 ms late. The
+    // first roll and pitch gains shook it from the moment it took off.
+    flight_test::LateFlight flight(flight_test::quick_quad(), 4);
+    fc::RcInput rc = flight.take_off(fc::Mode::Angle, 100.0F);
+    rc.roll = 0.5F;
+    flight.run(rc, 1.0F);
+    CHECK_THAT(roll_deg(flight.s), WithinAbs(static_cast<double>(0.5F * kMaxTiltDeg), 2.0));
+    rc.roll = 0.0F;
+    flight.run(rc, 1.0F);
+    CHECK(tilt_deg(flight.s) < 2.0F);
+
+    // Level again, a second of it: the roll and pitch rates stay small.
+    double squares = 0.0;
+    constexpr int kSteps = 1000;
+    for (int i = 0; i < kSteps; ++i) {
+        flight.step(rc);
+        const fc::Vec3 rate_dps = flight.s.quad.state().rate_rps * fc::kDegPerRad;
+        squares += static_cast<double>((rate_dps.x * rate_dps.x) + (rate_dps.y * rate_dps.y));
+    }
+    const double rate_rms = std::sqrt(squares / kSteps);
+    INFO("roll and pitch rate together: " << rate_rms << " dps rms");
+    CHECK(rate_rms < 3.0);
 }
 
 TEST_CASE("angle mode: knocked over to 40 degrees, it rights itself", "[angle mode]") {
