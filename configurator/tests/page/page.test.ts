@@ -26,12 +26,15 @@ import { showValue, showWithUnit } from '../../src/page/values.ts'
 
 let pretend: PretendFlightController
 let savedFiles: { fileName: string; text: string }[]
+/** Takes the page that is open off the document, so that it hears no more of its events. */
+let stopPage: () => void = () => {}
 
 /** Puts index.html on the page and starts it, with the pretend flight controller behind both buttons. */
 function openPage(parts: Partial<PageParts> = {}): void {
+  stopPage()
   const parsed = new DOMParser().parseFromString(indexHtml, 'text/html')
   document.body.innerHTML = parsed.body.innerHTML
-  startPage({
+  stopPage = startPage({
     openUsb: async () => pretend,
     openPretend: () => pretend,
     saveTextFile: (fileName, text) => savedFiles.push({ fileName, text }),
@@ -125,6 +128,9 @@ afterEach(() => {
   // Stops the page asking for live data.
   const disconnect = document.getElementById('disconnect')
   if (disconnect && !disconnect.hidden) disconnect.click()
+  // Every test's page is in the one document, and would go on hearing its events.
+  stopPage()
+  stopPage = () => {}
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -811,6 +817,9 @@ describe('the motor test', () => {
     const reader = new PacketReader()
     const realWrite = pretend.write.bind(pretend)
     vi.spyOn(pretend, 'write').mockImplementation(async (bytes) => {
+      // A page that asked without end would hang the test: its clock can't move meanwhile.
+      // Left without answers it stops asking, and the test fails on what it counted.
+      if (sent.length >= 500) return
       await realWrite(bytes)
       for (const packet of reader.read(bytes)) {
         if (packet.message === MOTORS) sent.push(parseMotors(packet.data))
@@ -1054,6 +1063,77 @@ describe('the motor test', () => {
       expect(sent).toEqual([[5, 0, 0, 0], STOPPED])
       expect(text('motor-1-kept')).toBe('0.0 %')
       expect(text('note')).toBe(STOPPED_BECAUSE_HIDDEN)
+    })
+
+    it('sends a request of 0 that was already due at once, and adds no note', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(150)
+
+      // The slider is back at 0, and its request of 0 is due in 50 ms.
+      moveSlider(1, 0)
+      pageBecomes('hidden')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sent.at(-1)).toEqual(STOPPED)
+      expect(text('note')).toBe('')
+    })
+
+    it('goes on asking, and says nothing, when it is told the page is showing', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(sent).toHaveLength(2)
+
+      pageBecomes('visible')
+      expect(sliders()).toEqual(['5', '0', '0', '0'])
+      await vi.advanceTimersByTimeAsync(200)
+      // No request came early: the four are still 100 ms apart.
+      expect(sent).toEqual([
+        [5, 0, 0, 0],
+        [5, 0, 0, 0],
+        [5, 0, 0, 0],
+        [5, 0, 0, 0],
+      ])
+      expect(text('note')).toBe('')
+    })
+
+    it('sends 0 once and stops asking, even if it was never told the page is hidden', async () => {
+      openPage()
+      const sent = watchMotors()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(150)
+      expect(sent).toHaveLength(2)
+
+      // A browser always sends the event. Stopping the motors mustn't depend on it.
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(sent).toHaveLength(3)
+      expect(sent.at(-1)).toEqual(STOPPED)
+      expect(sliders()).toEqual(['0', '0', '0', '0'])
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(sent).toHaveLength(3)
+    })
+
+    it('is not heard by a page that has been stopped', async () => {
+      openPage()
+      await connectNow()
+      propsOff().click()
+      moveSlider(1, 5)
+      await vi.advanceTimersByTimeAsync(150)
+
+      stopPage()
+      pageBecomes('hidden')
+      expect(sliders()).toEqual(['5', '0', '0', '0'])
+      expect(text('note')).toBe('')
     })
 
     it('stays stopped when the page shows again, until a slider is moved', async () => {

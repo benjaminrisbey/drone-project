@@ -63,7 +63,13 @@ const MOTORS_STOPPED = [0, 0, 0, 0]
  */
 const DIRECTION_WAIT_MS = 2500
 
-export function startPage(parts: PageParts): void {
+/**
+ * Starts the page. The function it returns takes the page's listener off the document again.
+ * The app never calls it: its one page lasts as long as the document does. The tests do, as
+ * each starts a new page in the same document, and a page left listening would act on the next
+ * test's events.
+ */
+export function startPage(parts: PageParts): () => void {
   const status = byId('status', HTMLElement)
   const note = byId('note', HTMLElement)
   const connectUsb = byId('connect-usb', HTMLButtonElement)
@@ -175,8 +181,10 @@ export function startPage(parts: PageParts): void {
   function pageShownOrHidden(): void {
     const wasTurning = sliderValues().some((value) => value > 0)
     refresh()
-    if (pageShows() || !wasTurning) return
+    if (pageShows()) return
+    // Also for a slider that was just put back to 0: its request of 0 is still to go.
     endMotorsWait()
+    if (!wasTurning) return
     note.textContent =
       'The motors were stopped, because this page was no longer showing. ' +
       'The motor test runs only while the page is showing. ' +
@@ -349,6 +357,9 @@ export function startPage(parts: PageParts): void {
   async function sendMotors(watched: Connection): Promise<void> {
     for (;;) {
       if (connection !== watched) return
+      // Whatever closes the test puts the sliders to 0. This doesn't count on it: with the test
+      // closed and a slider left up, it would send 0 after 0 with no wait and no end.
+      if (!motorTestOpen()) zeroSliders()
       // Nothing but 0 goes out unless the test is open, whatever the sliders say.
       const percent = motorTestOpen() ? sliderValues() : MOTORS_STOPPED
       let kept: number[]
@@ -577,6 +588,9 @@ export function startPage(parts: PageParts): void {
       'The pretend flight controller works anywhere.'
   }
   refresh()
+  return () => {
+    document.removeEventListener('visibilitychange', pageShownOrHidden)
+  }
 }
 
 function changeRow({ setting, value }: Change): HTMLElement {
