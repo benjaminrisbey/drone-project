@@ -13,6 +13,11 @@
 // How it checks without anything connected:
 //   - The two IMUs are on the board: each is asked who it is, then read for half a second, which
 //     at rest should show 1 g and no rotation. The first one's data-ready pulses are counted.
+//   - The motor outputs are measured inside the chip. A second timer is set to count only while
+//     a signal inside the chip is high ("gated mode"), and that signal is one motor's output. So
+//     after a DShot frame its count is how long that motor's line was high in total, in timer
+//     ticks: every bit of the frame adds its pulse to it. PWM pulses are measured one at a time
+//     the same way. TIM1 measures TIM3's two motors, and TIM8 measures TIM5's.
 //   - The receiver's serial port is put in half-duplex mode, which joins its receiver to its own
 //     TX line inside the chip: it hears the bytes it sends itself.
 //   - The last check makes a real fault on purpose. The fault handler restarts the board, and the
@@ -21,9 +26,14 @@
 //   - The report itself is a check: it crosses two restarts in RAM, and its last line is written
 //     just before the second.
 //
-// What reaches the motor pins: a steady low, from stop_now(). Even so: propellers off.
+// What reaches the motor pins, and so the ESC plugged into them: the "stop" frames and idle
+// pulses the firmware sends when it starts, and one DShot frame slowed 10 000 times (pulses of 6
+// and 12 ms, which no ESC protocol accepts) to read back from the pins. Everything at real speed,
+// with throttle in it, is made with the pins switched away from the timers. Even so: no battery,
+// and propellers off. The board runs this each time it is powered, for as long as it holds it.
 
 #include "board.hpp"
+#include "chip/stm32h7/clocks.hpp"
 #include "hal/fault.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
@@ -36,8 +46,11 @@
 #include <fc/version.hpp>
 #include <fw/fault_report.hpp>
 #include <fw/imu_convert.hpp>
+#include <proto/dshot.hpp>
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -78,6 +91,15 @@ void put_u32(std::uint32_t value) {
     }
 }
 
+void put_i32(std::int32_t value) {
+    if (value < 0) {
+        put("-");
+        put_u32(static_cast<std::uint32_t>(-value));
+    } else {
+        put_u32(static_cast<std::uint32_t>(value));
+    }
+}
+
 void put_hex(std::uint32_t value, unsigned digits) {
     constexpr std::array<char, 16> kDigits{'0', '1', '2', '3', '4', '5', '6', '7',
                                            '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'};
@@ -104,6 +126,150 @@ void put_three(const std::array<float, 3>& values) {
     put_fixed(values[1]);
     put(", ");
     put_fixed(values[2]);
+}
+
+// ---- Measuring the motor timers' outputs with two more timers -----------------------------------
+
+// Each motor's timer has a trigger output that can follow one of its channels' outputs, and a
+// second timer, the "gate counter", that counts only while that trigger is high. Which timer's
+// trigger reaches which counter, and on which of its trigger inputs, is fixed inside the chip:
+// TIM3's reaches TIM1 on input 2, TIM5's reaches TIM8 on input 3. With the wrong one the count
+// would stand still, and every frame below would be wrong.
+struct Gate {
+    TIM_TypeDef* motor_timer;
+    TIM_TypeDef* counter;
+    std::uint32_t input;   // which of the counter's internal trigger inputs
+    std::uint32_t channel; // the motor's channel on its timer, 1 to 4
+};
+
+Gate gate_of(std::size_t motor) {
+    switch (motor) {
+    case 0:
+        return {.motor_timer = TIM3, .counter = TIM1, .input = 2, .channel = 3};
+    case 1:
+        return {.motor_timer = TIM3, .counter = TIM1, .input = 2, .channel = 4};
+    case 2:
+        return {.motor_timer = TIM5, .counter = TIM8, .input = 3, .channel = 1};
+    default:
+        return {.motor_timer = TIM5, .counter = TIM8, .input = 3, .channel = 2};
+    }
+}
+
+// Starts the gate counter for one motor (0 to 3), counting its timer's clock divided by `divide`
+// while that motor's output is high. Both counters have 16 bits: a DShot frame's pulses fit
+// undivided, a PWM pulse doesn't. Returns the counter.
+TIM_TypeDef* gate_start(std::size_t motor, std::uint32_t divide) {
+    const Gate gate = gate_of(motor);
+    RCC->APB2ENR |= RCC_APB2ENR_TIM1EN | RCC_APB2ENR_TIM8EN;
+    (void)RCC->APB2ENR;
+    // The trigger output follows the channel's output: 4 for channel 1, up to 7 for channel 4.
+    gate.motor_timer->CR2 =
+        (gate.motor_timer->CR2 & ~TIM_CR2_MMS) | ((3U + gate.channel) << TIM_CR2_MMS_Pos);
+    TIM_TypeDef* counter = gate.counter;
+    counter->CR1 = 0;
+    counter->PSC = divide - 1U;
+    counter->ARR = 0xFFFFU;
+    counter->EGR = TIM_EGR_UG;
+    counter->SMCR = (gate.input << TIM_SMCR_TS_Pos) | (0b101U << TIM_SMCR_SMS_Pos); // gated mode
+    counter->CNT = 0;
+    counter->CR1 = TIM_CR1_CEN;
+    return counter;
+}
+
+void gates_stop() {
+    for (TIM_TypeDef* counter : {TIM1, TIM8}) {
+        counter->CR1 = 0;
+        counter->SMCR = 0;
+    }
+    TIM3->CR2 &= ~TIM_CR2_MMS;
+    TIM5->CR2 &= ~TIM_CR2_MMS;
+}
+
+// The gate counter stands still while the measured line is low.
+bool gate_idle(const TIM_TypeDef* counter) {
+    const std::uint32_t before = counter->CNT;
+    hal::delay_us(5);
+    return counter->CNT == before;
+}
+
+// The width of the next whole pulse on the measured line, in the counter's ticks, and when it
+// started. Returns 0 if no pulse comes within 10 ms.
+std::uint32_t measure_pulse_ticks(TIM_TypeDef* counter, std::uint32_t& started_us) {
+    constexpr std::uint32_t kTimeoutUs = 10'000;
+    const std::uint32_t begin = hal::micros();
+    while (!gate_idle(counter)) { // a pulse is going by: let it finish
+        if (hal::micros() - begin > kTimeoutUs) {
+            return 0;
+        }
+    }
+    counter->CNT = 0;
+    while (counter->CNT == 0) { // the next one starts
+        if (hal::micros() - begin > kTimeoutUs) {
+            return 0;
+        }
+    }
+    started_us = hal::micros();
+    while (!gate_idle(counter)) { // and ends
+        if (hal::micros() - begin > 2U * kTimeoutUs) {
+            return 0;
+        }
+    }
+    return counter->CNT;
+}
+
+// Switches the motor pins from the timers to plain outputs held low, so nothing the timers do
+// from here on leaves the chip.
+void detach_motor_pins() {
+    for (const hal::Pin& pin : board::kMotorPins) {
+        hal::gpio_output(pin, false);
+    }
+}
+
+// Waits for a DShot frame's last slots to be fetched: both DMA streams then switch themselves
+// off.
+bool dshot_frame_done() {
+    for (std::uint32_t i = 0; i < 1'000'000U; ++i) {
+        if (((DMA1_Stream0->CR | DMA1_Stream1->CR) & DMA_SxCR_EN) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::uint32_t next_random(std::uint32_t& state) {
+    state ^= state << 13U;
+    state ^= state >> 17U;
+    state ^= state << 5U;
+    return state;
+}
+
+// A bit for each motor pin seen high in the next `us` microseconds: bit 0 for motor 1.
+std::uint32_t motor_pins_seen_high(std::uint32_t us) {
+    std::uint32_t seen = 0;
+    const std::uint32_t start = hal::micros();
+    while (hal::micros() - start < us) {
+        for (std::size_t i = 0; i < board::kMotorPins.size(); ++i) {
+            if (hal::gpio_read(board::kMotorPins[i])) {
+                seen |= 1U << i;
+            }
+        }
+    }
+    return seen;
+}
+
+void put_motors(std::uint32_t seen) {
+    if (seen == 0) {
+        put("none");
+        return;
+    }
+    bool first = true;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        if ((seen & (1U << i)) != 0) {
+            put(first ? "M" : " M");
+            put_u32(i + 1U);
+            first = false;
+        }
+    }
 }
 
 // ---- The checks. Each prints what it found and returns whether that was right. ----------------
@@ -346,33 +512,249 @@ bool check_serial_port() {
     return queued == kCount && heard == kCount && in_order && lost == 0;
 }
 
-// What the fault handler does first, hal::Motors::stop_now(), without a fault: afterwards no
-// motor pin goes high. There are no motor outputs to stop yet (step 5), so this only shows that
-// the pins end up held low.
+// What the fault handler does first, hal::Motors::stop_now(), without a fault. First before the
+// outputs have ever been started, as a fault early in start-up would find them: the timers' and
+// the DMA's clocks are still off. Then with the outputs pulsing: afterwards no motor pin goes
+// high, even as the loop's write() goes on starting DShot frames. Only "stop" reaches the pins:
+// PWM's 1000 us pulse and DShot's frame of 0, which the firmware sends at start too.
 bool check_motors_stop_now() {
+    constexpr std::array<float, 4> kStop{0.0F, 0.0F, 0.0F, 0.0F};
+    const bool clocks_off = (RCC->AHB1ENR & RCC_AHB1ENR_DMA1EN) == 0 &&
+                            (RCC->APB1LENR & (RCC_APB1LENR_TIM3EN | RCC_APB1LENR_TIM5EN)) == 0;
     hal::Motors::stop_now();
+    std::uint32_t after = motor_pins_seen_high(1000);
 
-    std::uint32_t seen = 0;
+    hal::Motors motors;
+    (void)motors.init(hal::MotorProtocol::Pwm); // a 1000 us pulse on every pin every 2500 us
+    const std::uint32_t before = motor_pins_seen_high(3000);
+    hal::Motors::stop_now();
+    const bool timers_stopped = ((TIM3->CR1 | TIM5->CR1) & TIM_CR1_CEN) == 0;
+    after |= motor_pins_seen_high(10'000);
+
+    (void)motors.init(hal::MotorProtocol::Dshot600);
+    hal::Motors::stop_now();
+    for (int frame = 0; frame < 20; ++frame) {
+        motors.write(kStop);
+        after |= motor_pins_seen_high(100);
+    }
+
+    put("PWM pulsing on ");
+    put_motors(before);
+    put("; high after stop_now(), with ");
+    put(clocks_off ? "the clocks still off" : "the clocks already on");
+    put(", PWM or 20 DShot frames: ");
+    put_motors(after);
+    put(timers_stopped ? "; timers stopped" : "; a timer still running");
+    return before == 0xFU && after == 0 && timers_stopped;
+}
+
+// One DShot600 frame for each motor, slowed 10 000 times, read back from the pins themselves:
+// the right frame on the right pin, most significant bit first, 16 pulses and then low.
+bool check_dshot_pins() {
+    constexpr std::uint32_t kSlowdown = 10'000;
+    constexpr std::array<float, 4> kCommands{0.0F, 0.3F, 0.6F, 1.0F};
+    constexpr std::uint32_t kToleranceUs = 150;
+
+    hal::Motors motors;
+    (void)motors.init(hal::MotorProtocol::Dshot600);
+    hal::delay_ms(1); // the stop frame that init sends
+    const proto::DshotTiming timing = proto::dshot_timing(chip::timer_hz(false), 600);
+    const std::uint32_t tick_us = kSlowdown / (chip::timer_hz(false) / 1'000'000U);
+    const std::uint32_t zero_us = timing.zero * tick_us;
+    const std::uint32_t one_us = timing.one * tick_us;
+    TIM3->PSC = kSlowdown - 1U; // takes effect when the frame starts
+    TIM5->PSC = kSlowdown - 1U;
+    motors.write(kCommands);
+
+    struct Trace {
+        bool high{};
+        bool bad_width{};
+        std::uint32_t rise_us{};
+        std::uint32_t pulses{};
+        std::uint16_t bits{};
+    };
+    std::array<Trace, 4> traces{};
+    const std::uint32_t frame_us = (proto::kDshotBits + 3U) * timing.period * tick_us;
     const std::uint32_t start = hal::micros();
-    while (hal::micros() - start < 10'000U) {
-        for (std::size_t i = 0; i < board::kMotorPins.size(); ++i) {
-            if (hal::gpio_read(board::kMotorPins[i])) {
-                seen |= 1U << i;
+    while (hal::micros() - start < frame_us) {
+        const std::uint32_t now = hal::micros();
+        for (std::size_t i = 0; i < traces.size(); ++i) {
+            Trace& t = traces[i];
+            const bool level = hal::gpio_read(board::kMotorPins[i]);
+            if (level == t.high) {
+                continue;
+            }
+            t.high = level;
+            if (level) {
+                t.rise_us = now;
+                continue;
+            }
+            const std::uint32_t width = now - t.rise_us;
+            const bool one = width > (zero_us + one_us) / 2U;
+            const std::uint32_t nominal = one ? one_us : zero_us;
+            if (width + kToleranceUs < nominal || width > nominal + kToleranceUs) {
+                t.bad_width = true;
+            }
+            t.bits = static_cast<std::uint16_t>((t.bits << 1U) | (one ? 1U : 0U));
+            ++t.pulses;
+        }
+    }
+    TIM3->PSC = 0;
+    TIM5->PSC = 0;
+
+    bool ok = true;
+    for (std::size_t i = 0; i < traces.size(); ++i) {
+        const Trace& t = traces[i];
+        const std::uint16_t expected = proto::dshot_frame(proto::dshot_throttle(kCommands[i]));
+        put(i == 0 ? "M" : ", M");
+        put_u32(static_cast<std::uint32_t>(i) + 1U);
+        put(" 0x");
+        put_hex(t.bits, 4);
+        if (t.pulses != proto::kDshotBits || t.bits != expected || t.bad_width || t.high) {
+            ok = false;
+            put(" (expected 0x");
+            put_hex(expected, 4);
+            put("; ");
+            put_u32(t.pulses);
+            put(t.bad_width ? " pulses, some the wrong width)" : " pulses)");
+        }
+    }
+    put(": read back from the pins, slowed 10000 times");
+    return ok;
+}
+
+// Frames at real speed with random throttle on every motor, kept inside the chip. After each
+// frame the measured motor's line must have been high for exactly as long as its own frame's
+// bits add up to: a frame that was cut short, stretched, or mixed with another motor's shows.
+// `gap_us` is the pause between frames: none, or as long as the firmware's loop leaves.
+bool check_dshot_timing(hal::MotorProtocol protocol, std::uint32_t kbaud, std::uint32_t frames,
+                        std::uint32_t gap_us) {
+    constexpr std::int32_t kToleranceTicks = 16; // one tick a bit
+
+    if (chip::timer_hz(true) != chip::timer_hz(false)) {
+        put("the gate counters' clock isn't the motor timers': the ticks can't be compared");
+        return false;
+    }
+    hal::Motors motors;
+    (void)motors.init(protocol);
+    hal::delay_ms(1);
+    detach_motor_pins();
+    const proto::DshotTiming timing = proto::dshot_timing(chip::timer_hz(false), kbaud);
+
+    std::uint32_t random = 0x2545F491U;
+    std::int32_t lowest = 0;
+    std::int32_t highest = 0;
+    std::uint32_t wrong = 0;
+    std::uint32_t stuck = 0;
+    std::uint32_t longest_cycles = 0;
+    for (std::size_t motor = 0; motor < 4; ++motor) {
+        TIM_TypeDef* counter = gate_start(motor, 1);
+        for (std::uint32_t n = 0; n < frames; ++n) {
+            std::array<float, 4> commands{};
+            for (float& command : commands) {
+                const std::uint32_t r = next_random(random);
+                // One in eight is "stop"; the rest are spread over the whole throttle range.
+                command = (r & 7U) == 0 ? 0.0F : static_cast<float>(r >> 8U) / 16777216.0F;
+            }
+            hal::delay_us(gap_us);
+            counter->CNT = 0;
+            const std::uint32_t start = hal::cycles();
+            motors.write(commands);
+            if (!dshot_frame_done()) {
+                ++stuck;
+                continue;
+            }
+            longest_cycles = std::max(longest_cycles, hal::cycles() - start);
+            hal::delay_us(2);
+            const auto high = static_cast<std::int32_t>(counter->CNT);
+            const std::uint16_t frame = proto::dshot_frame(proto::dshot_throttle(commands[motor]));
+            const auto ones = static_cast<std::uint32_t>(std::popcount(frame));
+            const auto expected = static_cast<std::int32_t>(
+                (ones * timing.one) + ((proto::kDshotBits - ones) * timing.zero));
+            const std::int32_t error = high - expected;
+            lowest = std::min(lowest, error);
+            highest = std::max(highest, error);
+            if (error < -kToleranceTicks || error > kToleranceTicks) {
+                ++wrong;
             }
         }
     }
+    gates_stop();
 
-    put("motor pins high in the 10 ms after stop_now():");
-    if (seen == 0) {
-        put(" none");
+    put_u32(4U * frames);
+    put(" frames, ");
+    put_u32(gap_us);
+    put(" us apart: time high within ");
+    put_i32(lowest);
+    put(" .. ");
+    put_i32(highest);
+    put(" ticks of the bits sent; a frame takes ");
+    put_u32(longest_cycles / (hal::cpu_hz() / 1'000'000U));
+    put(" us");
+    if (wrong > 0 || stuck > 0 || motors.skipped() > 0) {
+        put("; ");
+        put_u32(wrong);
+        put(" wrong, ");
+        put_u32(stuck);
+        put(" never finished, ");
+        put_u32(motors.skipped());
+        put(" skipped");
     }
-    for (std::uint32_t i = 0; i < 4; ++i) {
-        if ((seen & (1U << i)) != 0) {
-            put(" M");
-            put_u32(i + 1U);
+    return wrong == 0 && stuck == 0 && motors.skipped() == 0;
+}
+
+bool check_dshot600() {
+    return check_dshot_timing(hal::MotorProtocol::Dshot600, 600, 5000, 0);
+}
+
+bool check_dshot600_paced() {
+    return check_dshot_timing(hal::MotorProtocol::Dshot600, 600, 500, 900);
+}
+
+bool check_dshot300() {
+    return check_dshot_timing(hal::MotorProtocol::Dshot300, 300, 2000, 0);
+}
+
+// PWM: one pulse of each motor measured, and the time from one pulse to the next.
+bool check_pwm() {
+    constexpr std::array<float, 4> kCommands{0.0F, 0.25F, 0.5F, 1.0F};
+    constexpr std::array<std::uint32_t, 4> kExpectedUs{1000, 1250, 1500, 2000};
+    constexpr std::uint32_t kPeriodUs = 2500;
+    constexpr std::uint32_t kTicksPerUs = 10; // a 2000 us pulse fits the counters' 16 bits
+
+    hal::Motors motors;
+    (void)motors.init(hal::MotorProtocol::Pwm);
+    detach_motor_pins();
+    motors.write(kCommands);
+    hal::delay_ms(6); // two periods: the new widths are in effect
+
+    const std::uint32_t divide = chip::timer_hz(true) / (kTicksPerUs * 1'000'000U);
+    bool ok = true;
+    std::uint32_t first_us = 0;
+    std::uint32_t second_us = 0;
+    TIM_TypeDef* counter = nullptr;
+    for (std::size_t motor = 0; motor < 4; ++motor) {
+        counter = gate_start(motor, divide);
+        const std::uint32_t ticks = measure_pulse_ticks(counter, first_us);
+        put(motor == 0 ? "M" : ", M");
+        put_u32(static_cast<std::uint32_t>(motor) + 1U);
+        put(" ");
+        put_fixed(static_cast<float>(ticks) / static_cast<float>(kTicksPerUs));
+        const std::uint32_t expected = kExpectedUs[motor] * kTicksPerUs;
+        if (ticks + kTicksPerUs < expected || ticks > expected + kTicksPerUs) {
+            ok = false;
+            put(" (expected ");
+            put_u32(kExpectedUs[motor]);
+            put(")");
         }
     }
-    return seen == 0;
+    (void)measure_pulse_ticks(counter, second_us);
+    gates_stop();
+    const std::uint32_t period = second_us - first_us;
+    put(" us; one every ");
+    put_u32(period);
+    put(" us");
+    return ok && period + 3U > kPeriodUs && period < kPeriodUs + 3U;
 }
 
 // ---- The fault handler: a check that spans a restart ------------------------------------------
@@ -446,6 +828,11 @@ constexpr std::array kChecks{
     Check{.name = "IMU 2", .run = check_imu2},
     Check{.name = "serial port", .run = check_serial_port},
     Check{.name = "motors stop now", .run = check_motors_stop_now},
+    Check{.name = "DShot on the pins", .run = check_dshot_pins},
+    Check{.name = "DShot600", .run = check_dshot600},
+    Check{.name = "DShot600, paced", .run = check_dshot600_paced},
+    Check{.name = "DShot300", .run = check_dshot300},
+    Check{.name = "PWM", .run = check_pwm},
 };
 
 // Every check, then the fault check, whose fault restarts the board: finish() writes the rest.

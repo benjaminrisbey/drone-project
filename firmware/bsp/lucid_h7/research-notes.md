@@ -132,6 +132,11 @@ table (`tim3_up_dma` = req_in27, `tim5_up_dma` = 59, `tim2_up_dma` = 22, `spi1_r
   Alternatively one DMA per channel (requests 25, 26, 55, 56). AP groups PWM 1-2 / 3-4 as
   separate rate groups for exactly this reason (AP-README).
 - Buffers for these DMAs must be in `.dma_buffers` (DTCM is unreachable by DMA1/DMA2).
+- **Run on the board 17 December 2026** (`motors.cpp`, the self-test's DShot checks): the two
+  bursts as above, on DMA1's streams 0 and 1 with requests 27 and 59, send every frame right.
+  The self-test measures them with two more timers in gated mode, which shows two of the chip's
+  internal trigger connections: TIM3's trigger output is TIM1's internal trigger 2, and TIM5's
+  is TIM8's internal trigger 3.
 
 ## 5. Battery voltage and current
 
