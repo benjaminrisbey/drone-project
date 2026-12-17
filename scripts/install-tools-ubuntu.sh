@@ -9,7 +9,8 @@
 #   base   git, curl, Python, pipx, clang-format, pre-commit (always installed)
 #   cpp       C++ compiler, CMake, Ninja, clang-tidy, and what raylib needs to build the simulator
 #   firmware  the Arm compiler (Arm's own release, the one Nix uses), CMake, Ninja, and OpenOCD
-#             and gdb-multiarch to flash and debug the board
+#             and gdb-multiarch to flash and debug the board; dfu-util to flash the Lucid H7
+#             through its USB socket
 #   docs      Zensical, which builds the wiki
 #   configurator  Node and npm, which build and test the settings page
 #
@@ -91,7 +92,10 @@ if wants cpp; then
         libgl1-mesa-dev libwayland-dev libxkbcommon-dev wayland-protocols)
 fi
 if wants firmware; then
-    apt_packages+=(cmake ninja-build openocd gdb-multiarch)
+    # Ubuntu's dfu-util comes with a udev rule (60-dfu-util.rules) that lets whoever is sitting
+    # at the computer reach an STM32's USB loader without root. Nix's has none, so
+    # scripts/udev/70-drone-project.rules has the same rule.
+    apt_packages+=(cmake ninja-build openocd gdb-multiarch dfu-util)
 fi
 
 apt-get update

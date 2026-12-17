@@ -47,8 +47,8 @@ A new board on a chip family we already have needs, in `firmware/bsp/<board>/`:
 8. **Two presets** in `CMakePresets.json`, `firmware-<name>-debug` and `firmware-<name>-release`,
    setting `DRONE_BOARD` to the folder's name (the Nucleo's presets are `firmware-nucleo-*`,
    its folder `nucleo_f411re`); then both in the CI firmware job's matrix. The release job,
-   `.github/workflows/release.yml`, names the Nucleo's preset and files outright: give it steps
-   for the new board too.
+   `.github/workflows/release.yml`, names each board's release preset and files outright: add
+   the new board's beside them, its files named after its folder as the others' are.
 
 ## A chip family
 

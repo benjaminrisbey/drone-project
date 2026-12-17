@@ -117,8 +117,10 @@ registers the CPU saved: the seventh is the address of the instruction that faul
 Firmware goes on a quad with its props on only from a release (the
 [safety rules](https://github.com/benjaminrisbey/drone-project/blob/main/CONTRIBUTING.md#safety)).
 To make one, push a tag like `v0.3.0` on `main`: CI runs the tests, builds
-`firmware-nucleo-release` and attaches its `.elf`, `.bin` and `.hex` to a GitHub release of that
-name.
+`firmware-nucleo-release` and `firmware-lucid-release`, and attaches each one's `.elf`, `.bin` and
+`.hex` to a GitHub release of that name. Each file carries its board's name, so one board's can't
+be taken for the other's: `drone_firmware-nucleo_f411re-v0.3.0.bin` is the Nucleo's, and
+`drone_firmware-lucid_h7-v0.3.0.bin` the Lucid's (the file `scripts/flash-dfu.sh` takes).
 
 Before tagging:
 
