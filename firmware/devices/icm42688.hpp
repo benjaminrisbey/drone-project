@@ -1,5 +1,6 @@
-// TDK InvenSense ICM-42688-P over SPI: the breadboard's IMU module. Register numbers and bit
-// layouts are from its datasheet (DS-000347), bank 0.
+// TDK InvenSense ICM-42688-P over SPI: the breadboard's IMU module, and both IMUs on our Lucid
+// H7, where it has run (docs/firmware/5-lucid-h7.md, "Step 3"). Register numbers and bit layouts
+// are from its datasheet (DS-000347), bank 0.
 #pragma once
 
 #include "devices/imu.hpp"

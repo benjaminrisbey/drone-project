@@ -9,16 +9,18 @@ about the board and the order to do the work in.
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
 (`board.cpp`), the blink program (`blink.cpp`), the self-test (`selftest.cpp`), the page of
-memory it reports on (`report.cpp`) and a first `motors.cpp`; and four of the chip's six
-drivers, `fault.cpp`, `gpio.cpp`, `time.cpp` and `uart.cpp` in `firmware/chip/stm32h7/`.
+memory it reports on (`report.cpp`) and a first `motors.cpp`; and the chip's drivers in
+`firmware/chip/stm32h7/`: `fault.cpp`, `gpio.cpp`, `spi.cpp`, `time.cpp`, `uart.cpp`, and a
+`system.cpp` that has the pin interrupts and not yet the settings in flash.
 
 !!! warning "Mostly not tested on the board"
     Everything here comes from Betaflight's and ArduPilot's files for this board, checked against
     each other and against ST's manuals. Where they disagree, or only one says it, the page says
     so. Treat each pin as unproven until the self-test has passed on it. Proven so far: the two
     LEDs' pins, the crystal and the clock set-up, by the blink program; and by the self-test, the
-    chip's revision, USART6 inside the chip (not its pads), the fault handler, and the way into
-    and out of the chip's USB loader.
+    chip's revision, USART6 inside the chip (not its pads), the fault handler, the way into and
+    out of the chip's USB loader, both IMUs with their buses and chip-selects, and the first
+    IMU's data-ready pin.
 
 ## What's different from the Nucleo
 
@@ -30,7 +32,7 @@ drivers, `fault.cpp`, `gpio.cpp`, `time.cpp` and `uart.cpp` in `firmware/chip/st
 | RAM | One block | Several. DMA can't reach the fastest one, where our variables go, so DMA buffers go in another (`.dma_buffers` in the linker script) |
 | Fault handler | `chip/stm32f4/fault.cpp` | The same code: Cortex-M7 faults the same way. Its record sits in DTCM, which the data cache never holds, and is written a whole word at a time, which this chip's RAM [needs](#what-the-first-runs-found) for it to be there after the restart |
 | Flash | 512 KiB, one bank | 2 MiB in two banks. The settings sit in the second, so saving doesn't stop the program |
-| IMU | ICM-42688 on a breadboard | Two MPU6000s on the board: the driver is written (`devices/mpu6000.cpp`), and untested |
+| IMU | ICM-42688 on a breadboard | Two of the same chip on the board, so the same driver. (We expected MPU6000s, which some Lucids have: the driver written for them, `devices/mpu6000.cpp`, has never run on a chip) |
 | Motors | One timer for all four | Two timers, two motors each, so two DMA bursts |
 | Timer clock | 100 MHz | 200 MHz: a DShot600 bit is 333 counts |
 | Settings link | The ST-Link's serial port | The board's USB port: needs a USB driver |
@@ -80,8 +82,10 @@ Each step ends with something to see. Propellers off throughout.
    **Done,** 16 December 2026: all six checks pass on the board, in the debug build and the
    release build ([what they found](#what-the-first-runs-found)).
 3. **SPI and the IMU,** `spi.cpp` and the pin interrupt in `system.cpp`. *Done when* the
-   self-test finds the MPU6000 (identity `0x68`), reads 1 g at rest and counts 1000 data-ready
-   pulses a second. Then measure which way round the chip sits, and set `kImuAxes`.
+   self-test finds the IMU, reads 1 g at rest and counts 1000 data-ready pulses a second. Then
+   measure which way round the chip sits, and set `kImuAxes`. **Done,** 16 December 2026: the
+   three checks pass on the board ([what they found](#step-3-spi-and-the-imus)), and the
+   chips' directions are [measured](#which-way-round-the-imus-sit).
 4. **The receiver** on its port. *Done when* the settings page shows the radio's channels. The
    settings page reaches the board over USB, so either step 9 moves up to here or the self-test
    reports the channels instead: to decide when we get here.
@@ -256,12 +260,84 @@ fault handler: the board restarted; the record says PC 0x08002420 (where the fau
 - **USART6 works inside the chip,** at the receiver's 420 000 baud. That says nothing yet about
   its pads, PC6 and PC7, or about what is soldered to them.
 
+## Step 3: SPI and the IMUs
+
+No battery; propellers off. Run it as [step 2](#step-2-the-self-test-over-usb) says; the
+self-test has three more lines.
+
+| Line | Checks |
+|---|---|
+| `IMU 1` | The IMU the firmware flies on, on SPI1: its identity register, then half a second of readings, which at rest should add up to 1 g with the gyro under 5 degrees a second. Printed along the chip's own axes, and as `kImuAxes` turns them into the quad's |
+| `IMU 1 interrupt` | Its data-ready pin, PB2, as an interrupt: 200 pulses in 200 ms |
+| `IMU 2` | The second IMU, on SPI4, which the firmware doesn't use yet: the same identity and readings, through `kImu2Axes` |
+
+What was written for it:
+
+- **`chip/stm32h7/spi.cpp`.** The H7's SPI is a newer design than the F4's: it has FIFOs, and a
+  transfer has to be started as well as enabled. Started once and given no length, the bus
+  clocks whenever a byte is waiting to go, which makes it behave like the F4's: write a byte,
+  wait for the one that came back. Its data registers must be read and written a byte at a
+  time: a 32-bit write queues four bytes.
+- **SPI1's clock is not its bus's.** SPI1 to SPI3 run from the PLL's Q output, 100 MHz, which
+  `clocks.hpp` now works out from the PLL's registers; SPI4 runs from APB2, also 100 MHz.
+- **`chip/stm32h7/system.cpp`,** with the pin interrupts only. The settings in flash are step 6.
+
+What the runs found, 16 December 2026, the same in the debug and the release build. This one
+was made with the drone lying right side down:
+
+```text
+IMU 1: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: accelerometer 0.99, -0.13, 0.05 g (1.00 g in all), gyro -0.54, 0.97, 0.13 deg/s. As forward, right, down: -0.13, -0.99, 0.05 g (level and still it should read 0, 0, -1)  [PASS]
+IMU 1 interrupt: 199 data-ready pulses in 200 ms (200 at 1 kHz)  [PASS]
+IMU 2: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: accelerometer 0.12, 0.99, 0.11 g (1.00 g in all), gyro -0.93, -0.70, 0.24 deg/s. As forward, right, down: -0.12, -0.99, 0.11 g (level and still it should read 0, 0, -1)  [PASS]
+```
+
+- **The IMUs are ICM-42688-Ps, not MPU6000s.** Lucids were built with either, and we had
+  assumed the other. The first run, with the MPU6000 driver, failed on both chips' identity,
+  `0x47` where an MPU6000 says `0x68`. The ICM-42688-P is the chip the Nucleo's breadboard
+  module carries, so its driver was already written; `board.hpp` now names it. That module
+  hasn't arrived, so these runs are the first that driver has made on a chip. It needed no
+  change: the chip takes its set-up, which is read back, and gives 1 g and 1000 samples a second.
+- **Both buses and both chip-selects work.**
+- **PB2 is the first IMU's data-ready pin,** which only Betaflight's file said.
+- **The second IMU's Z reads about 0.07 g high,** in every pose: level it shows about 0.94 g
+  where the first shows 1.00. Inside what the check allows, and the firmware doesn't use that chip
+  yet; to be dealt with before it does.
+
+### Which way round the IMUs sit
+
+An accelerometer at rest reads +1 g along whichever of its axes points up. So the drone was put
+in three poses, and the self-test run in each. Along each chip's own X, Y, Z:
+
+| The drone | IMU 1 | IMU 2 | So |
+|---|---|---|---|
+| Level, on its feet | -0.03, 0.07, **-1.00** | -0.06, -0.03, **-0.94** | Both chips' Z points down |
+| Nose down | -0.15, **-0.98**, -0.18 | **0.97**, -0.15, -0.11 | IMU 1's Y points forward; IMU 2's X points back |
+| Right side down | **0.99**, -0.12, -0.05 | 0.11, **0.99**, 0.02 | IMU 1's X points left; IMU 2's Y points left |
+
+That is `kImuAxes` and `kImu2Axes` in `board.hpp`: forward, right, down are IMU 1's Y, -X, Z
+and IMU 2's -X, -Y, Z. What says the measurement is sound:
+
+- **The third pose was predicted from the first two.** A chip's axes are right-handed, so two
+  of them fix the third: IMU 1's X had to point left, and it did. `board.hpp` now checks as it
+  compiles that each map is a turn and not a mirror image (`fw::is_rotation`), on both boards.
+- **The two chips agree.** Through their own maps they read the same in each pose, to 0.01 g
+  forward and right. They sit a quarter-turn apart, as Betaflight's and ArduPilot's files both
+  have them.
+
+The maps are for the board as it is mounted in our drone: turn it in the frame and they change.
+Not measured: the gyro's signs. Its axes are the accelerometer's, by the chip's data sheet, so
+the same map should serve; watch it before the first flight (rolling right must read positive).
+
 ## To check on the board
 
 - **Which serial port the receiver is on.** Not written down when the drone was built.
-- **How each MPU6000 is turned.** Betaflight and ArduPilot agree they're upside down and disagree
-  about the rest.
-- **The data-ready pins,** PB2 and PE15: only Betaflight lists them.
+- ~~**How the IMU is turned,** in the drone as built: which of the chip's axes points forward,
+  right and down.~~ [Measured](#which-way-round-the-imus-sit) for both IMUs, from gravity.
+- **The gyro's signs.** They follow from the accelerometer's by the chip's data sheet, and
+  haven't been watched: rolling right, pitching the nose up and yawing right must each read
+  positive.
+- **The data-ready pins,** PB2 and PE15: only Betaflight lists them. PB2 is checked (the
+  self-test's `IMU 1 interrupt` line). PE15, the second IMU's, isn't.
 - ~~**The crystal:** that it starts, and that it is 8 MHz.~~ Checked by the blink program: its
   green LED is lit, so the crystal starts and the PLL locks to it, and its blue LED keeps time
   with a stopwatch, so the crystal is 8 MHz and the CPU is at 400.

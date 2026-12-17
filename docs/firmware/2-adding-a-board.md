@@ -54,8 +54,9 @@ A new family, such as the Lucid's STM32H7, also needs:
 `main.cpp` needs all six, so until they are written the board builds a first program of its own
 instead. Its `board.cmake` lists the chip files that exist in `BOARD_CHIP_FILES` and the
 program's sources in `BOARD_BLINK_SOURCES`, as [the Lucid's](5-lucid-h7.md) does; the build then
-makes `drone_blink` (and a `flash-blink` target) and leaves `drone_firmware` out. Delete
-`BOARD_CHIP_FILES` when the sixth file is in.
+makes `drone_blink` (and a `flash-blink` target) and leaves `drone_firmware` out. The drivers
+in `devices/` are built once `spi` and `uart` are both on the list, so the board's self-test
+can use them. Delete `BOARD_CHIP_FILES` when all six files are in and complete.
 
 Nothing in `app/`, `devices/`, `firmware/core/` or `protocols/` should need to change. If it
 does, something about the chip has leaked out of `hal/`: fix it there.

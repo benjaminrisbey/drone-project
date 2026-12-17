@@ -89,6 +89,22 @@ TEST_CASE("An axis map can swap axes") {
     CHECK(v.z == 3.0F);
 }
 
+TEST_CASE("An axis map must turn the chip's axes, not mirror them") {
+    CHECK(fw::is_rotation(fw::AxisMap{}));
+    CHECK(fw::is_rotation(fw::kChipFlatXForward));
+    CHECK(fw::is_rotation({.from = {1, 0, 2}, .sign = {1, -1, 1}}));
+    CHECK(fw::is_rotation({.from = {0, 1, 2}, .sign = {-1, -1, 1}}));
+    CHECK(fw::is_rotation({.from = {1, 2, 0}, .sign = {1, 1, 1}}));
+    CHECK(fw::is_rotation({.from = {2, 0, 1}, .sign = {-1, 1, -1}}));
+
+    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 2}, .sign = {1, 1, -1}})); // one axis flipped
+    CHECK_FALSE(fw::is_rotation({.from = {1, 0, 2}, .sign = {1, 1, 1}}));  // two swapped
+    CHECK_FALSE(fw::is_rotation({.from = {0, 0, 2}, .sign = {1, 1, 1}}));  // one used twice
+    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 3}, .sign = {1, 1, 1}}));  // no such axis
+    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 2}, .sign = {1, 0, 1}}));  // not a sign
+    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 2}, .sign = {1, 2, 1}}));
+}
+
 TEST_CASE("Big-endian bytes make a signed 16-bit number") {
     CHECK(fw::be_i16(0x12, 0x34) == 0x1234);
     CHECK(fw::be_i16(0xFF, 0xFE) == -2);
