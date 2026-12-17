@@ -8,15 +8,16 @@
 
 #include "acro_step.hpp"
 #include "flight_helpers.hpp"
-#include <sim/fc_link.hpp>
+#include "late_link.hpp"
 #include <sim/motor.hpp>
 #include <sim/quad.hpp>
 #include <sim/radio.hpp>
 #include <sim/simulation.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -28,6 +29,7 @@ using Catch::Matchers::WithinAbs;
 
 // Acro mode, flown in the whole simulation.
 
+using flight_test::about_axis;
 using flight_test::idle;
 using flight_test::run;
 using flight_test::step_response;
@@ -66,86 +68,92 @@ bool save_for_unreal(const std::vector<flight_test::Number>& numbers) {
     return !error;
 }
 
-// The simulation's own controller with its motor commands arriving some steps late. The
-// simulator has no delay but the rotors' lag; a real quad's loops also wait a few milliseconds
-// for the gyro's own filter and for the ESC.
-class LateLink final : public sim::FcLink {
-public:
-    LateLink(fc::FlightController& controller, int late_steps)
-        : controller_(controller), waiting_(static_cast<std::size_t>(late_steps)) {}
-
-    fc::MotorOutputs update(const fc::ImuSample& imu, const fc::RcInput& rc, float dt) override {
-        waiting_.push_back(controller_.update(imu, rc, dt));
-        const fc::MotorOutputs out = waiting_.front();
-        waiting_.pop_front();
-        return out;
-    }
-    [[nodiscard]] const fc::State& state() const override {
-        return controller_.state();
-    }
-    [[nodiscard]] const fc::Config& config() const override {
-        return controller_.config();
-    }
-    void set_config(const fc::Config& cfg) override {
-        controller_.set_config(cfg);
-    }
-
-private:
-    fc::FlightController& controller_;
-    std::deque<fc::MotorOutputs> waiting_; // the commands still on their way, oldest first
+// A second of hovering in acro with the sticks centred: how far each axis's true rate wanders and
+// how busy its demand is (both rms; x roll, y pitch, z yaw).
+struct Hover {
+    fc::Vec3 rate_dps{};
+    fc::Vec3 demand{};
 };
 
-// A second of hovering in acro with the sticks centred: how far the true yaw rate wanders and how
-// busy the yaw demand is (both rms).
-struct YawInHover {
-    double rate_dps{};
-    double demand{};
-};
-
-// Flies `params` to a hover with the commands late_steps late, as flight_test::take_off does, and
-// measures a second of it. roll_pitch_gain scales roll's and pitch's P and D.
-YawInHover yaw_in_hover(const sim::QuadParams& params, int late_steps,
-                        float roll_pitch_gain = 1.0F) {
-    sim::SimState s;
-    s.quad = sim::Quad(params);
-    fc::Config cfg = s.controller.config();
-    cfg.rates.roll.kp *= roll_pitch_gain;
-    cfg.rates.roll.kd *= roll_pitch_gain;
-    cfg.rates.pitch.kp *= roll_pitch_gain;
-    cfg.rates.pitch.kd *= roll_pitch_gain;
-    s.controller.set_config(cfg);
-    LateLink link(s.controller, late_steps);
-    const auto fly = [&](const fc::RcInput& rc, int steps) {
-        for (int i = 0; i < steps; ++i) {
-            sim::step(s, link, rc, flight_test::kDt);
-        }
-    };
-    fc::RcInput rc = idle();
-    fly(rc, 1500);
-    rc.arm_switch = true;
-    fly(rc, 10);
-    s.quad.state().position_m.z = -20.0F;
-    s.quad.state().on_ground = false;
-    rc.throttle = sim::hover_command(params);
-    fly(rc, 500);
-
-    double rate_squares = 0.0;
-    double demand_squares = 0.0;
+// Flies `params` to a hover with the commands late_steps late, and measures a second of it.
+Hover hover_late(const sim::QuadParams& params, int late_steps) {
+    flight_test::LateFlight flight(params, late_steps);
+    const fc::RcInput rc = flight.take_off();
+    std::array<double, 3> rate_squares{};
+    std::array<double, 3> demand_squares{};
     constexpr int kSteps = 1000;
     for (int i = 0; i < kSteps; ++i) {
-        sim::step(s, link, rc, flight_test::kDt);
-        const auto rate = static_cast<double>(fc::rad_to_deg(s.quad.state().rate_rps.z));
-        const auto demand = static_cast<double>(s.controller.state().pid[2].output);
-        rate_squares += rate * rate;
-        demand_squares += demand * demand;
+        flight.step(rc);
+        const fc::Vec3 rate_dps = flight.s.quad.state().rate_rps * fc::kDegPerRad;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto rate = static_cast<double>(about_axis(rate_dps, static_cast<int>(axis)));
+            const auto demand = static_cast<double>(flight.s.controller.state().pid[axis].output);
+            rate_squares[axis] += rate * rate;
+            demand_squares[axis] += demand * demand;
+        }
     }
-    return {.rate_dps = std::sqrt(rate_squares / kSteps),
-            .demand = std::sqrt(demand_squares / kSteps)};
+    const auto rms = [](const std::array<double, 3>& squares) {
+        return fc::Vec3{.x = static_cast<float>(std::sqrt(squares[0] / kSteps)),
+                        .y = static_cast<float>(std::sqrt(squares[1] / kSteps)),
+                        .z = static_cast<float>(std::sqrt(squares[2] / kSteps))};
+    };
+    return {.rate_dps = rms(rate_squares), .demand = rms(demand_squares)};
+}
+
+// Flies `params` to a hover with the commands late_steps late, opens the throttle to `throttle`,
+// and measures the roll and pitch rates (rms, in x and y) from 0.1 s to 0.5 s after: before the
+// climb's own wind takes the props' thrust, and the loop's gain with it, back down.
+fc::Vec3 climb_late(const sim::QuadParams& params, int late_steps, float throttle) {
+    flight_test::LateFlight flight(params, late_steps);
+    fc::RcInput rc = flight.take_off(fc::Mode::Acro, 500.0F);
+    rc.throttle = throttle;
+    flight.run(rc, 0.1F);
+    double roll_squares = 0.0;
+    double pitch_squares = 0.0;
+    constexpr int kSteps = 400;
+    for (int i = 0; i < kSteps; ++i) {
+        flight.step(rc);
+        const fc::Vec3 rate_dps = flight.s.quad.state().rate_rps * fc::kDegPerRad;
+        roll_squares += static_cast<double>(rate_dps.x * rate_dps.x);
+        pitch_squares += static_cast<double>(rate_dps.y * rate_dps.y);
+    }
+    return {.x = static_cast<float>(std::sqrt(roll_squares / kSteps)),
+            .y = static_cast<float>(std::sqrt(pitch_squares / kSteps)),
+            .z = 0.0F};
+}
+
+// flight_test::step_response, with the commands late_steps late.
+StepResponse late_step_response(int axis, float target_dps, int late_steps) {
+    flight_test::LateFlight flight(sim::QuadParams{}, late_steps);
+    fc::RcInput rc = flight.take_off();
+    const fc::Vec3 max = fc::RateConfig{}.max_rate_dps;
+    if (axis == 0) {
+        rc.roll = target_dps / max.x;
+    } else if (axis == 1) {
+        rc.pitch = -target_dps / max.y; // pulling back asks for nose up, + pitch rate
+    } else {
+        rc.yaw = target_dps / max.z;
+    }
+    const float sign = target_dps > 0.0F ? 1.0F : -1.0F;
+    const float size = std::fabs(target_dps);
+    float peak = 0.0F;
+    int last_outside = -1;
+    for (int i = 0; i < 500; ++i) {
+        flight.step(rc);
+        const float r = sign * about_axis(flight.s.quad.state().rate_rps * fc::kDegPerRad, axis);
+        peak = std::max(peak, r);
+        if (std::fabs(r - size) > 0.05F * size) {
+            last_outside = i;
+        }
+    }
+    return {.overshoot = (peak - size) / size,
+            .settle_s = static_cast<float>(last_outside + 1) * flight_test::kDt,
+            .end = flight.s.quad.state()};
 }
 
 } // namespace
 
-TEST_CASE("acro: a 200 dps rate step overshoots at most 15 % and settles within 100 ms, yaw "
+TEST_CASE("acro: a 200 dps rate step overshoots at most 15 % and settles within 250 ms, yaw "
           "within 150 ms",
           "[acro]") {
     const int axis = GENERATE(0, 1, 2);
@@ -154,9 +162,11 @@ TEST_CASE("acro: a 200 dps rate step overshoots at most 15 % and settles within 
     INFO("axis " << axis << ", step " << target_dps << " dps: overshoot " << r.overshoot * 100.0F
                  << " %, settled after " << r.settle_s * 1000.0F << " ms");
     CHECK(r.overshoot <= 0.15F);
-    // Yaw gets three quarters of the way in 20 ms, on the rotors' inertia, then waits for the I
-    // term and the props' weak drag to finish.
-    CHECK(r.settle_s <= (axis == 2 ? 0.150F : 0.100F));
+    // Roll and pitch are tuned for room against delay and throttle before speed: the first gains
+    // settled in 30 ms here and oscillated on a real quad's delay. Yaw gets three quarters of the
+    // way in 20 ms, on the rotors' inertia, then waits for the I term and the props' weak drag to
+    // finish.
+    CHECK(r.settle_s <= (axis == 2 ? 0.150F : 0.250F));
 }
 
 TEST_CASE("acro: yaw holds steady in a hover when the commands reach the rotors late", "[acro]") {
@@ -165,22 +175,78 @@ TEST_CASE("acro: yaw holds steady in a hover when the commands reach the rotors 
     // the demand over half the motors' whole range (and on the bench with no propellers, the
     // motors ran away as soon as the quad was armed).
     SECTION("our quad, 3 ms late") {
-        const YawInHover yaw = yaw_in_hover(sim::QuadParams{}, 3);
-        INFO("yaw rate " << yaw.rate_dps << " dps rms, demand " << yaw.demand << " rms");
-        CHECK(yaw.rate_dps < 2.0);
-        CHECK(yaw.demand < 0.02);
+        const Hover hover = hover_late(sim::QuadParams{}, 3);
+        INFO("yaw rate " << hover.rate_dps.z << " dps rms, demand " << hover.demand.z << " rms");
+        CHECK(hover.rate_dps.z < 2.0F);
+        CHECK(hover.demand.z < 0.02F);
     }
     SECTION("rotors with twice the inertia, twice as quick, 4 ms late") {
-        // Our numbers for the rotors are sums on paper, so yaw has to hold well past them. Roll and
-        // pitch are turned down for this: they'd need less gain themselves on motors that quick.
+        // Our numbers for the rotors are sums on paper, so yaw has to hold well past them.
         sim::QuadParams p;
         p.rotor_inertia_kgm2 *= 2.0F;
         p.motor_tau_s /= 2.0F;
-        const YawInHover yaw = yaw_in_hover(p, 4, 0.3F);
-        INFO("yaw rate " << yaw.rate_dps << " dps rms, demand " << yaw.demand << " rms");
-        CHECK(yaw.rate_dps < 4.0);
-        CHECK(yaw.demand < 0.02);
+        const Hover hover = hover_late(p, 4);
+        INFO("yaw rate " << hover.rate_dps.z << " dps rms, demand " << hover.demand.z << " rms");
+        CHECK(hover.rate_dps.z < 4.0F);
+        CHECK(hover.demand.z < 0.02F);
     }
+}
+
+TEST_CASE("acro: roll and pitch hold steady in a hover when the commands reach the rotors late",
+          "[acro]") {
+    // What the first roll and pitch gains failed: three and a half times the P and nearly four
+    // times the D of Betaflight's defaults, tuned on a simulator with no delay. On the quick
+    // quad, 1 ms late was enough to set them oscillating.
+    SECTION("our quad, 4 ms late") {
+        const Hover hover = hover_late(sim::QuadParams{}, 4);
+        INFO("rates " << hover.rate_dps.x << " and " << hover.rate_dps.y << " dps rms, demands "
+                      << hover.demand.x << " and " << hover.demand.y << " rms");
+        CHECK(hover.rate_dps.x < 1.0F);
+        CHECK(hover.rate_dps.y < 1.0F);
+        CHECK(hover.demand.x < 0.01F);
+        CHECK(hover.demand.y < 0.01F);
+    }
+    SECTION("motors twice as quick and a frame twice as easy to turn, 4 ms late") {
+        const Hover hover = hover_late(flight_test::quick_quad(), 4);
+        INFO("rates " << hover.rate_dps.x << " and " << hover.rate_dps.y << " dps rms, demands "
+                      << hover.demand.x << " and " << hover.demand.y << " rms");
+        CHECK(hover.rate_dps.x < 2.0F);
+        CHECK(hover.rate_dps.y < 2.0F);
+        CHECK(hover.demand.x < 0.01F);
+        CHECK(hover.demand.y < 0.01F);
+    }
+}
+
+TEST_CASE("acro: roll and pitch hold steady with the throttle open and the commands late",
+          "[acro]") {
+    // Thrust goes as rotor speed squared, so a roll or pitch demand turns the quad harder the
+    // faster the rotors are already going: 3.2 times harder at full throttle than in our hover.
+    // Gains with room to spare in a hover can oscillate in a climb.
+    SECTION("our quad, full throttle, 3 ms late") {
+        const fc::Vec3 rate_dps = climb_late(sim::QuadParams{}, 3, 1.0F);
+        INFO("rates " << rate_dps.x << " and " << rate_dps.y << " dps rms");
+        CHECK(rate_dps.x < 5.0F);
+        CHECK(rate_dps.y < 5.0F);
+    }
+    SECTION("motors twice as quick and a frame twice as easy to turn, 60 % throttle, 2 ms late") {
+        // As far as these gains hold on that quad: at full throttle it oscillates. Past here the
+        // gains have to come down as the throttle goes up, which the controller doesn't do yet.
+        const fc::Vec3 rate_dps = climb_late(flight_test::quick_quad(), 2, 0.6F);
+        INFO("rates " << rate_dps.x << " and " << rate_dps.y << " dps rms");
+        CHECK(rate_dps.x < 5.0F);
+        CHECK(rate_dps.y < 5.0F);
+    }
+}
+
+TEST_CASE("acro: a 200 dps roll or pitch step still settles with the commands 4 ms late",
+          "[acro]") {
+    const int axis = GENERATE(0, 1);
+    const float target_dps = GENERATE(200.0F, -200.0F);
+    const StepResponse r = late_step_response(axis, target_dps, 4);
+    INFO("axis " << axis << ", step " << target_dps << " dps: overshoot " << r.overshoot * 100.0F
+                 << " %, settled after " << r.settle_s * 1000.0F << " ms");
+    CHECK(r.overshoot <= 0.25F);
+    CHECK(r.settle_s <= 0.300F);
 }
 
 TEST_CASE("acro: the step responses fly exactly the same every time", "[acro]") {

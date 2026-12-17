@@ -21,9 +21,9 @@ them from the idle to full; past that, [the mixer](index.md#worth-knowing) scale
 
 | Setting | Roll and pitch | Yaw | What it does |
 |---|---|---|---|
-| `kp` | 0.0050 | 0.0030 | P: correction per °/s of error |
+| `kp` | 0.0012 | 0.0030 | P: correction per °/s of error |
 | `ki` | 0.0030 | 0.0070 | I: correction per °/s of error, for each second it lasts |
-| `kd` | 0.000060 | 0 | D: correction per °/s² of change in the gyro reading |
+| `kd` | 0.000016 | 0 | D: correction per °/s² of change in the gyro reading |
 | `i_limit` | 0.15 | 0.15 | The most the I term can reach |
 | `output_limit` | 1.0 | 1.0 | The most the three terms together can ask for. 0 means no limit |
 | `d_cutoff_hz` | 50 Hz | 50 Hz | Low-pass filter on the D term, set up from each step's real `dt`. 0 turns it off |
@@ -45,9 +45,44 @@ yaw either.
   twice as quick and 4 ms: a test for each in `sim/tests/test_acro_loop.cpp`.
 - **Yaw is the slow axis for it.** A step gets three quarters of the way in 20 ms and takes the
   I term to finish, a few percent over for the first second.
-- **Roll and pitch have less to spare than yaw now.** In the simulator they hold with the
-  commands up to 4 ms late, overshooting more the later they come, and not at 6 ms. Not yet
-  flown on the real quad.
+
+**Roll and pitch are set for room, not speed.** Two things eat a loop's room, and the simulator
+is kind about both:
+
+- **Delay.** The simulator has none but the rotors' lag. On a real quad the commands reach the
+  rotors a few milliseconds late: the gyro chip's own filter, then the ESC. Our guess for ours
+  is 1.5 to 3 ms, and it is a guess: nothing has measured it.
+- **How hard a demand turns the quad.** The simulated quad's numbers are estimates from a parts
+  list. And thrust goes as rotor speed squared, so the same demand turns any quad harder the
+  more throttle it has: 3.2 times harder at full throttle than in our hover.
+
+**The first gains** (P 0.0050, D 0.000060) passed the step test with no delay. Flown in the
+simulator with delay added, they oscillated with 5 ms of it on the simulated quad, and with 1 ms
+on a quick one: motors twice as quick, a frame twice as easy to turn. In the same units they
+were 3.5 times Betaflight's default P for a 5-inch quad and nearly 4 times its D.
+
+What these gains do. Each is a test in `sim/tests/test_acro_loop.cpp` or `test_angle_mode.cpp`,
+and each fails on the first gains:
+
+- **They hold in a hover** with the commands 4 ms late, on both quads, and tilting and
+  levelling in angle mode on the quick one.
+- **They hold with the throttle open** on our quad at full throttle with 3 ms, and on the
+  quick one at 60 % with 2 ms.
+- **A 200 °/s step still settles** with the commands 4 ms late, overshooting 19 %.
+
+And what they cost, and don't do:
+
+- **They are slower.** On time, a 200 °/s step overshoots 14 % and settles in 0.2 s, where the
+  first gains settled in 0.03 s.
+- **They don't hold on the quick quad at full throttle:** flown there with 2 ms of delay, it
+  oscillates. That needs the gains to come down as the throttle goes up, which Betaflight does
+  (its TPA) and this controller doesn't yet.
+- **They are close to Betaflight's defaults:** its D, and a little under its P (0.0014). Our
+  60 Hz gyro filter is heavier than Betaflight's and uses up more of the room.
+- **More D isn't safer here.** It steadies the hover and costs room at high throttle, where
+  the loop is quick enough for D to be most of it.
+
+None of this has flown on the real quad.
 
 `angle.max_rate_dps` limits roll and pitch only: in angle mode, yaw still turns at up to
 `rates.max_rate_dps`.
@@ -88,5 +123,5 @@ yaw either.
   Everything else is fixed when the controller is made.
 - **Tuning the rate loop:** P first, then D, then I, flying the simulator after each change. The
   step-response test in `sim/tests/test_acro_loop.cpp` must still pass, and so must its tests
-  with the commands arriving late: the simulator alone has no delay, so it lets through gains a
-  real quad can't hold.
+  with the commands arriving late, on the quick quad and with the throttle open: the simulator
+  alone has no delay and one hover, so it lets through gains a real quad can't hold.

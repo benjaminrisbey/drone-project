@@ -94,8 +94,8 @@ TEST_CASE("filtered loop: filtering makes the noisy motor commands at least 5 ti
     const double filtered = motor_noise(true, true);
     INFO("motor 1's command: standard deviation " << raw << " unfiltered, " << filtered
                                                   << " filtered");
-    CHECK(raw > 0.1);       // without filters the motors thrash
-    CHECK(filtered < 0.06); // with them they don't
+    CHECK(raw > 0.03);      // without filters the motors are busy
+    CHECK(filtered < 0.01); // with them they aren't
     CHECK(filtered < raw / 5.0);
 }
 

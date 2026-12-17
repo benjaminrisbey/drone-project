@@ -165,7 +165,7 @@ describe('connecting', () => {
       pretend.settings.length,
     )
     expect(box('angle.max_tilt_deg').value).toBe('55')
-    expect(box('rates.roll.kp').value).toBe('0.005')
+    expect(box('rates.roll.kp').value).toBe('0.0012')
   })
 
   it('swaps the ways to connect for a way to disconnect', async () => {
@@ -715,7 +715,7 @@ describe('the backup file', () => {
     const lines = savedFiles[0]!.text.trimEnd().split('\n')
     expect(lines).toHaveLength(pretend.settings.length + 1)
     expect(lines).toContain('angle.max_tilt_deg = 55')
-    expect(lines).toContain('rates.roll.kp = 0.005')
+    expect(lines).toContain('rates.roll.kp = 0.0012')
   })
 
   it('loads a file’s values as changes still to be written', async () => {
