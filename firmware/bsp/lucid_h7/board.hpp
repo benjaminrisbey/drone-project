@@ -26,6 +26,7 @@
 #include "hal/motors.hpp"
 #include "hal/spi.hpp"
 #include "hal/uart.hpp"
+#include "hal/usb_serial.hpp"
 
 #include <fw/imu_convert.hpp>
 
@@ -48,6 +49,22 @@ inline constexpr hal::Pin kVtxPower{hal::Port::C, 13};
 // (board.cpp says why).
 inline constexpr std::array<hal::Pin, 3> kUnusedChipSelects{
     hal::Pin{hal::Port::B, 12}, hal::Pin{hal::Port::D, 4}, hal::Pin{hal::Port::E, 2}};
+
+// The settings link's port: the board's USB socket, which goes straight to the chip. To the
+// computer it is a serial port, with these to tell it by: the maker and the product by number
+// and by name.
+//
+// The numbers are a TEST pair, not ours. A maker's number is bought from the USB body; 0x1209
+// belongs to pid.codes, which hands out product numbers under it to open-source projects, and
+// keeps 0x0001 to 0x0010 for anyone's testing at home. Its terms: the pair "MUST NOT be used on
+// any device that will be redistributed, sold, or manufactured", and it isn't unique, so another
+// tinkerer's board may answer to the same pair. Before this firmware is given to anyone else it
+// needs a product number of its own (pid.codes/howto: free, for a public repository with an
+// open-source licence). The same pair is in scripts/udev/70-drone-project.rules and
+// scripts/run-selftest-dfu.sh.
+using SettingsPort = hal::UsbSerial;
+inline constexpr hal::UsbSerialConfig kSettingsPort{
+    .vendor = 0x1209, .product = 0x0001, .maker = "drone-project", .name = kName};
 
 inline constexpr hal::UartConfig kReceiverUart{.index = 6,
                                                .baud = 420'000,
@@ -142,5 +159,9 @@ struct Loader {
 // report's page of RAM is kept. If the loader isn't where it should be (not plausible()), the
 // board restarts into this program again instead.
 [[noreturn]] void restart_into_loader() noexcept;
+
+// The loader is on the socket the settings link uses, so the firmware does that when the
+// settings link asks it to (LOADER): the next program needs no button.
+inline constexpr bool kHasLoader = true;
 
 } // namespace board

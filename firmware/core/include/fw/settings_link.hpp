@@ -31,6 +31,7 @@ inline constexpr std::uint16_t kMsgSet = 0x5011;
 inline constexpr std::uint16_t kMsgSave = 0x5012;
 inline constexpr std::uint16_t kMsgReset = 0x5013;
 inline constexpr std::uint16_t kMsgMotors = 0x5020;
+inline constexpr std::uint16_t kMsgLoader = 0x5030;
 
 // What the settings link needs from the rest of the firmware.
 class SettingsHost {
@@ -40,7 +41,8 @@ public:
     SettingsHost(SettingsHost&&) = delete;
     SettingsHost& operator=(SettingsHost&&) = delete;
 
-    // SET, SAVE, RESET and MOTORS are refused unless this is true: disarmed, and not in failsafe.
+    // SET, SAVE, RESET, MOTORS and LOADER are refused unless this is true: disarmed, and not in
+    // failsafe.
     [[nodiscard]] virtual bool changes_allowed() const = 0;
     // The settings in use.
     [[nodiscard]] virtual const fc::Config& config() const = 0;
@@ -56,6 +58,11 @@ public:
     // The motor test: spin the motors at these values (0 .. 1 each, in motor order) for a moment
     // (fw::MotorTest). Returns the values it will use. Only asked while changes_allowed().
     virtual std::array<float, 4> test_motors(const std::array<float, 4>& values) = 0;
+    // LOADER: stop being the firmware, and restart the chip into its own loader, which takes the
+    // next program down the cable the settings link is on. Not at once: the reply has to go
+    // first. Returns false, having done nothing, on a board with no such loader. Only asked
+    // while changes_allowed().
+    virtual bool restart_into_loader() = 0;
 
 protected:
     // Not virtual, and not public: a host is never deleted through a SettingsHost*, and a virtual
@@ -97,6 +104,7 @@ private:
     bool save() noexcept;
     bool reset() noexcept;
     bool motors(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
+    bool loader() noexcept;
 
     SettingsHost& host_;
     std::string_view firmware_version_;

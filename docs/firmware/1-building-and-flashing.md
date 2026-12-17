@@ -44,6 +44,14 @@ The `flash`, `flash-selftest` and `selftest` targets exist only if CMake found `
 configured. If you install OpenOCD afterwards, configure again
 (`cmake --preset firmware-nucleo-debug --fresh`).
 
+The Lucid H7 has no ST-Link. Its program goes in through its own USB socket, with a script
+([how](5-lucid-h7.md#step-9-usb)):
+
+```bash
+cmake --build --preset firmware-lucid-release
+scripts/flash-dfu.sh build/firmware-lucid-release/firmware/drone_firmware.bin
+```
+
 ## Seeing what it's doing
 
 [The settings page](../configurator/index.md) is the quickest way: connect over USB and it shows
@@ -59,6 +67,8 @@ scripts/bench/settings_link.py /dev/ttyACM0 live
 
 `list` prints every setting, and `watch 10` asks for live data for ten seconds and reports the
 slowest step and how well the board's clock keeps time. Run it with no arguments for the rest.
+The port is the Nucleo's here. The Lucid's own USB socket is the next one the computer hands
+out, `/dev/ttyACM1` with both plugged in.
 
 For anything else there's the debugger. Start OpenOCD, which connects to the board:
 

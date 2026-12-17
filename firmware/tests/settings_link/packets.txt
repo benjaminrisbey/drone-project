@@ -71,3 +71,8 @@ motors refusal: 24 58 21 00 20 50 00 00 F4
 # All four stopped.
 motors stop request: 24 58 3C 00 20 50 08 00 00 00 00 00 00 00 00 00 06
 motors stop reply: 24 58 3E 00 20 50 08 00 00 00 00 00 00 00 00 00 06
+
+# Restart into the chip's own loader, for the next program. The reply comes before the restart.
+loader request: 24 58 3C 00 30 50 00 00 5A
+loader reply: 24 58 3E 00 30 50 00 00 5A
+loader refusal: 24 58 21 00 30 50 00 00 5A

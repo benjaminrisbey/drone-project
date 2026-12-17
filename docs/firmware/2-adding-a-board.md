@@ -18,11 +18,19 @@ A new board on a chip family we already have needs, in `firmware/bsp/<board>/`:
    the program can't share that sector. It also needs a `.noinit` section, which start-up leaves
    alone, for the fault handler's record.
 3. **`board.hpp`:** the board's name, as the settings page shows it, and what is wired to which
-   pin. The LED and whether it's lit high (`kLed`, `kLedOnHigh`), the serial ports
-   (`kSettingsUart`, `kReceiverUart`), the IMU's bus, chip-select and data-ready pin, how the
-   IMU is turned relative to the quad, which IMU driver to use, and the motor pins, their
-   alternate function and protocol (`kMotorPins`, `kMotorPinsAf`, `kMotorProtocol`). `main.cpp`
+   pin. The LED and whether it's lit high (`kLed`, `kLedOnHigh`), the settings link's port and
+   what kind of port it is (`kSettingsPort`, `SettingsPort`), the receiver's serial port
+   (`kReceiverUart`), the IMU's bus, chip-select and data-ready pin, how the IMU is turned
+   relative to the quad, which IMU driver to use, the motor pins, their alternate function
+   and protocol (`kMotorPins`, `kMotorPinsAf`, `kMotorProtocol`), and whether the chip has a
+   loader of its own on the settings link's cable for the firmware to restart into when
+   [asked](3-settings-link.md#the-loader) (`kHasLoader`, `restart_into_loader()`). `main.cpp`
    and the board's `motors.cpp` won't build without them.
+
+    The settings port is a serial port (`hal::Uart`) on a board with a serial-to-USB chip
+    between it and the computer, as the Nucleo's ST-Link half is. On a board whose USB socket
+    goes straight to the chip it is that socket (`hal::UsbSerial`), as on the Lucid. Either has
+    the `init`, `read` and `write` that `main.cpp` uses.
 4. **`board.cpp`:** `board::init()`, the clock set-up, called first thing in `main()`.
 5. **`motors.cpp`:** `hal::Motors` for the board's motor pins. It's the board's, not the chip's,
    because which timer and DMA stream serve those pins differs from board to board. Its
@@ -51,10 +59,16 @@ A new family, such as the Lucid's STM32H7, also needs:
    [fault handler](index.md#when-the-program-crashes); bring it up early, because during
    bring-up it is what tells you where the program crashed.
 
+A board whose settings port is the chip's own USB socket needs a seventh, `usb.cpp`, for
+`firmware/hal/usb_serial.hpp`. Not every family has one, so the board asks for it by name:
+`set(BOARD_CHIP_EXTRAS usb)` in its `board.cmake`. The H7's is written; the F4 has none, because
+the Nucleo's USB socket isn't the F411's.
+
 `main.cpp` needs all six, so until they are written the board builds a first program of its own
 instead. Its `board.cmake` lists the chip files that exist in `BOARD_CHIP_FILES` and the
-program's sources in `BOARD_BLINK_SOURCES`, as [the Lucid's](5-lucid-h7.md) does; the build then
-makes `drone_blink` (and a `flash-blink` target) and leaves `drone_firmware` out. The drivers
+program's sources in `BOARD_BLINK_SOURCES`, as [the Lucid's](5-lucid-h7.md) did until its
+last driver was in; the build then makes `drone_blink` (and a `flash-blink` target) and leaves
+`drone_firmware` out. The drivers
 in `devices/` are built once `spi` and `uart` are both on the list, so the board's self-test
 can use them. Delete `BOARD_CHIP_FILES` when all six files are in and complete, and `board.hpp`
 has everything `main.cpp` asks of it.

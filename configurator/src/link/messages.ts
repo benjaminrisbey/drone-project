@@ -1,5 +1,6 @@
-// The eight messages of the settings link: their numbers, and their data as fields. The layouts
-// are on the wiki's "The settings link" page.
+// The eight messages of the settings link that the page sends: their numbers, and their data as
+// fields. The layouts are on the wiki's "The settings link" page. (The firmware knows a ninth,
+// LOADER, which is for the scripts that send it a new program.)
 
 import { ByteReader, ByteWriter } from './bytes.ts'
 

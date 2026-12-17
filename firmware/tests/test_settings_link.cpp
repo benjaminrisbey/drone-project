@@ -49,8 +49,13 @@ public:
         ++motor_requests;
         return motor_test.request(values, 0);
     }
+    bool restart_into_loader() override {
+        ++loader_requests;
+        return has_loader;
+    }
 
     bool disarmed{true};
+    bool has_loader{true};
     bool save_works{true};
     fc::Config cfg{};
     fc::Config stored{};
@@ -61,6 +66,7 @@ public:
     int applied{};
     int saves{};
     int motor_requests{};
+    int loader_requests{};
 };
 
 // Sends a packet's bytes; returns the answer, or nothing.
@@ -263,4 +269,23 @@ TEST_CASE("MOTORS with fewer than four motors' values is refused") {
         send(f.link, {request.begin(), request.begin() + static_cast<std::ptrdiff_t>(size)});
     CHECK(answer == test::packet("motors refusal"));
     CHECK(f.host.motor_requests == 0);
+}
+
+TEST_CASE("LOADER asks for the restart once, and replies as the example") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("loader request")) == test::packet("loader reply"));
+    CHECK(f.host.loader_requests == 1);
+}
+
+TEST_CASE("LOADER is refused while armed, and asks for nothing") {
+    Fixture f;
+    f.host.disarmed = false;
+    CHECK(send(f.link, test::packet("loader request")) == test::packet("loader refusal"));
+    CHECK(f.host.loader_requests == 0);
+}
+
+TEST_CASE("LOADER is refused on a board with no loader") {
+    Fixture f;
+    f.host.has_loader = false;
+    CHECK(send(f.link, test::packet("loader request")) == test::packet("loader refusal"));
 }

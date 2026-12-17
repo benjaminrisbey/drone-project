@@ -21,8 +21,8 @@ target_compile_definitions(
 )
 
 # Everything but main(): the IMU and receiver drivers (devices/), the chip family's drivers behind
-# the hal/ interfaces (chip/<family>/: every family has the same six files), and the board's own
-# files (bsp/<board>/). An OBJECT library for the same reason as above: its interrupt handlers,
+# the hal/ interfaces (chip/<family>/: every family has the same six files, and some one more
+# that a board asks for by name), and the board's own files (bsp/<board>/). An OBJECT library for the same reason as above: its interrupt handlers,
 # the fault handler among them, must be linked even though nothing calls them by name.
 #
 # A board whose chip family isn't all written yet names the files that are in BOARD_CHIP_FILES
@@ -38,6 +38,11 @@ if(DEFINED BOARD_CHIP_FILES)
   if(NOT ("spi" IN_LIST BOARD_CHIP_FILES AND "uart" IN_LIST BOARD_CHIP_FILES))
     set(_device_sources "")
   endif()
+endif()
+# A driver that not every chip family has, such as USB for a board whose settings link is the
+# chip's own USB socket: the board names it in BOARD_CHIP_EXTRAS.
+if(DEFINED BOARD_CHIP_EXTRAS)
+  list(APPEND _chip_files ${BOARD_CHIP_EXTRAS})
 endif()
 list(TRANSFORM _chip_files PREPEND "chip/${BOARD_CHIP}/")
 list(TRANSFORM _chip_files APPEND ".cpp")

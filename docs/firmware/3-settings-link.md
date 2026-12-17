@@ -49,8 +49,8 @@ Every message is one packet of MSP version 2:
 - **HELLO first.** The page stops if that's refused or the version isn't one it knows.
 - **Changes are in memory until saved.** A changed setting takes effect at once, and is kept
   over a restart only after SAVE.
-- **Nothing changes unless disarmed.** SET, SAVE, RESET and MOTORS are refused while armed or
-  in failsafe.
+- **Nothing changes unless disarmed.** SET, SAVE, RESET, MOTORS and LOADER are refused while
+  armed or in failsafe.
 - **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
   whatever the page does, and after that only once the ARM switch has been off.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
@@ -71,6 +71,7 @@ mistake our firmware for theirs.
 | `0x5012` | SAVE | nothing | nothing, once the settings are stored |
 | `0x5013` | RESET | nothing | nothing: every setting is back at its default, in memory |
 | `0x5020` | MOTORS | 4 × `u16` motors 1 to 4, in 0.1 % | 4 × `u16` the values used: one over 15.0 % is held at 15.0 %. See [the motor test](#the-motor-test) |
+| `0x5030` | LOADER | nothing | nothing; a tenth of a second later the firmware stops, and the chip restarts into its own loader. See [the loader](#the-loader) |
 
 The firmware lists the settings it has, so the page keeps no list of its own: a new setting in
 the firmware shows up on the page. The names follow `fc::Config`'s, such as `rates.roll.kp`
@@ -167,12 +168,37 @@ it.
 - **SAVE ends it** before it erases the flash, because the program stops for the erase.
 - **LIVE's motors are what the motors are sent,** test or not.
 
+## The loader
+
+The Lucid's chip has a loader in its ROM that takes a new program over USB. The BOOT button
+starts it, held while the cable goes in. LOADER starts it with no button: the firmware answers,
+stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
+`scripts/run-selftest-dfu.sh` ask it of a board that is running the firmware, and
+`scripts/bench/settings_link.py PORT loader` asks it by hand. The settings page never does.
+
+- **Disarmed only,** as every change is.
+- **The reply comes first.** The firmware queues it, ends the motor test if one is running,
+  sends the motors "stop", and waits a tenth of a second for the computer to collect the reply.
+  Then it restarts.
+- **The board leaves the link.** Its serial port goes, and the loader takes its place on the
+  same cable as another USB device (`0483:df11`), about 0.7 s after the request. The loader
+  drives no motor pin, and an ESC that hears nothing keeps its motors stopped.
+- **What isn't saved is lost,** as at any restart.
+- **Only on a board with such a loader on the settings link's cable.** A board says so in its
+  `board.hpp` (`kHasLoader`). The Nucleo doesn't: its programs come through its ST-Link,
+  whatever the chip is doing, so it refuses LOADER.
+- **A firmware from before LOADER refuses it too,** as it does any message it doesn't know. So
+  the list's version is still 1.
+- **Getting back** is starting a program from the loader: send one (`scripts/flash-dfu.sh`), or
+  unplug the board and plug it in again.
+
 ## Where it runs
 
 - **Nucleo:** the board's own USB cable, which carries a serial port at 115 200 baud (the
   chip's USART2).
-- **Lucid H7, planned:** a spare serial port first, then its own USB port, which needs a USB
-  driver we haven't written ([the plan](5-lucid-h7.md#the-order)).
+- **Lucid H7:** its own USB socket, which goes straight to the chip. The firmware is a USB
+  serial port itself there ([how](5-lucid-h7.md#step-9-usb)), and the speed a program sets on
+  it means nothing.
 
 ## Testing both sides
 
