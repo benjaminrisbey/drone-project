@@ -189,9 +189,36 @@ under 1 MB). ArduPilot uses sectors 14-15 for its storage (`STORAGE_FLASH_PAGE 1
 bootloader is in sector 0 (`FLASH_RESERVE_START_KB 128`), which our SWD flashing overwrites.
 Betaflight can always be restored over USB DFU (ROM bootloader, BOOT button).
 
+**The ROM loader** (system memory, what the BOOT button starts) begins with its vector table at
+`0x1FF0 9800` on the H743: Betaflight's `SYSMEMBOOT_VECTOR_TABLE` for `STM32H743xx`, in its
+`src/platform/STM32/system_stm32h7xx.c`, which is how its "reboot to DFU" gets there: it marks a
+request, resets, and early in start-up loads the stack pointer from the table's first word and
+jumps to its second. `board::restart_into_loader()` does the same. After a program the loader has
+started, Betaflight resets once more ("boot loader activity magically prevents SysTick from
+interrupting"); `board::init()` does too, when it finds the USB clock already on. Measured on
+our board, 16 December 2026: the table's two words are `0x240044A8` (the loader's stack, in the
+AXI SRAM) and `0x1FF09AC1`; the loader reads RAM back over DFU as well as flash
+(`dfu-util -a 0 -s 0x2001F000:4096:force -U file`); it leaves the top 4 KB of DTCM, the
+report's page, untouched; and `dfu-util`'s "leave" starts the program at `0x08000000`.
+
+**Writes of less than a word, and restarts.** Every RAM on this chip has an error-correcting
+code per word (32 bits; 64 in the AXI SRAM), and a write of less than a word is held inside the
+chip until later writes push it through. ST's community FAQ
+["STM32 SRAM / Backup SRAM content is not preserved after reset"](https://community.st.com/t5/stm32-mcus/faq-stm32-sram-backup-sram-content-is-not-preserved-after-reset/ta-p/861433)
+describes it: whole-word writes go straight to the RAM, the others wait in a one-word cache,
+and only a reset (or leaving standby) shows the difference. Its two cures are another
+less-than-a-word write to a different word, or reading the last word and writing it back whole;
+a whole-word write somewhere else does not flush it. An ST moderator, in the forum thread
+["Last-written byte of ITCM apparently getting modified by NVIC_SystemReset()"](https://community.st.com/t5/stm32-mcus-products/last-written-byte-of-itcm-apparently-getting-modified-by-nvic/m-p/731848),
+points to application note AN5342 for it (not read here). Seen on our board: a report written a
+byte at a time lost its last **two** bytes, which were in two different words, across
+`NVIC_SystemReset()`, though whole-word writes made after them arrived. That is one more than
+a one-word cache explains, so don't count on a single dummy write. What must outlive a restart
+is written through `volatile std::uint32_t`, a whole word at a time.
+
 **Recommended placement** (what this folder's `stm32h743.ld` does): vectors/code/rodata in flash
-from 0x0800 0000 (1920 KB region); .data/.bss/stack in DTCM; `.dma_buffers (NOLOAD)` at the start
-of AXI SRAM, 32-byte aligned; the last sector kept out of the FLASH region with
+from 0x0800 0000 (1920 KB region); .data/.bss/stack in DTCM, with the top 4 KB kept apart as
+`.report`; `.dma_buffers (NOLOAD)` at the start of AXI SRAM, 32-byte aligned; the last sector kept out of the FLASH region with
 `__settings_start = 0x081E0000`, `__settings_end = 0x08200000`. Default memory attributes make
 AXI SRAM and SRAM1-3 write-back cacheable, so if the D-cache is enabled later, add an MPU region
 marking `.dma_buffers` non-cacheable (or clean/invalidate around each transfer). With the cache off
@@ -327,7 +354,9 @@ The presets in `CMakePresets.json`, `firmware-lucid-debug` and `firmware-lucid-r
    by polling the pin while the MPU6000's DRDY interrupt is enabled.
 4. **M3/M4 timer:** BF TIM5 (AF2) vs AP TIM2 (AF1). Both valid; it doesn't matter for us.
 5. **Flash wait states at 480 MHz:** BF uses 2 WS (out of spec per RM Table 17); use 4 WS.
-6. **Silicon revision** (decides 400 vs 480 MHz): unknown; read `DBGMCU_IDCODE` over SWD.
+6. ~~**Silicon revision** (decides 400 vs 480 MHz).~~ Read by the self-test's `chip` line,
+   16 December 2026: `DBGMCU_IDCODE` is `0x2003` in the top half, **revision V**: 480 MHz is
+   allowed.
 7. **PD10/PD11 names** swapped in the original BF target vs AP and BF-V3. Low impact (all default
    high).
 8. **PC13 polarity:** AP-README and BF say high = 9 V on (default on); AP's bootloader drives it

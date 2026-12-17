@@ -35,6 +35,24 @@ static_assert(kPllInputHz * kPllN / kPllP == kCpuHz);
 
 bool g_from_hse = false;
 
+// Where the chip's built-in loader begins, in ROM: the address Betaflight, the firmware this
+// board came with, jumps to on an H743 (SYSMEMBOOT_VECTOR_TABLE in its system_stm32h7xx.c).
+constexpr std::uintptr_t kLoader = 0x1FF09800U;
+
+// Set by restart_into_loader() and found by init() after the restart. In .noinit, which start-up
+// leaves alone; after a power cut it holds whatever RAM powers up with, which is this value
+// about once in four thousand million times. Volatile, so that it is written as one whole word,
+// which is in RAM at once: the linker script's note on .noinit says why that matters.
+[[gnu::section(".noinit")]] volatile std::uint32_t g_loader_request;
+constexpr std::uint32_t kLoaderRequest = 0xB007104DU;
+
+// Sets the stack pointer and jumps: how the CPU itself starts a program. Assembly, because C++
+// can't change the stack it is standing on. The arguments arrive in r0 and r1.
+[[gnu::naked, noreturn]] void start_program(std::uint32_t /*stack*/, std::uint32_t /*entry*/) {
+    asm volatile("msr msp, r0\n"
+                 "bx r1\n");
+}
+
 // Spins until (reg & mask) == want, for at most `loops` reads. Returns false on the timeout.
 bool wait_bits(const volatile std::uint32_t& reg, std::uint32_t mask, std::uint32_t want,
                std::uint32_t loops) noexcept {
@@ -70,6 +88,24 @@ void rest_pins() noexcept {
 } // namespace
 
 void init() noexcept {
+    // Asked for before the restart that began this run: hand over to the loader now, while the
+    // chip is as the restart left it. The loader expects to start from reset.
+    if (g_loader_request == kLoaderRequest) {
+        g_loader_request = 0;
+        const Loader rom = loader();
+        if (rom.plausible()) {
+            // Betaflight switches this clock on before the same jump, so this does too.
+            RCC->APB4ENR |= RCC_APB4ENR_SYSCFGEN;
+            start_program(rom.stack, rom.entry);
+        }
+    }
+
+    // The loader starts a program it has just been sent by jumping to it, with its own clock
+    // set-up and its USB port still running. A restart reaches this line with neither.
+    if ((RCC->AHB1ENR & (RCC_AHB1ENR_USB1OTGHSEN | RCC_AHB1ENR_USB2OTGFSEN)) != 0) {
+        NVIC_SystemReset();
+    }
+
     rest_pins();
 
     // The regulator's highest setting short of the one only revision V has: "voltage scale 1",
@@ -132,6 +168,16 @@ void init() noexcept {
 
 bool clock_from_hse() noexcept {
     return g_from_hse;
+}
+
+Loader loader() noexcept {
+    const auto* words = reinterpret_cast<const std::uint32_t*>(kLoader);
+    return {.stack = words[0], .entry = words[1]};
+}
+
+void restart_into_loader() noexcept {
+    g_loader_request = kLoaderRequest;
+    NVIC_SystemReset();
 }
 
 } // namespace board
