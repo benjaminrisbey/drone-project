@@ -1,6 +1,6 @@
 # fw_core: the firmware's logic that needs no hardware (the settings table and link, the settings
 # record kept in flash, the radio's channels into sticks, IMU counts into units, the battery
-# pin's readings into the pack's voltage, the motor test's rules, the record a crash leaves). Built for the PC too, so the unit tests cover it.
+# pin's readings into the pack's voltage, the motor test's rules, a motor's change of direction, the record a crash leaves). Built for the PC too, so the unit tests cover it.
 
 add_library(
   fw_core STATIC
@@ -8,6 +8,7 @@ add_library(
   src/fault_report.cpp
   src/imu_convert.cpp
   src/live_data.cpp
+  src/motor_direction.cpp
   src/motor_test.cpp
   src/rc_mapping.cpp
   src/settings.cpp

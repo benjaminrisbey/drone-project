@@ -20,6 +20,19 @@ TEST_CASE("DShot frames worked out by hand") {
     CHECK(proto::dshot_frame(2047) == 0xFFEE);
 }
 
+TEST_CASE("The commands' frames, worked out by hand, with the telemetry bit set") {
+    // Turn the reversed way, 8: 000 0000 1000, then the telemetry bit 1, is 0000 0001 0001.
+    // Its three pieces are 0, 1 and 1, which XOR to 0.
+    CHECK(proto::dshot_frame(proto::kDshotSpinReversed, true) == 0x0110);
+    // Turn the normal way, 7: 000 0000 0111 1 is 0000 0000 1111. 0 ^ 0 ^ F = F.
+    CHECK(proto::dshot_frame(proto::kDshotSpinNormal, true) == 0x00FF);
+    // Save, 12: 000 0000 1100 1 is 0000 0001 1001. 0 ^ 1 ^ 9 = 8.
+    CHECK(proto::dshot_frame(proto::kDshotSaveSettings, true) == 0x0198);
+    // Every command is below the first throttle value.
+    CHECK(proto::kDshotCommandMax < proto::kDshotThrottleMin);
+    CHECK(proto::kDshotSaveSettings <= proto::kDshotCommandMax);
+}
+
 TEST_CASE("Values over 2047 are held at 2047") {
     CHECK(proto::dshot_frame(5000) == proto::dshot_frame(2047));
 }

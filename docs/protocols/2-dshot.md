@@ -15,13 +15,13 @@ the ESC reads exactly what was sent, and throws away a frame that arrives damage
 | Bits | What |
 |---|---|
 | 15 to 5 | The value, 0 to 2047 |
-| 4 | Asks the ESC to report back on its telemetry wire. Always 0 from us |
+| 4 | Asks the ESC to report back on its telemetry wire. 0 from us with a throttle, 1 with a [command](#commands) |
 | 3 to 0 | The checksum: bits 15 to 4 in three 4-bit pieces, XORed together |
 
 | Value | Means |
 |---|---|
 | 0 | Stop |
-| 1 to 47 | Commands to the ESC, such as beeps and spin direction. We never send them |
+| 1 to 47 | [Commands](#commands) to the ESC, such as beeps and spin direction |
 | 48 to 2047 | Throttle, from the lowest to flat out |
 
 A value of 1046, worked through:
@@ -75,18 +75,50 @@ widths for slot 0, then for slot 1, and so on: slot k of motor m is `buffer[k * 
 
 ```cpp
 for (std::size_t m = 0; m < 4; ++m) {
-    const std::uint16_t frame = proto::dshot_frame(proto::dshot_throttle(commands[m]));
-    (void)proto::dshot_pulses<std::uint32_t>(frame, timing, std::span{buffer}.subspan(m), 4);
+    (void)proto::dshot_pulses<std::uint32_t>(frames[m], timing, std::span{buffer}.subspan(m), 4);
 }
 ```
 
 Two slots of 0 follow the 16, and hold the lines low until the next frame. On the wire a frame
 is 19 timer periods: the first is silent while the DMA loads slot 0, then the 16 bits, then the
-two of 0. `dshot_pulses()` returns false, and writes nothing, if the buffer is too short for
-them. The timer and the DMA
-are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first is
-in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
-Lucid H7 needs two timers, two motors each ([the plan](../firmware/5-lucid-h7.md)).
+two of 0. `dshot_pulses()` writes only the 16 bits, and returns false, writing nothing, if the
+buffer is too short for them: the slots of 0 stay as the buffer started, at 0. The timer and the
+DMA are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first
+is in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
+Lucid H7 has two timers, two motors each, so its buffers have a stride of 2
+(`firmware/bsp/lucid_h7/motors.cpp`, [step 5](../firmware/5-lucid-h7.md#step-5-the-motors)).
+
+## Commands
+
+The values 1 to 47 aren't throttle: each tells the ESC to do something. We send three, and only
+to change which way a motor turns
+([A motor's direction](../firmware/3-settings-link.md#a-motors-direction)):
+
+| Value | Tells the ESC | Its frame |
+|---|---|---|
+| 7 | Turn the normal way | `0x00FF` |
+| 8 | Turn the reversed way | `0x0110` |
+| 12 | Store its settings, so they outlast a power cut | `0x0198` |
+
+"Normal" and "reversed" are the ESC's own two settings. Which of them is clockwise depends on
+how the motor's three wires are soldered.
+
+- **The telemetry bit is 1 in a command.** BLHeli_S ignores a command without it, and
+  Betaflight's list of commands says it must be set. AM32, on our ESC, takes it either way.
+- **Only with the motor stopped.** An ESC ignores a command while its motor is turning, and
+  AM32 goes by the motor itself, not by what it was last sent: one that is still coasting counts
+  as turning.
+- **Several times in a row.** AM32 acts on the sixth of the same command running, and a frame
+  of anything else starts the count again. So one damaged frame can't change a setting. We send
+  each ten times, a millisecond apart, as Betaflight does.
+- **A command is also a stop:** the ESC takes its throttle as 0.
+
+`Motors::write_command()` sends one motor a command and the other three "stop", in one frame.
+Both boards' self-tests read that frame back from the pins (`DShot command on the pins`).
+
+What AM32 does with a command is read from its public source (`Src/dshot.c`), not from the
+build TBS put on our ESC. Ours has taken 8 and 12 as that source says: two motors
+[reversed, and stayed so](../firmware/5-lucid-h7.md#reversing-a-motor).
 
 ## Never 0 while armed
 
@@ -96,23 +128,26 @@ While armed, the mixer keeps every motor at least at the idle, `motor_idle`
 throttle down, and a correction never has to start a stopped motor in flight. A 0, and so a stop
 frame, goes out only while disarmed, and for a step whose IMU reading was bad
 ([A bad sensor reading](../flight-controller/4-arming-and-failsafe.md#a-bad-sensor-reading)).
+That holds while `motor_idle` is above 0: the settings allow 0, which lets an armed motor stop.
 
 ## Not done yet
 
 - **Bidirectional DShot.** The ESC can answer every frame on the same wire with its motor's
   speed, which an RPM filter uses to take motor noise out of the gyro. It needs the signal and
   the checksum inverted, and the pin turned round after each frame to hear the answer.
-- **Commands,** the values 1 to 47. Which way each motor spins is set in the ESC's own
-  settings instead.
+- **The other commands,** such as beeps, and turning the motors both ways for flying upside
+  down.
 
 ## Worth knowing
 
 - **Anything that isn't above 0 stops the motor,** NaN included, so a fault can't spin one.
 - **48 is the lowest throttle.** Whether a motor turns at all that low depends on the ESC, which
   is why the idle sits above it.
-- **The ESC sees stop frames from start-up,** before the loop starts, then every step,
-  because every command is 0 while disarmed.
-  An ESC won't turn a motor until it has had a steady run of them.
+- **The ESC sees stop frames from start-up,** before the loop starts, then every step while
+  disarmed, when the flight controller's commands are all 0 (the
+  [motor test](../firmware/3-settings-link.md#the-motor-test) and a
+  [change of direction](#commands) aside). An ESC won't turn a motor until it has had a steady
+  run of them.
 - **One frame per step.** If the last frame is still going out, the new one is skipped and
   counted (`Motors::skipped()`). A DShot600 frame takes under 40 µs, so in a 1 ms step it
   shouldn't happen.

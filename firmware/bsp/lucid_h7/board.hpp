@@ -106,7 +106,8 @@ inline constexpr hal::Pin kImu2Int{hal::Port::E, 15};
 //   IMU 2: its X points back, its Y left and its Z down: IMU 1 a quarter-turn round.
 //
 // The gyro's axes are the accelerometer's (the chip's data sheet), so the same map serves both.
-// Its signs have not been watched on the board: do that before the first flight.
+// Watched on the board on 17 December 2026, tilting the drone by hand: the gyro agrees with the
+// accelerometer in sign and in size (docs/firmware/5-lucid-h7.md, "The gyro, by hand").
 inline constexpr fw::AxisMap kImuAxes{.from = {1, 0, 2}, .sign = {1, -1, 1}};
 inline constexpr fw::AxisMap kImu2Axes{.from = {0, 1, 2}, .sign = {-1, -1, 1}};
 static_assert(fw::is_rotation(kImuAxes) && fw::is_rotation(kImu2Axes));

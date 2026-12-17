@@ -10,6 +10,8 @@ browser (docs/firmware/3-settings-link.md).
     settings_link.py PORT save              store the settings in flash
     settings_link.py PORT reset             every setting back to its default, in memory
     settings_link.py PORT loader            restart the board into its USB loader, for a new program
+    settings_link.py PORT direction N WAY   tell motor N's ESC (1 to 4) which way to turn, and to
+                                            keep it: WAY is normal or reversed. Propellers off.
     settings_link.py PORT watch SECONDS     live data every 100 ms: the board's clock and timings
     settings_link.py PORT raw [SECONDS]     print whatever the board sends unasked
 
@@ -30,6 +32,7 @@ import termios
 import time
 
 HELLO, LIVE, SETTING, SET, SAVE, RESET = 0x5000, 0x5001, 0x5010, 0x5011, 0x5012, 0x5013
+DIRECTION = 0x5021
 LOADER = 0x5030
 
 # LIVE's "state" and "why it won't arm" numbers, and the bits of its flags.
@@ -220,6 +223,19 @@ def main():
             raise SystemExit(f"LOADER ! refused: armed, in failsafe, or a board with no loader "
                              f"to restart into  [{ms:.1f} ms]")
         print(f"LOADER > the board is restarting into its loader  [{ms:.1f} ms]")
+    elif command == "direction":
+        if len(args) != 2 or args[0] not in ("1", "2", "3", "4") or args[1] not in ("normal",
+                                                                                 "reversed"):
+            raise SystemExit("direction N WAY: N is 1 to 4, WAY is normal or reversed")
+        motor, reversed_way = int(args[0]), args[1] == "reversed"
+        direction, d, ms = ask(fd, DIRECTION, struct.pack("<BB", motor - 1, reversed_way))
+        if direction != ">":
+            raise SystemExit(f"DIRECTION ! refused: armed, in failsafe, outputs that aren't "
+                             f"DShot, or a change still being sent  [{ms:.1f} ms]")
+        print(f"DIRECTION > motor {d[0] + 1}'s ESC is being told to turn its "
+              f"{'reversed' if d[1] else 'normal'} way, and to keep it  [{ms:.1f} ms]")
+        print("  It takes two seconds, with every motor stopped. The ESC answers nothing: spin the")
+        print("  motor afterwards to see which way it turns.")
     elif command == "raw":
         # Whatever the board sends unasked, for a few seconds (a self-test's report).
         deadline = time.monotonic() + (float(args[0]) if args else 5.0)

@@ -702,9 +702,9 @@ bool UsbSerial::init(const UsbSerialConfig& cfg) noexcept {
                                          .name = cfg.name,
                                          .serial = serial_number()});
 
-    // The transceiver's 3.3 V: have the chip check it, and wait until it says it is there. This
-    // register keeps its value through a restart, and the chip's loader sets this bit too: only
-    // a start from power-on shows that this line does its job.
+    // The transceiver's 3.3 V: have the chip check it, and wait until it says it is there. On
+    // the Lucid the check was off at every start of ours, even straight after the chip's loader
+    // had used USB, so this line is what switches it on (docs/firmware/5-lucid-h7.md, step 9).
     PWR->CR3 |= PWR_CR3_USB33DEN;
     if (!wait_until(PWR->CR3, PWR_CR3_USB33RDY, PWR_CR3_USB33RDY, 100'000)) {
         return false;

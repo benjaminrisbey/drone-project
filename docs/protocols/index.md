@@ -41,6 +41,7 @@ listed on [The settings link](../firmware/3-settings-link.md).
 | `crc.hpp` | The checksums: CRC-8/DVB-S2, which CRSF and MSP share, and CRC-32, which guards the settings in flash |
 | `bytes.hpp` | `ByteWriter` and `ByteReader`: numbers into and out of a message's data, and text into it. The settings' record in flash uses them too |
 | `ring_buffer.hpp` | `RingBuffer`, the queue between a serial port's interrupt handler and the loop |
+| `usb_serial.hpp` | `UsbSerialControl`: what a USB serial port answers the computer it's plugged into (who it is, what it can do, its settings), for the Lucid's USB socket. The chip's driver does the sending |
 
 ## Reading a stream of bytes
 
@@ -90,9 +91,11 @@ while (uart_.read(byte)) {
   channels 1 to 4, and the ARM and mode switches moved channels 5 and 6 (the mode switch's three
   positions: 1000, 1503, 2000).
 - **DShot:** the unit tests, and the self-test, which reads a frame back from the pins slowed
-  down, then times thousands of frames at full speed. Not yet with a real ESC.
+  down, then times thousands of frames at full speed. And on the Lucid H7, a powered ESC has
+  armed on the firmware's "stop" frames ([how](../firmware/5-lucid-h7.md#with-a-battery)).
 - **MSP:** the unit tests, the settings page's tests on the same example packets, and the
-  settings page talking to the Nucleo over USB.
+  settings page talking to the Nucleo over the ST-Link's USB, and to the Lucid H7 over its own
+  USB socket.
 
 ## Changing it
 

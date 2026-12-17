@@ -64,9 +64,9 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   you have typed is written or discarded.
 - **While the drone is armed or in failsafe, the settings are locked.** The firmware refuses
   changes then anyway: the page is never the safety check.
-- **If an answer is lost, or the flight controller restarts, the page closes the link,**
-  because it can no longer be sure what the flight controller holds. Connecting again shows
-  it.
+- **If a request gets no answer twice, or the flight controller restarts,** the page closes the
+  link, because it can no longer be sure what the flight controller holds. Connecting again
+  shows it.
 - **A backup file,** `drone-settings.txt`, is a `#` line naming the board and firmware, then
   one `name = value` line for each setting. Loading one only fills in the boxes, and lists any
   name the flight controller doesn't have and any line it couldn't read. It can't be loaded
@@ -100,6 +100,25 @@ way. **Take the propellers off first.** It uses
   save or reset, arming or failsafe. So do **Stop all motors** and disconnecting.
 - **The firmware decides.** It refuses the test unless it is disarmed, and the page says so.
 
+### A motor that turns the wrong way
+
+Under the sliders each motor has two buttons, **Normal** and **Reversed**: the two ways its ESC
+can turn it. Pressing one has the firmware tell that motor's ESC, and tell it to keep it
+([DIRECTION](../firmware/3-settings-link.md#a-motors-direction)).
+
+- **Which of the two is clockwise depends on how the motor's wires are soldered,** and the ESC
+  never says which is set. So the page can't show it: press one, then spin the motor with its
+  slider to see.
+- **It takes two seconds,** with every motor stopped, because an ESC takes this only once its
+  motor has come to rest. The page holds everything still for 2.5 s, sliders at 0, and then
+  says the motor was told. That isn't the ESC's word: if the motor turns as it did before,
+  press again.
+- **They are locked whenever the sliders are.** The propellers stay off for this too.
+- **The ESC keeps it** when the power goes off. Nothing about it is in the flight controller's
+  settings, so **Save on the flight controller** has no part in it.
+- **The firmware decides** here too. It refuses while armed, and on a board that doesn't drive
+  its motors with DShot, and the page says so.
+
 ## The pretend flight controller
 
 **Use a pretend flight controller** answers the same messages the firmware does, from
@@ -109,6 +128,7 @@ way. **Take the propellers off first.** It uses
   whatever the firmware sends.
 - **It never arms, has no radio link and never reports a fault,** so the lock and the fault
   notice can't be seen with it. Its live readings are a quad rocking gently on the bench.
+- **It has no motors,** so a direction it is told changes nothing you can see.
 - **It keeps its settings over a disconnect,** as if it stayed powered, but not over reloading
   the page.
 

@@ -1,9 +1,10 @@
 # Setting up the Unreal simulator
 
-From a computer that has never had the project on it to flying the quad, in order. Each step links
+From a computer that has never had the project on it to flying the quad, in order. Most steps link
 to [the README](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/README.md),
 which says more where you need it. The commands are for Linux, run from the repository's root
-folder. The Windows versions are in the README.
+folder. The README has the Windows way to install, build and open it, but on Windows the game
+doesn't read the radio yet, so the quad can't be flown there.
 
 ## 1. Install what it needs
 

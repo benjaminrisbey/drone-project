@@ -7,6 +7,7 @@ add_executable(
   test_battery.cpp
   test_fault_report.cpp
   test_live_data.cpp
+  test_motor_direction.cpp
   test_motor_test.cpp
   test_rc_and_imu.cpp
   test_settings.cpp

@@ -5,8 +5,8 @@ runs the [flight controller](../flight-controller/index.md) and sends its four m
 the ESC. In between it listens to the radio receiver and answers
 [the settings page](3-settings-link.md).
 
-It runs on [ST's Nucleo-F411RE on the breadboard](4-the-nucleo.md). The drone's Lucid H7 flight
-controller [comes next](5-lucid-h7.md).
+It runs on [ST's Nucleo-F411RE on the breadboard](4-the-nucleo.md), and on the bench on the
+drone's own [Lucid H7 flight controller](5-lucid-h7.md), where it hasn't flown yet.
 
 The code is in
 [`firmware/`](https://github.com/benjaminrisbey/drone-project/tree/main/firmware) and
@@ -27,8 +27,9 @@ After start-up, `main()` goes round one loop for ever:
 1. **The receiver.** Take the bytes that have arrived, find the
    [CRSF](../protocols/1-crsf.md) frames in them and keep the newest channels. No good frame for
    250 ms means the radio link is lost.
-2. **The settings page.** Take its bytes. When they complete a request, answer it.
-3. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks, run
+2. **The battery.** Keep its voltage up to date: the live data reports it.
+3. **The settings page.** Take its bytes. When they complete a request, answer it.
+4. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks, run
    `FlightController::update`, and send the motor commands as one
    [DShot](../protocols/2-dshot.md) frame.
 
@@ -51,20 +52,20 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    handler's record is taken from RAM, for the settings page to ask about.
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
    a firmware with a different list of settings, the defaults are used.
-6. **Serial ports,** then **the IMU:** its identity is checked and it is set up for 1000 samples a
-   second.
+6. **Serial ports,** then **the battery,** then **the IMU:** its identity is checked and it is set
+   up for 1000 samples a second.
 
 ## Where things are
 
 | Path | What's in it |
 |---|---|
-| `protocols/` | [The formats on the wires](../protocols/index.md), as plain C++: CRSF, MSP, DShot and their checksums |
-| `firmware/core/` | The firmware's logic that needs no hardware: the list of settings, the settings link, the settings as kept in flash, channels into sticks, IMU counts into units, the motor test's rules, the record a crash leaves |
+| `protocols/` | [The formats on the wires](../protocols/index.md), as plain C++: CRSF, MSP, DShot and their checksums, and what a USB serial port answers the computer |
+| `firmware/core/` | The firmware's logic that needs no hardware: the list of settings, the settings link, the settings as kept in flash, channels into sticks, IMU counts into units, the battery's readings into volts, the motor test's rules, the frames that set which way a motor turns, the record a crash leaves |
 | `firmware/app/main.cpp` | The program: start-up and the loop |
-| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports, SPI, pin interrupts, the settings' flash, motor outputs, the fault handler's record. Headers, and `spi_device.cpp`, which works the same on any chip |
+| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports (a UART, or USB), SPI, pin interrupts, the settings' flash, motor outputs, the ADC and the battery, the fault handler's record. Headers, and `spi_device.cpp`, which works the same on any chip |
 | `firmware/chip/<family>/` | Those headers' code for one family of chips, written to the chip's registers, and its fault handler |
 | `firmware/devices/` | Drivers for chips on the board: the two IMUs, the receiver |
-| `firmware/bsp/<board>/` | One board: its pins (`board.hpp`), clock set-up, motor outputs, linker script and self-test |
+| `firmware/bsp/<board>/` | One board: its pins (`board.hpp`), clock set-up, motor outputs, battery, linker script and self-test |
 
 `protocols/` and `firmware/core/` also build for the PC, where their unit tests run them (in
 `protocols/tests/` and `firmware/tests/`). The rest only builds for the microcontroller, and each
@@ -82,10 +83,11 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | Clock, time, serial ports, settings in flash, fault handler | Proven: the [self-test](4-the-nucleo.md#the-self-test) passes, and saved settings survive a restart |
 | Settings link | Proven: the settings page over the ST-Link's USB, every message |
 | Motor test | Proven over the settings link, with nothing on the motor pins: held at 15 %, ends half a second after the last request, and SAVE ends it |
+| A motor's direction | Proven as far as the pins, with no ESC: both boards' self-tests read the command's frame back from them, and over the Nucleo's settings link a change lasts 2.1 s with no step missed. On the Lucid the ESC took it for two motors, and kept it over a power cut |
 | Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
 | DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
 | IMU (ICM-42688) | **Never run** on the Nucleo: the module hasn't arrived, and `kImuAxes` is a guess until it has. The driver is proven on the Lucid, which has two of the chip |
-| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler, both of its IMUs, which answer and read 1 g the right way round, the first one's data-ready pin, DShot and PWM on its four motor pins, never with the ESC powered, saving settings to its flash, where a record came through a power cut, its USB socket as a serial port, and the converter that measures its battery, against the chip's own reference voltage. The flight firmware runs there on the bench, disarmed, the settings page reads, writes and saves its settings over that socket, and it reports its battery's voltage, which a multimeter agrees with to 0.05 V on a 6S pack. **It has never armed or turned a motor there:** [the plan](5-lucid-h7.md) |
+| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler, both of its IMUs, which answer and read 1 g the right way round, the first one's data-ready pin, DShot and PWM on its four motor pins, never with the ESC powered, saving settings to its flash, where a record came through a power cut, its USB socket as a serial port, and the converter that measures its battery, against the chip's own reference voltage. The flight firmware runs there on the bench, disarmed, the settings page reads, writes and saves its settings over that socket, and it reports its battery's voltage, which a multimeter agrees with to 0.05 V on a 6S pack. A powered ESC arms on its "stop" frames, and the settings page's motor test has turned each motor, propellers off: every output drives the motor it should. All four turned clockwise, so motors 2 and 3 were reversed in the ESC from the settings page, which the ESC kept over a power cut: all four now turn the way the firmware expects. Its gyro agrees with its accelerometer when the drone is tilted by hand ([step 8](5-lucid-h7.md#step-8-the-bench-checks)). **It has never armed there:** [the plan](5-lucid-h7.md) |
 
 When something new first works on the bench, change this table.
 
@@ -105,12 +107,14 @@ When something new first works on the bench, change this table.
   stopped. The settings link and the receiver still work, so the settings page can show what is
   wrong.
 - **Interrupts, most urgent first:** the IMU's data-ready pin (priority 1), the receiver's
-  serial port (3), the settings link's (5) and the millisecond tick (6). The receiver's port is
-  the fast one: its queue overflows if the bytes wait too long.
-- **Saving stops the program for a second or two.** The chip can't fetch code from flash while it
-  erases a sector, so the loop and the interrupts pause, and so do DShot frames. The timers don't:
-  a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and settings
-  can only be saved while disarmed.
+  serial port (3), the settings link's (5, on the Nucleo's serial port) and the millisecond tick
+  (6). The Lucid's settings link is USB, at 7, after the tick. The receiver's port is the fast
+  one: its queue overflows if the bytes wait too long.
+- **Saving stops the loop for a second or two,** and DShot frames with it. On the Nucleo the
+  interrupts pause too: its chip can't fetch code from flash while it erases a sector. The
+  Lucid's chip erases the other bank of its flash and goes on serving interrupts. The timers don't
+  stop: a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and
+  settings can only be saved while disarmed.
 - **Saved settings belong to one list of settings.** The record in flash is a marker (`DRST`),
   a hash of every setting's name in order, the count, the values and a CRC-32
   (`settings_store.hpp`). Add, remove, rename or reorder a setting and the next firmware ignores

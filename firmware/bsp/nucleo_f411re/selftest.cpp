@@ -227,7 +227,10 @@ bool check_clock() {
 
 // One DShot600 frame for each motor, slowed 10 000 times, read back from the pins themselves:
 // the right frame on the right pin, most significant bit first, 16 pulses and then low.
-bool check_dshot_pins() {
+// Either four throttles from write(), or (`command`) what a change of a motor's direction
+// sends: "turn the reversed way" for motor 2 alone from write_command(), and "stop" for the
+// other three.
+bool check_frames_on_pins(bool command) {
     constexpr std::uint32_t kSlowdown = 10'000;
     constexpr std::array<float, 4> kCommands{0.0F, 0.3F, 0.6F, 1.0F};
     constexpr std::uint32_t kToleranceUs = 150;
@@ -240,7 +243,18 @@ bool check_dshot_pins() {
     const std::uint32_t zero_us = timing.zero * tick_us;
     const std::uint32_t one_us = timing.one * tick_us;
     TIM3->PSC = kSlowdown - 1U; // takes effect when the frame starts
-    motors.write(kCommands);
+    constexpr std::size_t kCommandMotor = 1;
+    std::array<std::uint16_t, 4> expected_frames{};
+    bool sent = true;
+    if (command) {
+        expected_frames[kCommandMotor] = proto::dshot_frame(proto::kDshotSpinReversed, true);
+        sent = motors.write_command(kCommandMotor, proto::kDshotSpinReversed);
+    } else {
+        for (std::size_t i = 0; i < expected_frames.size(); ++i) {
+            expected_frames[i] = proto::dshot_frame(proto::dshot_throttle(kCommands[i]));
+        }
+        motors.write(kCommands);
+    }
 
     struct Trace {
         bool high{};
@@ -277,10 +291,10 @@ bool check_dshot_pins() {
     }
     TIM3->PSC = 0;
 
-    bool ok = true;
+    bool ok = sent;
     for (std::size_t i = 0; i < traces.size(); ++i) {
         const Trace& t = traces[i];
-        const std::uint16_t expected = proto::dshot_frame(proto::dshot_throttle(kCommands[i]));
+        const std::uint16_t expected = expected_frames[i];
         put(i == 0 ? "M" : ", M");
         put_u32(static_cast<std::uint32_t>(i) + 1U);
         put(" 0x");
@@ -296,6 +310,14 @@ bool check_dshot_pins() {
     }
     put(": read back from the pins, slowed 10000 times");
     return ok;
+}
+
+bool check_dshot_pins() {
+    return check_frames_on_pins(false);
+}
+
+bool check_dshot_command() {
+    return check_frames_on_pins(true);
 }
 
 // Frames at real speed with random throttle on every motor, kept inside the chip. After each
@@ -743,6 +765,7 @@ struct Check {
 constexpr std::array kChecks{
     Check{.name = "clock", .run = check_clock},
     Check{.name = "DShot on the pins", .run = check_dshot_pins},
+    Check{.name = "DShot command on the pins", .run = check_dshot_command},
     Check{.name = "DShot600", .run = check_dshot600},
     Check{.name = "DShot600, paced", .run = check_dshot600_paced},
     Check{.name = "DShot300", .run = check_dshot300},

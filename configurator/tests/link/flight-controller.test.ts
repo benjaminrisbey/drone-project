@@ -6,12 +6,14 @@ import {
   resetToDefaults,
   save,
   sayHello,
+  setMotorDirection,
   setValue,
   testMotors,
   WrongVersionError,
 } from '../../src/link/flight-controller.ts'
 import { Link, REPLY_TIMEOUT_MS } from '../../src/link/link.ts'
 import {
+  DIRECTION,
   encodeFault,
   encodeHello,
   encodeSet,
@@ -25,6 +27,7 @@ import {
 } from '../../src/link/messages.ts'
 import { PretendFlightController } from '../../src/link/pretend.ts'
 import { BUS_ERROR_FIELDS, NO_FAULT_FIELDS } from '../helpers/faults.ts'
+import { examplePacket } from '../helpers/packets.ts'
 import { TestTransport } from '../helpers/transport.ts'
 
 afterEach(() => {
@@ -96,6 +99,9 @@ describe('with the pretend flight controller', () => {
     await expect(testMotors(link, [5, 0, 0, 0])).rejects.toMatchObject({
       failure: 'refused',
     })
+    await expect(setMotorDirection(link, 1, true)).rejects.toMatchObject({
+      failure: 'refused',
+    })
   })
 
   it('reads no fault when the run before ended well', async () => {
@@ -112,6 +118,14 @@ describe('with the pretend flight controller', () => {
   it('spins the motors and gives back what was kept', async () => {
     const link = new Link(new PretendFlightController())
     expect(await testMotors(link, [5, 0, 0, 20])).toEqual([5, 0, 0, 15])
+  })
+
+  it('sets a motor’s direction and gives back what is being passed on', async () => {
+    const link = new Link(new PretendFlightController())
+    expect(await setMotorDirection(link, 1, true)).toEqual({
+      motor: 1,
+      reversed: true,
+    })
   })
 })
 
@@ -198,6 +212,58 @@ describe('setValue', () => {
     transport.answer('>', SET, encodeSet({ index: 3, value: 9 }))
     transport.answer('>', SET, encodeSet({ index: 4, value: 2.5 }))
     await expect(setting).resolves.toBe(2.5)
+  })
+})
+
+describe('setMotorDirection', () => {
+  it.each([
+    ['direction', 1, true],
+    ['direction normal', 3, false],
+  ])(
+    '%s: sends the example request and reads the example reply',
+    async (name, motor, reversed) => {
+      vi.useFakeTimers()
+      const transport = new TestTransport()
+      const setting = setMotorDirection(new Link(transport), motor, reversed)
+      await settle()
+      expect(transport.written).toEqual([examplePacket(`${name} request`)])
+
+      transport.receive(examplePacket(`${name} reply`))
+      await expect(setting).resolves.toEqual({ motor, reversed })
+    },
+  )
+
+  it('passes the example refusal on', async () => {
+    vi.useFakeTimers()
+    const transport = new TestTransport()
+    const setting = setMotorDirection(new Link(transport), 1, true)
+    const failed = expect(setting).rejects.toMatchObject({ failure: 'refused' })
+    await settle()
+    transport.receive(examplePacket('direction refusal'))
+
+    await failed
+  })
+
+  it('does not take a late reply about another motor for its own', async () => {
+    vi.useFakeTimers()
+    const transport = new TestTransport()
+    const setting = setMotorDirection(new Link(transport), 1, true)
+    await settle()
+
+    transport.receive(examplePacket('direction normal reply'))
+    transport.receive(examplePacket('direction reply'))
+    await expect(setting).resolves.toEqual({ motor: 1, reversed: true })
+  })
+
+  it('throws for a reply whose direction is neither normal nor reversed', async () => {
+    vi.useFakeTimers()
+    const transport = new TestTransport()
+    const setting = setMotorDirection(new Link(transport), 1, true)
+    const failed = expect(setting).rejects.toThrow(RangeError)
+    await settle()
+    transport.answer('>', DIRECTION, Uint8Array.of(1, 2))
+
+    await failed
   })
 })
 

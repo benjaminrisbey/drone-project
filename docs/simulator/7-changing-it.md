@@ -13,9 +13,10 @@ Before you change the code:
 - **Unreal compiles `sim_core` without RTTI, and without exceptions outside the editor,** so no
   `dynamic_cast`, `typeid`, `try` or `throw`. A `try` that works in
   the editor breaks the packaged game.
-- **Adding a `.cpp` file to `sim_core` or taking one out** means changing
+- **Adding a `.cpp` file to `sim_core` or taking one out** means writing
   [Unreal's wrapper](https://github.com/benjaminrisbey/drone-project/blob/main/sim/unreal/Source/DroneSimCore/Private/Generated/sim_core.cpp)
-  by hand for now: see the warning on [The Unreal simulator](5-unreal.md).
+  again, `cmake --build --preset host-debug --target unreal_wrappers`, and committing it. The
+  same goes for `flight_core`, whose wrapper is beside it.
 - **Unreal code includes `sim_core`'s headers after its own,** so they can't use a name Unreal
   defines as a macro, such as `check`, `verify` or `PI`.
 - **Use our own random numbers,** `sim::Random`: the standard library's distributions turn the
