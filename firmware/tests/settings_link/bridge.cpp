@@ -124,6 +124,11 @@ public:
         return motor_test.request(values, 0);
     }
 
+    // No motors here, and no clock to send a change's frames by: each is taken as sent at once.
+    bool set_motor_direction(std::size_t /*motor*/, bool /*reversed*/) override {
+        return true;
+    }
+
     // Nothing here to restart, and the settings page never asks.
     bool restart_into_loader() override {
         return false;

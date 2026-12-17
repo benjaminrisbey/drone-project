@@ -4,8 +4,9 @@ The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nu
 with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver, it answers
 the settings link over the board's own USB socket
 ([step 9](#step-9-usb)) and measures its battery's voltage
-([step 7](#step-7-the-battery)). It has never armed or turned a motor there: it has no receiver yet
-(step 4), and the bench checks (step 8) come first. Before it came a first program that blinks
+([step 7](#step-7-the-battery)). It has never armed there: it has no receiver yet (step 4).
+Its motors have turned only in the settings page's motor test, with the propellers off, in the
+bench checks (step 8), which aren't finished. Before it came a first program that blinks
 the LEDs
 ([step 1](#step-1-build-and-blink)) and a self-test that checks each driver
 ([step 2](#step-2-the-self-test-over-usb)). This page is what we know about the board and the
@@ -49,7 +50,7 @@ battery ([step 7](#step-7-the-battery)).
 | Settings link | The ST-Link's serial port | The board's USB port, with the chip itself as the USB device ([step 9](#step-9-usb)) |
 | Self-test's report | Printed on that serial port | No serial port reaches the computer without soldering. Left in RAM, and read out through the chip's own USB loader |
 | Sending a program | The ST-Link, whatever the chip is doing | The chip's own USB loader, which the BOOT button starts, or the firmware when asked ([`scripts/flash-dfu.sh`](#sending-the-firmware)) |
-| Battery | None: its voltage is always 0 | Voltage, through one of the chip's converters ([step 7](#step-7-the-battery)). The current's pin is known, and not read yet |
+| Battery | None: its voltage is always 0 | Voltage, through one of the chip's converters ([step 7](#step-7-the-battery)). The self-test reads the current's pin too. The firmware doesn't yet |
 | Debugger | On the board | The Nucleo's ST-Link, wired to the SWD pads |
 
 ## The pins
@@ -99,8 +100,9 @@ Each step ends with something to see. Propellers off throughout.
    three checks pass on the board ([what they found](#step-3-spi-and-the-imus)), and the
    chips' directions are [measured](#which-way-round-the-imus-sit).
 4. **The receiver** on its port. *Done when* the settings page shows the radio's channels.
-   **Put off,** 17 December 2026: the receiver isn't wired to the board yet, and nothing else
-   waits for it. It needs the settings page, so it comes after step 9 whenever it is done.
+   **Put off,** 17 December 2026: the receiver isn't wired to the board yet. Only arming waits
+   for it, and so step 8's last check. It needs the settings page, so it comes after step 9
+   whenever it is done.
 5. **Motors,** the rest of `motors.cpp`: two timers, two DMA bursts, and `stop_now()` for both.
    *Done when* the self-test's DShot and stop checks pass with no frame wrong, as on
    [the Nucleo](4-the-nucleo.md#what-the-self-test-found). **Done,** 17 December 2026: the six
@@ -122,7 +124,16 @@ Each step ends with something to see. Propellers off throughout.
    battery in first it starts as it should. Until that is understood, the battery goes in
    before the USB cable.
 8. **The bench checks:** each motor's place and direction (the settings page's
-   motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
+   motor test has a slider for each), the IMU's signs, tilt by hand in angle mode.
+   **Started,** 17 December 2026: the gyro agrees with the accelerometer, in sign and in
+   size, and each output drives the motor it should
+   ([what was found](#step-8-the-bench-checks)). **All four motors turned clockwise,** so
+   two had to be reversed in the ESC. The firmware can now ask an ESC for that, and motors 2
+   and 3 were reversed from the settings page ([how](#reversing-a-motor)): both turn
+   anticlockwise now, and still did after the power had been off and on, and 1 and 4 turn
+   clockwise as before. So every motor is in its place and turns the way the firmware
+   expects. Not done: the controller's push against a tilt, which needs it armed and so the
+   receiver (step 4).
 9. **USB** for the settings link. Planned last, as the biggest driver. **Moved up to follow
    step 6:** steps 7, 8 and 4 all show their results on the settings page, which reaches this
    board over USB. *Done when* the settings page shows the board's settings. **Done,**
@@ -358,8 +369,8 @@ and IMU 2's -X, -Y, Z. What says the measurement is sound:
   have them.
 
 The maps are for the board as it is mounted in our drone: turn it in the frame and they change.
-Not measured: the gyro's signs. Its axes are the accelerometer's, by the chip's data sheet, so
-the same map should serve; watch it before the first flight (rolling right must read positive).
+Not measured here: the gyro's signs. Its axes are the accelerometer's, by the chip's data
+sheet, so the same map should serve. It does: [watched in step 8](#the-gyro-by-hand).
 
 ## Step 5: the motors
 
@@ -370,7 +381,8 @@ No battery; propellers off. The flight controller stays plugged into the ESC. Ru
 |---|---|---|
 | `motors stop now` | What the fault handler does first: every motor pin goes low and stays low. Before the outputs have ever been started, while PWM runs, and as DShot frames go on being started | Reads the pins |
 | `DShot on the pins` | The right frame comes out of the right pin, first bit first, and the line ends low | Sends one frame 10 000 times slower and reads the pins |
-| `DShot600`, `DShot300` | Every frame at real speed has exactly the pulses of its bits, with random throttle on all four motors | A second timer counts only while a motor's output is high |
+| `DShot command on the pins` | A [command](../protocols/2-dshot.md#commands) for one motor's ESC ("turn the reversed way", for motor 2) comes out of that motor's pin, and "stop" out of the other three. Added with [step 8](#the-motors-one-at-a-time) | The same, with the frame that changing a motor's direction sends |
+| `DShot600`, `DShot300` | Every frame at real speed is high for as long as its bits add up to, within a timer tick a bit, with random throttle on all four motors | A second timer counts only while a motor's output is high |
 | `DShot600, paced` | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
 | `PWM` | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
 
@@ -389,8 +401,8 @@ What differs from [the Nucleo's](4-the-nucleo.md):
   count ten ticks a microsecond.
 
 !!! warning "What reaches the ESC"
-    The self-test sends the ESC "stop" (a DShot frame of 0, and PWM's 1000 µs pulse), and one
-    DShot frame slowed 10 000 times, with pulses of 6 and 12 ms that no ESC protocol accepts.
+    The self-test sends the ESC "stop" (a DShot frame of 0, and PWM's 1000 µs pulse), and two
+    DShot frames slowed 10 000 times, with pulses of 6 and 12 ms that no ESC protocol accepts.
     Everything at real speed, with throttle in it, is made with the pins switched away from the
     timers. The board runs the self-test each time it is powered, for as long as it holds it:
     so no battery while it does, and propellers off.
@@ -499,7 +511,7 @@ settings, a bad flash word: 8 flash words written a second time with no erase be
   last word, then: the CRC in the settings record is.
 - **The flash's own flag can come late.** In one run of the release build the flash's status,
   read straight after a refused read, didn't have its flag up yet, though the CPU's record
-  did. The driver goes by the CPU's record.
+  did. The driver takes either one as a refusal.
 - **Read from outside the program too.** The chip's loader reads the sector out
   (`dfu-util -a 0 -s 0x081E0000:131072 -U file`): the record, with a CRC-32 that a computer
   agrees with, then `0xFF` to the end, the eight spoiled words included.
@@ -576,9 +588,10 @@ What the driver has to get right on this chip:
   converter (ES0392, 2.9) are all about a second kind of conversion, which that bit keeps
   switched off, and nothing here uses.
 
-If the converter doesn't start, or the supply it measures isn't between 3.0 and 3.6 V, or a
-reading never comes, the firmware reports 0 mV, "not measured", for the rest of that run: no
-voltage, not a wrong one.
+If the converter doesn't start, or the supply it measures at start-up isn't between 3.0 and
+3.6 V, or a reading never comes, the firmware reports 0 mV, "not measured", for the rest of that
+run: no voltage, not a wrong one. After start-up a supply reading outside that range is left
+out, and the battery's readings go on being scaled by the last one that was believed.
 
 The self-test has one line for it, `battery`, which runs before the motor lines:
 
@@ -746,6 +759,128 @@ Not done yet:
   when its owner recalls none of it under Betaflight, where USB first is the usual order.
 - **The current.** The self-test reads PC1; the firmware doesn't, and the live data has no
   field for it.
+
+## Step 8: the bench checks
+
+Propellers off. No battery for the gyro. A battery for the motors, and in before the USB
+cable ([why](#with-a-battery)).
+
+### The gyro, by hand
+
+The drone on a desk, on USB alone and disarmed, with the attitude and the gyro read from the
+live data about 50 times a second while it was tipped three ways by hand and set back each time
+(17 December 2026). For each movement, the gyro's readings added up, beside the change in
+the attitude:
+
+| The movement | The gyro, added up | The attitude |
+|---|---|---|
+| Right side down, and back | +75.1 and -74.6 deg about x | Roll +75.3 and -75.3 deg |
+| Tipped one way in pitch, and back | -29.0 and +29.3 deg about y | Pitch -29.1 and +28.9 deg |
+| Tipped the other way, and back | +30.6 and -30.0 deg about y | Pitch +30.4 and -30.3 deg |
+| Nose lifted, and back (a second go) | +16.4 and -16.3 deg about y | Pitch +16.2 and -16.4 deg |
+| Turned flat on the desk, and back | +39.1 and -40.3 deg about z | Yaw +39.0 and -40.4 deg |
+
+- **The gyro agrees with the accelerometer about roll and pitch, in sign and in size.** Held
+  still, the attitude's roll and pitch come from the accelerometer, whose map was
+  [measured in step 3](#which-way-round-the-imus-sit). The gyro's readings, added up over a
+  movement, come to the same angle within 1 deg, each way on both axes. So the map serves the
+  gyro too, as the chip's data sheet said, and the gyro's scale is right.
+- **Asked for its right side down, the drone read positive roll,** which is what the firmware
+  means by it.
+- **Nose lifted reads as positive pitch.** The first go held a tilt each way and no note of
+  which was which, so the nose alone was lifted again: pitch went from -2.5 to 13.7 deg.
+- **Yaw has only the gyro to go by:** nothing else on the board knows which way it faces, so
+  the two figures in that row are one measurement. Its sign follows from the other two, since
+  the map is a turn and not a mirror image. Asked for a clockwise turn, seen from above, the
+  drone read positive.
+- **At rest the gyro doesn't read zero:** -0.29, +0.17 and -0.05 deg/s, averaged over the
+  255 s before, in which the drone wasn't touched (three to seven minutes after it was
+  plugged in). Roll and pitch didn't move for that, because the accelerometer holds them. Yaw
+  has nothing to hold it, and drifted 3.0 deg a minute. Not explained. The start-up
+  calibration averages the gyro over one second and starts again only for a reading 8 deg/s
+  from its average, so a hand still on the drone as the cable went in would pass; or the
+  chip's offset may move as it warms.
+- **Flat on the desk it reads roll 3.9 and pitch -2.2 deg.** The desk, the drone's feet or
+  how the board sits in the frame: not looked into. No setting trims it.
+- **No step missed** in the 99 s.
+
+Not done:
+
+- **The controller's push against a tilt.** Disarmed, it aims for no rate and sends the
+  motors nothing, so there is nothing to see. It needs the drone armed, and so the receiver.
+
+### The motors, one at a time
+
+Propellers off, the battery in and then the USB cable, and the settings page's motor test, one
+slider at a time (17 December 2026). The first time a motor has turned under this firmware.
+
+| Slider | The firmware expects | Seen |
+|---|---|---|
+| 1 | Rear right, clockwise | Rear right, clockwise |
+| 2 | Front right, anticlockwise | Front right, clockwise |
+| 3 | Rear left, anticlockwise | Rear left, clockwise |
+| 4 | Front left, clockwise | Front left, clockwise |
+
+- **Each output drives the motor the firmware thinks it does.** The pins are in the order of
+  Betaflight's file for this board, and the ESC's four outputs sit at the corners Betaflight's
+  order gives them.
+- **All four turned clockwise, seen from above:** by eye, and again by a piece of tape held
+  against each motor, which all four pushed the same way round. A quad needs two each way, so
+  motors 2 and 3 had to be [reversed](#reversing-a-motor), and since have been.
+- **Four videos, one a motor, agree.** In motor 1's the motor starts and stops, and in each of
+  the 11 stops the clip shows in full its spokes can be followed from frame to frame as they
+  slow: 12, 9, 8, 7, 5, 3 degrees a frame, clockwise. In the other three the motor turns
+  throughout, and its spokes step 21 to 24 degrees clockwise from one frame to the next in
+  97 % of the pairs of frames: two turns a second, which is motor 1's speed too. That alone
+  isn't proof. The bell's spokes repeat round it, so at 30 frames a second a motor turning the
+  other way at a little over twice the speed would look the same.
+- **In motor 1's video the motor pulsed:** on for about 0.55 s and off for 0.5 s, a dozen times.
+  That is the firmware's half-second hold with a request coming about once a second, not every
+  0.1 s. The likely cause, not confirmed: the page waits between requests with a timer, and a
+  browser slows a page's timers to one a second while the page isn't showing. It fails the
+  safe way, with the motor stopped.
+- **Which way a motor turns is kept in the ESC,** not in this firmware. AM32's public source
+  takes DShot commands for it: 7 and 8 set the direction and 12 saves it, each acted on once
+  it has come six times in a row to an ESC that is armed with its motor stopped.
+
+### Reversing a motor
+
+The firmware had only ever sent throttle. It now has a message for the settings link,
+[DIRECTION](3-settings-link.md#a-motors-direction), that tells one motor's ESC which way to
+turn and to store it, with those [DShot commands](../protocols/2-dshot.md#commands). Checked
+first with no ESC (17 December 2026):
+
+- **The command's frame is right on both boards' pins.** The self-test's new line,
+  `DShot command on the pins`, read `0x0110` back from motor 2's pin, which is "turn the
+  reversed way" worked out by hand, and "stop" from the other three. On the Lucid, with no
+  battery, the whole self-test then read 18 passed, 0 failed.
+- **A change lasts 2.1 s on the Nucleo, and the loop misses no step** while it is sent.
+  Meanwhile the motor test's request came back as 0 for every motor, and a save, another
+  motor's change and the same motor's other direction were each refused.
+- **The same change asked for twice** got the same answer and went on as one change.
+- **The Lucid holds this firmware,** sent over USB and read back the same.
+
+Then on the drone, the same day: propellers off, the battery in and then the USB cable, and
+**Reversed** pressed for motors 2 and 3 on the settings page.
+
+| Motor | The firmware expects | Before | After |
+|---|---|---|---|
+| 1, rear right | Clockwise | Clockwise | Clockwise: not told anything |
+| 2, front right | Anticlockwise | Clockwise | Anticlockwise |
+| 3, rear left | Anticlockwise | Clockwise | Anticlockwise |
+| 4, front left | Clockwise | Clockwise | Clockwise: not told anything |
+
+- **All four now turn the way the firmware expects,** by eye.
+- **The ESC took it.** So TBS's build of AM32 acts on these commands as the public source
+  says.
+- **A command for one motor reached that motor alone:** 1 and 4 turn as they did.
+- **The ESC kept it.** With the battery and the USB cable both out and in again, motors 2 and
+  3 still turn anticlockwise.
+- **It is in the ESC, not in the flight controller.** Saving on the settings page has no part
+  in it, and another firmware on this board would find the motors turning the same ways.
+
+Not noted: whether either motor needed a second press, so whether 2 s of "stop" was long
+enough at the first, and whether the ESC played a tone as it stored the setting.
 
 ## Step 9: USB
 
@@ -929,9 +1064,9 @@ to us, and firmware given to anyone else needs a pair of its own.
 - **Which serial port the receiver is on.** Not written down when the drone was built.
 - ~~**How the IMU is turned,** in the drone as built: which of the chip's axes points forward,
   right and down.~~ [Measured](#which-way-round-the-imus-sit) for both IMUs, from gravity.
-- **The gyro's signs.** They follow from the accelerometer's by the chip's data sheet, and
-  haven't been watched: rolling right, pitching the nose up and yawing right must each read
-  positive.
+- ~~**The gyro's signs.** They follow from the accelerometer's by the chip's data sheet, and
+  haven't been watched.~~ [Watched](#the-gyro-by-hand): moved by hand, the gyro agrees with
+  the accelerometer within 1 deg.
 - **The data-ready pins,** PB2 and PE15: only Betaflight lists them. PB2 is checked (the
   self-test's `IMU 1 interrupt` line). PE15, the second IMU's, isn't.
 - ~~**The crystal:** that it starts, and that it is 8 MHz.~~ Checked by the blink program: its
@@ -942,8 +1077,8 @@ to us, and firmware given to anyone else needs a pair of its own.
   line, which reads `DBGMCU_IDCODE`: `0x2003` in the top half, revision V, the newer one
   (`0x1003` is the older, Y). We run at 400 MHz, which both allow.
 - **The 9 V switch's sense:** that PC13 high really is "on".
-- **The battery's scale,** 11: the settings page's voltage against a multimeter's, with a
-  battery plugged in ([step 7](#step-7-the-battery)). The two agree at 2.56 V, with none.
+- ~~**The battery's scale,** 11: the settings page's voltage against a multimeter's, with a
+  battery plugged in.~~ [Compared](#with-a-battery): 23.85 V against 23.9 V on a 6S pack.
 - **The current sensor's scale,** against a known load.
 - ~~**The fault record after a power cut.**~~ The H7's RAM has error correction, and start-up
   reads the record, and the other marks kept in `.noinit`, before anything has written to them.

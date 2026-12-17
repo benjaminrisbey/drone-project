@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Link, REPLY_TIMEOUT_MS } from '../../src/link/link.ts'
 import {
+  DIRECTION,
+  encodeDirection,
   encodeIndex,
   encodeMotors,
   encodeSet,
@@ -8,6 +10,7 @@ import {
   HELLO,
   LIVE,
   MOTORS,
+  parseDirection,
   parseFault,
   parseHello,
   parseLive,
@@ -25,6 +28,7 @@ import {
   NO_FAULT_FIELDS,
   UNDEFINED_INSTRUCTION_FIELDS,
 } from '../helpers/faults.ts'
+import { examplePacket } from '../helpers/packets.ts'
 
 const REFUSED = { failure: 'refused' }
 
@@ -61,6 +65,27 @@ async function spin(percent: number[]) {
 async function motorsInLive() {
   return parseLive(await link.ask(LIVE)).motorsPercent
 }
+
+/** Asks for a motor, counted from 0, to turn its ESC's reversed way or its normal one. */
+async function turn(motor: number, reversed: boolean) {
+  const data = encodeDirection({ motor, reversed })
+  return parseDirection(await link.ask(DIRECTION, data))
+}
+
+/** Lets this long pass on its clock, which each live sample moves on by a tenth of a second. */
+async function pass(ms: number) {
+  for (let passed = 0; passed < ms; passed += 100) await link.ask(LIVE)
+}
+
+/** Sends these bytes as they are. Resolves with the bytes that answer. */
+function answerTo(bytes: Uint8Array): Promise<Uint8Array> {
+  return new Promise((resolve) => {
+    pretend.onBytes(resolve)
+    void pretend.write(bytes)
+  })
+}
+
+const NONE_REVERSED = [false, false, false, false]
 
 describe('hello', () => {
   it('says which message list it speaks and how many settings it has', async () => {
@@ -185,6 +210,12 @@ describe.each(['armed', 'failsafe'] as const)('while %s', (state) => {
     expect(await motorsInLive()).toEqual([0, 0, 0, 0])
   })
 
+  it('refuses to set a motor’s direction, and tells its ESC nothing', async () => {
+    await expect(turn(1, true)).rejects.toMatchObject(REFUSED)
+    await pass(2100)
+    expect(pretend.motorsReversed).toEqual(NONE_REVERSED)
+  })
+
   it('still answers hello, fault, setting and live', async () => {
     await expect(link.ask(HELLO)).resolves.toBeDefined()
     await expect(link.ask(FAULT)).resolves.toBeDefined()
@@ -272,6 +303,147 @@ describe('the motor test', () => {
   it('refuses a request whose data is too short', async () => {
     const short = encodeMotors([5, 5, 5, 5]).subarray(0, 6)
     await expect(link.ask(MOTORS, short)).rejects.toMatchObject(REFUSED)
+  })
+})
+
+describe('a motor’s direction', () => {
+  it.each(['direction', 'direction normal'])(
+    '%s: answers the example request with the example reply',
+    async (name) => {
+      const answer = await answerTo(examplePacket(`${name} request`))
+      expect(answer).toEqual(examplePacket(`${name} reply`))
+    },
+  )
+
+  it('answers the example request with the example refusal while armed', async () => {
+    pretend.state = 'armed'
+    const answer = await answerTo(examplePacket('direction request'))
+    expect(answer).toEqual(examplePacket('direction refusal'))
+  })
+
+  it('says which motor it is telling, and which way', async () => {
+    expect(await turn(1, true)).toEqual({ motor: 1, reversed: true })
+  })
+
+  it('tells the ESC after 2.1 s of its clock, as the firmware stops the motors for 2 s first', async () => {
+    await turn(1, true)
+    await pass(2000)
+    expect(pretend.motorsReversed).toEqual(NONE_REVERSED)
+
+    await pass(100)
+    expect(pretend.motorsReversed).toEqual([false, true, false, false])
+  })
+
+  it('puts a motor back to its normal way', async () => {
+    await turn(3, true)
+    await pass(2100)
+    await turn(3, false)
+    await pass(2100)
+    expect(pretend.motorsReversed).toEqual(NONE_REVERSED)
+  })
+
+  it('ends the motor test', async () => {
+    await spin([5, 5, 5, 5])
+    await turn(0, true)
+    expect(await motorsInLive()).toEqual([0, 0, 0, 0])
+  })
+
+  it('answers the motor test with 0 and spins nothing while it sends a direction', async () => {
+    await turn(0, true)
+    expect(await spin([5, 5, 5, 5])).toEqual([0, 0, 0, 0])
+    expect(await motorsInLive()).toEqual([0, 0, 0, 0])
+
+    await pass(2000)
+    expect(await spin([5, 5, 5, 5])).toEqual([5, 5, 5, 5])
+    expect(await motorsInLive()).toEqual([5, 5, 5, 5])
+  })
+
+  it('refuses to save while it sends a direction, and saves after', async () => {
+    await set('angle.kp', 7)
+    await turn(0, true)
+    await expect(link.ask(SAVE)).rejects.toMatchObject(REFUSED)
+    expect(pretend.stored[held('angle.kp').index]).toBe(6)
+
+    await pass(2100)
+    expect(await link.ask(SAVE)).toEqual(NO_DATA)
+    expect(pretend.stored[held('angle.kp').index]).toBe(7)
+  })
+
+  it('answers the same direction again while it sends it, and refuses any other', async () => {
+    await turn(1, true)
+    expect(await turn(1, true)).toEqual({ motor: 1, reversed: true })
+    await expect(turn(1, false)).rejects.toMatchObject(REFUSED)
+    await expect(turn(2, true)).rejects.toMatchObject(REFUSED)
+
+    await pass(2100)
+    expect(pretend.motorsReversed).toEqual([false, true, false, false])
+    expect(await turn(2, true)).toEqual({ motor: 2, reversed: true })
+  })
+
+  it('takes no longer when the same direction is asked for again', async () => {
+    await turn(1, true)
+    await pass(1000)
+    await turn(1, true)
+    await pass(1100)
+    expect(pretend.motorsReversed).toEqual([false, true, false, false])
+  })
+
+  it('still sets, resets and answers the rest while it sends a direction', async () => {
+    await turn(0, true)
+
+    expect((await set('angle.kp', 7)).value).toBe(7)
+    expect(await link.ask(RESET)).toEqual(NO_DATA)
+    expect(held('angle.kp').value).toBe(6)
+    await expect(link.ask(HELLO)).resolves.toBeDefined()
+    await expect(link.ask(FAULT)).resolves.toBeDefined()
+    await expect(link.ask(SETTING, encodeIndex(0))).resolves.toBeDefined()
+    await expect(link.ask(LIVE)).resolves.toBeDefined()
+  })
+
+  it('refuses a motor past the fourth', async () => {
+    await expect(turn(4, true)).rejects.toMatchObject(REFUSED)
+    await expect(turn(255, false)).rejects.toMatchObject(REFUSED)
+  })
+
+  it('refuses a direction that is neither normal nor reversed', async () => {
+    await expect(
+      link.ask(DIRECTION, Uint8Array.of(1, 2)),
+    ).rejects.toMatchObject(REFUSED)
+  })
+
+  it('refuses a request whose data is too short', async () => {
+    await expect(link.ask(DIRECTION, Uint8Array.of(1))).rejects.toMatchObject(
+      REFUSED,
+    )
+    await expect(link.ask(DIRECTION)).rejects.toMatchObject(REFUSED)
+  })
+
+  it('tells no ESC anything for a request it refuses', async () => {
+    await expect(turn(4, true)).rejects.toMatchObject(REFUSED)
+    await expect(
+      link.ask(DIRECTION, Uint8Array.of(1, 2)),
+    ).rejects.toMatchObject(REFUSED)
+    await pass(2100)
+    expect(pretend.motorsReversed).toEqual(NONE_REVERSED)
+    // Nor is it sending anything: the next direction is taken.
+    expect(await turn(2, true)).toEqual({ motor: 2, reversed: true })
+  })
+
+  it('keeps a direction over a restart, as the ESC does, and loses one it was still sending', async () => {
+    await turn(1, true)
+    await pass(2100)
+    await turn(2, true)
+    await pass(1000)
+
+    pretend.restart()
+    await pass(2100)
+    expect(pretend.motorsReversed).toEqual([false, true, false, false])
+  })
+
+  it('takes a direction at once after a restart', async () => {
+    await turn(1, true)
+    pretend.restart()
+    expect(await turn(2, true)).toEqual({ motor: 2, reversed: true })
   })
 })
 

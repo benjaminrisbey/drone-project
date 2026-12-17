@@ -10,6 +10,7 @@ import {
   resetToDefaults,
   save,
   sayHello,
+  setMotorDirection,
   setValue,
   testMotors,
   WrongVersionError,
@@ -54,6 +55,13 @@ const BACKUP_FILE_NAME = 'drone-settings.txt'
  */
 const MOTORS_EVERY_MS = 100
 const MOTORS_STOPPED = [0, 0, 0, 0]
+/**
+ * How long a direction change counts as still running after the flight controller's reply to
+ * DIRECTION. The firmware replies at once and then takes about 2.1 s: it sends every motor
+ * "stop" for 2 s, so that the motor has really stopped turning, and then tells the ESC. Until it
+ * has finished it refuses SAVE and any other DIRECTION, and spins no motor.
+ */
+const DIRECTION_WAIT_MS = 2500
 
 export function startPage(parts: PageParts): void {
   const status = byId('status', HTMLElement)
@@ -85,6 +93,10 @@ export function startPage(parts: PageParts): void {
     byId(`motor-${motor}-kept`, HTMLOutputElement),
   )
   const stopMotorsButton = byId('stop-motors', HTMLButtonElement)
+  const directionButtons = [1, 2, 3, 4].map((motor) => ({
+    normal: byId(`motor-${motor}-normal`, HTMLButtonElement),
+    reversed: byId(`motor-${motor}-reversed`, HTMLButtonElement),
+  }))
 
   let connection: Connection | null = null
   /** Something the user asked for is running, so the controls are held still. */
@@ -95,6 +107,8 @@ export function startPage(parts: PageParts): void {
   let listed: Change[] = []
   /** The connection whose motor test is sending MOTORS, while one is. */
   let motorsDriven: Connection | null = null
+  /** Ends the wait for a direction change at once. It does nothing while none is waited for. */
+  let endDirectionWait: () => void = () => {}
 
   /** Shows what follows from the state above: the list of changes, and what can be pressed. */
   function refresh(): void {
@@ -130,11 +144,14 @@ export function startPage(parts: PageParts): void {
 
     propsOff.disabled = frozen
     for (const slider of motorSliders) slider.disabled = !motorTestOpen()
+    for (const { normal, reversed } of directionButtons) {
+      normal.disabled = reversed.disabled = !motorTestOpen()
+    }
     // Whatever closed it, the motors stop: the test is sending the sliders' values.
     if (!motorTestOpen()) zeroSliders()
   }
 
-  /** The motor test may spin motors only while this holds. */
+  /** The motor test may spin motors, and set their directions, only while this holds. */
   function motorTestOpen(): boolean {
     return connection !== null && !busy && !armed && propsOff.checked
   }
@@ -175,6 +192,8 @@ export function startPage(parts: PageParts): void {
     const old = connection
     connection = null
     status.textContent = why
+    // A direction change can't be followed to its end without the link.
+    endDirectionWait()
     showFault(null)
     // A motor still turning stops by itself within half a second, once no more requests come.
     resetMotorTest()
@@ -332,6 +351,65 @@ export function startPage(parts: PageParts): void {
         : explain(error)
   }
 
+  /**
+   * Tells one motor's ESC which way to turn, and notes how it goes. The motor is counted from 0.
+   * The controls are held still until the change is over, which closes the motor test and so
+   * puts every slider back to 0: an ESC takes this only once its motor has stopped turning.
+   */
+  async function setDirection(motor: number, reversed: boolean) {
+    const current = connection
+    if (!current || !motorTestOpen()) return
+    busy = true
+    refresh()
+    try {
+      const told = await setMotorDirection(current.link, motor, reversed)
+      const which = told.motor + 1
+      const way = told.reversed ? 'reversed' : 'normal'
+      note.textContent =
+        `Telling motor ${which}'s ESC to turn its ${way} way. ` +
+        'This takes two seconds.'
+      await directionChangeOver()
+      if (connection !== current) {
+        // The link closed first, so whether the ESC was told isn't known. The status says why.
+        note.textContent = ''
+        return
+      }
+      note.textContent =
+        `Motor ${which} was told to turn its ${way} way, and to keep it. ` +
+        'Spin it to check. If it turns the same way as before, try once more: ' +
+        'an ESC ignores this while its motor is still turning.'
+    } catch (error) {
+      if (connection === current) directionFailed(error)
+    } finally {
+      busy = false
+      refresh()
+    }
+  }
+
+  /**
+   * Waits for as long as the flight controller takes to send a direction change. The link
+   * closing ends the wait at once.
+   */
+  function directionChangeOver(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, DIRECTION_WAIT_MS)
+      endDirectionWait = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+  }
+
+  /** A direction wasn't set. Why is noted, unless the link broke: the status says that. */
+  function directionFailed(error: unknown): void {
+    if (error instanceof LinkError && error.failure === 'no answer') return
+    note.textContent =
+      error instanceof LinkError
+        ? 'The flight controller refused to set the direction. ' +
+          'It sets one only while disarmed, and only when it drives the motors with DShot.'
+        : explain(error)
+  }
+
   function sliderValues(): number[] {
     return motorSliders.map((slider) => Number(slider.value))
   }
@@ -447,6 +525,10 @@ export function startPage(parts: PageParts): void {
   }
   // The sending goes on, and sends the 0s.
   stopMotorsButton.addEventListener('click', zeroSliders)
+  directionButtons.forEach(({ normal, reversed }, motor) => {
+    normal.addEventListener('click', () => void setDirection(motor, false))
+    reversed.addEventListener('click', () => void setDirection(motor, true))
+  })
 
   if (!parts.openUsb) {
     connectUsb.disabled = true

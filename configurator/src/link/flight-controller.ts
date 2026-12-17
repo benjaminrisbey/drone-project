@@ -2,6 +2,8 @@
 
 import { Link, LinkError } from './link.ts'
 import {
+  DIRECTION,
+  encodeDirection,
   encodeIndex,
   encodeMotors,
   encodeSet,
@@ -10,6 +12,7 @@ import {
   LIST_VERSION,
   LIVE,
   MOTORS,
+  parseDirection,
   parseFault,
   parseHello,
   parseIndex,
@@ -24,6 +27,7 @@ import {
   type FaultReport,
   type Hello,
   type Live,
+  type MotorDirection,
   type Setting,
 } from './messages.ts'
 import { NO_DATA } from './msp.ts'
@@ -121,9 +125,32 @@ export async function testMotors(
 }
 
 /**
+ * Tells one motor's ESC which of its two ways to turn, and to keep it. The motor is counted from
+ * 0. The flight controller answers at once, and takes about 2.1 s more to do it: it ends the
+ * motor test and sends every motor "stop" for 2 s first, as an ESC takes this only once its
+ * motor has stopped turning. Resolves with what it says it is passing on. The ESC itself never
+ * answers, so nothing here says which way the motor turns.
+ */
+export async function setMotorDirection(
+  link: Link,
+  motor: number,
+  reversed: boolean,
+): Promise<MotorDirection> {
+  const data = await link.ask(DIRECTION, encodeDirection({ motor, reversed }), {
+    isReply: isAboutMotor(motor),
+  })
+  return parseDirection(data)
+}
+
+/**
  * A reply about a setting starts with the setting's number. Checking it stops a late reply
  * about one setting from being taken for the next one's.
  */
 function isAbout(index: number): (data: Uint8Array) => boolean {
   return (data) => data.length >= 2 && parseIndex(data) === index
+}
+
+/** DIRECTION's reply starts with the motor's number, for the same reason. */
+function isAboutMotor(motor: number): (data: Uint8Array) => boolean {
+  return (data) => data.length >= 1 && data[0] === motor
 }

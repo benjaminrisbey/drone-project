@@ -135,13 +135,31 @@ void Motors::write(const std::array<float, 4>& commands) noexcept {
         return;
     }
 
+    std::array<std::uint16_t, 4> frames{};
+    for (std::size_t m = 0; m < kMotors; ++m) {
+        frames[m] = proto::dshot_frame(proto::dshot_throttle(commands[m]));
+    }
+    send_frames(frames);
+}
+
+bool Motors::write_command(std::size_t motor, std::uint16_t command) noexcept {
+    if (protocol_ == MotorProtocol::Pwm || motor >= kMotors || command == 0 ||
+        command > proto::kDshotCommandMax) {
+        return false;
+    }
+    std::array<std::uint16_t, 4> frames{}; // a frame of 0 is "stop"
+    frames[motor] = proto::dshot_frame(command, true);
+    send_frames(frames);
+    return true;
+}
+
+void Motors::send_frames(const std::array<std::uint16_t, 4>& frames) noexcept {
     if ((kStream->CR & DMA_SxCR_EN) != 0) {
         skipped_ = skipped_ + 1; // the last frame is still going out
         return;
     }
     for (std::size_t m = 0; m < kMotors; ++m) {
-        const std::uint16_t frame = proto::dshot_frame(proto::dshot_throttle(commands[m]));
-        (void)proto::dshot_pulses<std::uint32_t>(frame, g_timing,
+        (void)proto::dshot_pulses<std::uint32_t>(frames[m], g_timing,
                                                  std::span{g_dshot_buffer}.subspan(m), kMotors);
     }
 

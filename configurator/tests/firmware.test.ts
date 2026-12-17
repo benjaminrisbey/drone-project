@@ -15,11 +15,13 @@ import {
   resetToDefaults,
   save,
   sayHello,
+  setMotorDirection,
   setValue,
   testMotors,
 } from '../src/link/flight-controller.ts'
 import { Link, type Transport } from '../src/link/link.ts'
 import {
+  DIRECTION,
   encodeIndex,
   MOTORS,
   SET,
@@ -163,6 +165,21 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       )
       expect(answer).toEqual(examplePacket('motors refusal'))
     })
+
+    it.each(['direction', 'direction normal'])(
+      '%s: the firmware answers the example request with the example reply',
+      async (name) => {
+        const answer = await board().answerTo(examplePacket(`${name} request`))
+        expect(answer).toEqual(examplePacket(`${name} reply`))
+      },
+    )
+
+    it('direction while armed: the firmware answers with the example refusal', async () => {
+      const answer = await board('--armed').answerTo(
+        examplePacket('direction request'),
+      )
+      expect(answer).toEqual(examplePacket('direction refusal'))
+    })
   })
 
   describe('what the page asks for', () => {
@@ -279,6 +296,9 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       await expect(
         link.ask(MOTORS, Uint8Array.of(50, 0, 0, 0, 0, 0, 200)),
       ).rejects.toMatchObject(REFUSED)
+      await expect(link.ask(DIRECTION, Uint8Array.of(1))).rejects.toMatchObject(
+        REFUSED,
+      )
     })
 
     it('fault: nothing to report from a board whose run before ended well', async () => {
@@ -303,6 +323,29 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
         0.1, 14.9, 15, 0,
       ])
     })
+
+    // A board for each, as a board that is sending one direction refuses another.
+    it('direction: the reply names the motor and the way it was asked for', async () => {
+      expect(await setMotorDirection(new Link(board()), 1, true)).toEqual({
+        motor: 1,
+        reversed: true,
+      })
+      expect(await setMotorDirection(new Link(board()), 3, false)).toEqual({
+        motor: 3,
+        reversed: false,
+      })
+    })
+
+    it('direction: refuses a motor past the fourth, and a way that is neither normal nor reversed', async () => {
+      const link = new Link(board())
+
+      await expect(setMotorDirection(link, 4, true)).rejects.toMatchObject(
+        REFUSED,
+      )
+      await expect(
+        link.ask(DIRECTION, Uint8Array.of(1, 2)),
+      ).rejects.toMatchObject(REFUSED)
+    })
   })
 
   describe.each(['armed', 'failsafe'] as const)('while %s', (state) => {
@@ -325,6 +368,14 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
         REFUSED,
       )
       expect(await readFault(link)).toBeNull()
+    })
+
+    it('refuses to set a motor’s direction', async () => {
+      const link = new Link(board(`--${state}`))
+
+      await expect(setMotorDirection(link, 1, true)).rejects.toMatchObject(
+        REFUSED,
+      )
     })
   })
 

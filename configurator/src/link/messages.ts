@@ -1,5 +1,5 @@
-// The eight messages of the settings link that the page sends: their numbers, and their data as
-// fields. The layouts are on the wiki's "The settings link" page. (The firmware knows a ninth,
+// The nine messages of the settings link that the page sends: their numbers, and their data as
+// fields. The layouts are on the wiki's "The settings link" page. (The firmware knows a tenth,
 // LOADER, which is for the scripts that send it a new program.)
 
 import { ByteReader, ByteWriter } from './bytes.ts'
@@ -12,6 +12,7 @@ export const SET = 0x5011
 export const SAVE = 0x5012
 export const RESET = 0x5013
 export const MOTORS = 0x5020
+export const DIRECTION = 0x5021
 
 /** The version of the message list this code speaks. */
 export const LIST_VERSION = 1
@@ -95,6 +96,17 @@ export interface FaultReport {
   hfsr: number
   mmfar: number
   bfar: number
+}
+
+/**
+ * Which way one motor's ESC is to turn it: what DIRECTION asks for, and its reply alike. The ESC
+ * never says which way it is set, so this is only ever what was asked.
+ */
+export interface MotorDirection {
+  /** Counted from 0: 0 is motor 1, and 3 is motor 4. */
+  motor: number
+  /** The ESC's reversed way, and not its normal one. */
+  reversed: boolean
 }
 
 const MOTOR_COUNT = 4
@@ -269,6 +281,23 @@ export function encodeMotors(percent: number[]): Uint8Array {
 export function parseMotors(data: Uint8Array): number[] {
   const reader = new ByteReader(data)
   return Array.from({ length: MOTOR_COUNT }, () => reader.u16() / 10)
+}
+
+export function encodeDirection(direction: MotorDirection): Uint8Array {
+  return new ByteWriter()
+    .u8(direction.motor)
+    .u8(direction.reversed ? 1 : 0)
+    .done()
+}
+
+export function parseDirection(data: Uint8Array): MotorDirection {
+  const reader = new ByteReader(data)
+  const motor = reader.u8()
+  const way = reader.u8()
+  if (way > 1) {
+    throw new RangeError('the direction is neither normal nor reversed')
+  }
+  return { motor, reversed: way === 1 }
 }
 
 /** Angles, rates and percentages travel as whole tenths. */

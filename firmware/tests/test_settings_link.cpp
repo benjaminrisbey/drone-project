@@ -49,6 +49,15 @@ public:
         ++motor_requests;
         return motor_test.request(values, 0);
     }
+    bool set_motor_direction(std::size_t motor, bool reversed) override {
+        ++direction_requests;
+        if (!direction_works) {
+            return false;
+        }
+        asked_motor = motor;
+        asked_reversed = reversed;
+        return true;
+    }
     bool restart_into_loader() override {
         ++loader_requests;
         return has_loader;
@@ -65,7 +74,11 @@ public:
     std::array<float, 4> asked_motors{};
     int applied{};
     int saves{};
+    bool direction_works{true};
+    std::size_t asked_motor{99};
+    bool asked_reversed{};
     int motor_requests{};
+    int direction_requests{};
     int loader_requests{};
 };
 
@@ -269,6 +282,47 @@ TEST_CASE("MOTORS with fewer than four motors' values is refused") {
         send(f.link, {request.begin(), request.begin() + static_cast<std::ptrdiff_t>(size)});
     CHECK(answer == test::packet("motors refusal"));
     CHECK(f.host.motor_requests == 0);
+}
+
+TEST_CASE("DIRECTION passes the motor and the way on, and replies with both, as the examples") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("direction request")) == test::packet("direction reply"));
+    CHECK(f.host.asked_motor == 1);
+    CHECK(f.host.asked_reversed);
+    CHECK(send(f.link, test::packet("direction normal request")) ==
+          test::packet("direction normal reply"));
+    CHECK(f.host.asked_motor == 3);
+    CHECK_FALSE(f.host.asked_reversed);
+    CHECK(f.host.direction_requests == 2);
+}
+
+TEST_CASE("DIRECTION is refused while armed, and asks nothing of the motors") {
+    Fixture f;
+    f.host.disarmed = false;
+    CHECK(send(f.link, test::packet("direction request")) == test::packet("direction refusal"));
+    CHECK(f.host.direction_requests == 0);
+}
+
+TEST_CASE("DIRECTION is refused if the board can't send it, or one is still being sent") {
+    Fixture f;
+    f.host.direction_works = false;
+    CHECK(send(f.link, test::packet("direction request")) == test::packet("direction refusal"));
+    CHECK(f.host.direction_requests == 1);
+}
+
+TEST_CASE("DIRECTION for a fifth motor, a third way, or with a byte missing is refused") {
+    const std::vector<std::vector<std::uint8_t>> bad{{4, 0}, {255, 1}, {0, 2}, {1, 255}, {1}, {}};
+    for (const auto& data : bad) {
+        CAPTURE(data);
+        Fixture f;
+        std::array<std::uint8_t, proto::kMspMaxPacket> request{};
+        const auto size =
+            proto::msp_encode(proto::MspDirection::Request, fw::kMsgDirection, data, request);
+        const auto answer =
+            send(f.link, {request.begin(), request.begin() + static_cast<std::ptrdiff_t>(size)});
+        CHECK(answer == test::packet("direction refusal"));
+        CHECK(f.host.direction_requests == 0);
+    }
 }
 
 TEST_CASE("LOADER asks for the restart once, and replies as the example") {

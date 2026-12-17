@@ -16,6 +16,18 @@ namespace proto {
 inline constexpr std::uint16_t kDshotStop = 0;
 inline constexpr std::uint16_t kDshotThrottleMin = 48;
 inline constexpr std::uint16_t kDshotThrottleMax = 2047;
+// The commands this firmware sends. An ESC acts on one only while its motor is stopped, and only
+// once the same one has come several times in a row (six, for the AM32 firmware on our ESC; we
+// send ten, as Betaflight does), so that a single damaged frame can't change a setting. They are
+// sent with the telemetry bit set: BLHeli_S ignores a command without it.
+inline constexpr std::uint16_t kDshotCommandMax = 47;
+// Which way the motor turns from now on: the ESC's normal way, or the other. DShot's own list
+// calls these "spin direction 1" and "2". (Its 20 and 21 turn a motor round for the moment,
+// and AM32 never stores those.)
+inline constexpr std::uint16_t kDshotSpinNormal = 7;
+inline constexpr std::uint16_t kDshotSpinReversed = 8;
+// Keep the settings, the direction among them, over a power cut.
+inline constexpr std::uint16_t kDshotSaveSettings = 12;
 inline constexpr std::size_t kDshotBits = 16;
 
 // The frame for an 11-bit value. Values above 2047 are held at 2047.
