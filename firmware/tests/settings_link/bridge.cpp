@@ -124,6 +124,11 @@ public:
         return motor_test.request(values, 0);
     }
 
+    // Nothing here to restart, and the settings page never asks.
+    bool restart_into_loader() override {
+        return false;
+    }
+
     fc::Config cfg{};
     fc::ArmState state{fc::ArmState::Disarmed};
     bool save_works{true};

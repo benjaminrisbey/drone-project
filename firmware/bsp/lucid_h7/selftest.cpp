@@ -3,12 +3,13 @@
 //
 //   cmake --build --preset firmware-lucid-debug --target selftest
 //
-// sends it to the board, runs it and prints its report. The board has no serial link to the
-// computer yet, so the report goes the way the program came: the self-test writes it to a page of
-// RAM (report.hpp), restarts the chip into its USB loader, and the computer reads the page out.
+// sends it to the board, runs it and prints its report. The report goes the way the program
+// came, which needs none of our drivers to work: the self-test writes it to a page of RAM
+// (report.hpp), restarts the chip into its USB loader, and the computer reads the page out.
 // The first time, the board must be in the loader already (hold BOOT while plugging in). After
 // that it is whenever the self-test has run, which it does each time the board is powered: no
-// button needed to send the next program.
+// button needed to send the next program. Nor from the flight firmware, which goes there when
+// the settings link asks it to.
 //
 // How it checks without anything connected:
 //   - The two IMUs are on the board: each is asked who it is, then read for half a second, which
@@ -24,6 +25,12 @@
 //     unless it holds a request to, which only `scripts/run-selftest-dfu.sh --try-saving` puts
 //     there (it erases the sector to do so). Then the self-test saves to it for real: see "The
 //     settings' flash sector" below.
+//   - The USB socket is the one thing that is connected, to the computer the report goes to.
+//     The self-test joins the bus as a serial port for a few seconds, as the firmware does for
+//     good, and passes if the computer finds it and sets it up, with the chip's 48 MHz clock
+//     following the computer's. `scripts/run-selftest-dfu.sh --try-usb` also sends it bytes,
+//     which must all come back with every bit turned over. Then it leaves the bus: the loader
+//     is another USB device, on the same socket.
 //   - The last check makes a real fault on purpose. The fault handler restarts the board, and the
 //     self-test picks up where it left off (its counts are kept in .noinit RAM, as the fault
 //     handler's record is) and checks what the handler wrote down.
@@ -45,6 +52,7 @@
 #include "hal/system.hpp"
 #include "hal/time.hpp"
 #include "hal/uart.hpp"
+#include "hal/usb_serial.hpp"
 #include "report.hpp"
 
 #include <fc/flight_controller.hpp>
@@ -1145,6 +1153,216 @@ bool check_settings_bad_word() {
     return refused != 0 && as_nothing && mended && locked;
 }
 
+// ---- The USB socket, as a serial port ---------------------------------------------------------
+
+// The self-test is the device for a few seconds: it joins the bus as the firmware will, waits for
+// the computer to find it and set it up, and then for a program to open its port. Whatever that
+// program sends comes back with every bit turned over, so that it can tell the board's answer
+// from an echo of its own. `scripts/run-selftest-dfu.sh --try-usb` is such a program; with none,
+// only the finding and setting up are checked. Either way the board then leaves the bus, as the
+// self-test must before it restarts into the loader, which is another USB device.
+
+hal::UsbSerial g_usb;
+
+// How long the computer has to find the device and set it up, and then a program to open the
+// port. Linux takes about half a second over the first, and a script about as long again over
+// the second.
+constexpr std::uint32_t kUsbFoundWithinMs = 3000;
+constexpr std::uint32_t kUsbOpenedWithinMs = 2000;
+// An open port with nothing arriving and nothing left to send back is done with after this
+// long, and whatever happens the check ends after the last.
+constexpr std::uint32_t kUsbQuietMs = 2000;
+constexpr std::uint32_t kUsbLongestMs = 30'000;
+
+bool check_usb() {
+    const std::uint32_t start = hal::millis();
+    put("as ");
+    put_hex(board::kSettingsPort.vendor, 4);
+    put(":");
+    put_hex(board::kSettingsPort.product, 4);
+    // The check of the transceiver's supply is a setting that lasts through a restart, and the
+    // chip's loader switches it on as well. Only when it is off here has the driver shown that
+    // it switches it on itself: after the board is plugged in, not after the loader has run.
+    const bool supply_checked_before = (PWR->CR3 & PWR_CR3_USB33DEN) != 0;
+    if (!g_usb.init(board::kSettingsPort)) {
+        // Which of them, from what each was waited on for: the supply's "ready" (bit 26), the
+        // oscillator's (bit 13), the core's "idle" and "being reset" (bits 31 and 0), and
+        // whether the core is a device (bit 0 clear).
+        put(", the chip's USB supply, clock or core didn't start (PWR_CR3 0x");
+        put_hex(PWR->CR3, 8);
+        put(", RCC_CR 0x");
+        put_hex(RCC->CR, 8);
+        put(", GRSTCTL 0x");
+        put_hex(USB2_OTG_FS->GRSTCTL, 8);
+        put(", GINTSTS 0x");
+        put_hex(USB2_OTG_FS->GINTSTS, 8);
+        put(")");
+        return false;
+    }
+    // Which version of Synopsys's core the chip has, which the driver goes by in one place, and
+    // how much memory it has for its queues, in 32-bit words.
+    put(", core ");
+    put_hex(USB2_OTG_FS->GSNPSID, 8);
+    put(" with ");
+    put_u32(USB2_OTG_FS->GHWCFG3 >> 16U);
+    put(" words of queue");
+    put(supply_checked_before ? "; its supply's check was on already, from the loader"
+                              : "; its supply's check was off until now");
+
+    hal::UsbSerialStatus status = g_usb.status();
+    while (!status.configured && hal::millis() - start < kUsbFoundWithinMs) {
+        status = g_usb.status();
+    }
+    const std::uint32_t found_ms = hal::millis() - start;
+    const auto put_counts = [&status] {
+        put_u32(status.resets);
+        put(status.resets == 1 ? " bus reset, " : " bus resets, ");
+        put_u32(status.requests);
+        put(" requests, ");
+        put_u32(status.refused);
+        put(" of them refused");
+    };
+    if (!status.configured) {
+        put(status.gave_up ? ", THE DRIVER GAVE UP on an interrupt that came too often to be real; "
+                           : ", ");
+        put("no computer set it up within ");
+        put_u32(kUsbFoundWithinMs);
+        put(" ms (address ");
+        put_u32(status.address);
+        put(", ");
+        put_counts();
+        put(")");
+        g_usb.disconnect();
+        hal::delay_ms(50);
+        return false;
+    }
+    put(", found and set up by the computer in ");
+    put_u32(found_ms);
+    put(" ms (address ");
+    put_u32(status.address);
+    put(", ");
+    put_counts();
+    put(")");
+
+    // Is the 48 MHz oscillator following the computer's clock? The computer marks each
+    // millisecond on the bus, and the CRS counts the oscillator between two marks: 48 000 if it
+    // is exact. The CRS nudges the oscillator's trim a step (about 0.14 %) when a count is more
+    // than 34 out, flags a warning at 102 out (0.21 %), and an error when a mark comes far off
+    // or not at all. USB allows 0.25 %, which is 120. So: forget what it has seen so far, watch
+    // 50 marks, and ask for marks, no warning and no error.
+    const auto trim = [] { return (CRS->CR & CRS_CR_TRIM) >> CRS_CR_TRIM_Pos; };
+    const std::uint32_t trim_before = trim();
+    CRS->ICR = CRS_ICR_SYNCOKC | CRS_ICR_SYNCWARNC | CRS_ICR_ERRC | CRS_ICR_ESYNCC;
+    std::uint32_t furthest = 0;
+    for (int i = 0; i < 50; ++i) {
+        hal::delay_ms(1);
+        furthest = std::max(furthest, CRS->ISR >> CRS_ISR_FECAP_Pos);
+    }
+    const std::uint32_t crs = CRS->ISR;
+    const bool in_step =
+        (crs & CRS_ISR_SYNCOKF) != 0 && (crs & (CRS_ISR_SYNCWARNF | CRS_ISR_ERRF)) == 0;
+    put(in_step ? ". Its 48 MHz clock is following the computer's: "
+                : ". ITS 48 MHZ CLOCK IS NOT FOLLOWING THE COMPUTER'S: ");
+    if ((crs & CRS_ISR_SYNCMISS) != 0) {
+        put("no millisecond marks reach the CRS");
+    } else {
+        put("over 50 ms, never more than ");
+        put_u32(furthest);
+        put(" in 48000 out (");
+        put_u32(crs >> CRS_ISR_FECAP_Pos);
+        put((crs & CRS_ISR_FEDIR) != 0 ? " slow" : " fast");
+        put(" at the end), trim ");
+        put_u32(trim_before);
+        if (trim() != trim_before) {
+            put(" then ");
+            put_u32(trim());
+        }
+    }
+    put(" (flags 0x");
+    put_hex(crs & 0xFFFFU, 4);
+    put(")");
+
+    // A program opening the port raises DTR, on Linux and macOS; on any system, bytes arriving
+    // mean one has.
+    const std::uint32_t set_up = hal::millis();
+    bool opened = false;
+    std::uint32_t last_busy = set_up;
+    std::uint32_t sent_back = 0;
+    std::array<std::uint8_t, 64> chunk{};
+    std::size_t size = 0;
+    std::size_t written = 0;
+    for (;;) {
+        const std::uint32_t now = hal::millis();
+        status = g_usb.status();
+        if (!opened) {
+            if (status.dtr || status.received > 0) {
+                opened = true;
+                last_busy = now;
+            } else if (now - set_up > kUsbOpenedWithinMs) {
+                break;
+            }
+        } else {
+            const bool all_back = written == size && status.sent == sent_back;
+            if ((!status.dtr && all_back) || now - last_busy > kUsbQuietMs) {
+                break;
+            }
+        }
+        if (now - start > kUsbLongestMs || !status.configured) {
+            break;
+        }
+
+        // Take up to a packet's worth, turn every bit over, and send it back as there is room.
+        if (written == size) {
+            size = 0;
+            written = 0;
+            std::uint8_t byte = 0;
+            while (size < chunk.size() && g_usb.read(byte)) {
+                chunk[size++] = static_cast<std::uint8_t>(~byte);
+            }
+        }
+        if (written < size) {
+            const std::size_t count = std::min(size - written, g_usb.room());
+            const std::size_t took = g_usb.write(std::span{chunk}.subspan(written, count));
+            written += took;
+            sent_back += static_cast<std::uint32_t>(took);
+            last_busy = now;
+        }
+    }
+    status = g_usb.status();
+    const bool still_there = status.configured;
+
+    // Off the bus, and long enough for the computer to notice.
+    g_usb.disconnect();
+    hal::delay_ms(50);
+
+    if (!opened) {
+        put(". No program opened the port within ");
+        put_u32(kUsbOpenedWithinMs);
+        put(" ms, so no bytes were tried: scripts/run-selftest-dfu.sh --try-usb sends some");
+        return in_step && !status.gave_up;
+    }
+    put(". A program opened the port: ");
+    put_u32(status.received);
+    put(" bytes received, ");
+    put_u32(sent_back);
+    put(" sent back with every bit turned over, ");
+    put_u32(status.sent);
+    put(" of those taken by the computer");
+    put(status.dtr ? "; it left the port open" : "; it closed the port");
+    put(" (speed set: ");
+    put_u32(status.baud);
+    put(" baud)");
+    if (!still_there) {
+        put("; THE COMPUTER LET GO OF THE DEVICE before the end");
+    }
+    if (status.gave_up) {
+        put("; THE DRIVER GAVE UP on an interrupt that came too often to be real");
+    }
+    // Whether the bytes were the right ones is the program's to say: it knows what it sent.
+    return still_there && in_step && !status.gave_up && status.received == sent_back &&
+           status.sent == sent_back;
+}
+
 // ---- The fault handler: a check that spans a restart ------------------------------------------
 
 // The run's counts, kept across the restart the fault check makes: in .noinit, like the fault
@@ -1222,6 +1440,7 @@ constexpr std::array kChecks{
     Check{.name = "DShot300", .run = check_dshot300},
     Check{.name = "PWM", .run = check_pwm},
     Check{.name = "settings flash", .run = check_settings_flash},
+    Check{.name = "USB", .run = check_usb},
 };
 
 // The checks that erase and write the settings' sector: only when it holds the request.

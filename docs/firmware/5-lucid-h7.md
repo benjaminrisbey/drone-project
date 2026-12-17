@@ -1,18 +1,22 @@
 # The Lucid H7: the plan
 
 The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
-with two IMUs. Our firmware doesn't run on it yet: so far a first program blinks its LEDs
-([step 1](#step-1-build-and-blink)), and a self-test checks each driver as it is written
-([step 2](#step-2-the-self-test-over-usb)). Both run on the board. This page is what we know
-about the board and the order to do the work in.
+with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver and no
+battery, it answers the settings link over the board's own USB socket
+([step 9](#step-9-usb)). It has never armed or turned a motor there: it has no receiver yet
+(step 4), and the bench checks (step 8) come first. Before it came a first program that blinks
+the LEDs
+([step 1](#step-1-build-and-blink)) and a self-test that checks each driver
+([step 2](#step-2-the-self-test-over-usb)). This page is what we know about the board and the
+order to do the work in.
 
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
 (`board.cpp`), the blink program (`blink.cpp`), the self-test (`selftest.cpp`), the page of
 memory it reports on (`report.cpp`) and the motor outputs (`motors.cpp`); and the chip's drivers in
 `firmware/chip/stm32h7/`: `fault.cpp`, `gpio.cpp`, `spi.cpp`, `system.cpp`, `time.cpp` and
-`uart.cpp`. All six a chip needs are there. The flight firmware itself still isn't built for the
-board: its settings link needs a port, and this board's is its USB socket (step 9).
+`uart.cpp`, the six every chip needs, and `usb.cpp`, for this board's settings link, which is
+its USB socket ([step 9](#step-9-usb)).
 
 !!! warning "Mostly not tested on the board"
     Everything here comes from Betaflight's and ArduPilot's files for this board, checked against
@@ -21,8 +25,8 @@ board: its settings link needs a port, and this board's is its USB socket (step 
     LEDs' pins, the crystal and the clock set-up, by the blink program; and by the self-test, the
     chip's revision, USART6 inside the chip (not its pads), the fault handler, the way into and
     out of the chip's USB loader, both IMUs with their buses and chip-selects, the first IMU's
-    data-ready pin, the four motor pins with their timers, and saving to the settings' flash
-    sector.
+    data-ready pin, the four motor pins with their timers, saving to the settings' flash
+    sector, and the USB socket, as the serial port the settings link is on.
 
 ## What's different from the Nucleo
 
@@ -37,8 +41,9 @@ board: its settings link needs a port, and this board's is its USB socket (step 
 | IMU | ICM-42688 on a breadboard | Two of the same chip on the board, so the same driver. (We expected MPU6000s, which some Lucids have: the driver written for them, `devices/mpu6000.cpp`, has never run on a chip) |
 | Motors | One timer for all four | Two timers, two motors each, so two DMA bursts |
 | Timer clock | 100 MHz | 200 MHz: a DShot600 bit is 333 counts |
-| Settings link | The ST-Link's serial port | The board's USB port: needs a USB driver |
+| Settings link | The ST-Link's serial port | The board's USB port, with the chip itself as the USB device ([step 9](#step-9-usb)) |
 | Self-test's report | Printed on that serial port | No serial port reaches the computer without soldering. Left in RAM, and read out through the chip's own USB loader |
+| Sending a program | The ST-Link, whatever the chip is doing | The chip's own USB loader, which the BOOT button starts, or the firmware when asked ([`scripts/flash-dfu.sh`](#sending-the-firmware)) |
 | Battery | None | Voltage and current, through the ADC |
 | Debugger | On the board | The Nucleo's ST-Link, wired to the SWD pads |
 
@@ -106,7 +111,10 @@ Each step ends with something to see. Propellers off throughout.
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
 9. **USB** for the settings link. Planned last, as the biggest driver. **Moved up to follow
    step 6:** steps 7, 8 and 4 all show their results on the settings page, which reaches this
-   board over USB.
+   board over USB. *Done when* the settings page shows the board's settings. **Done,**
+   17 December 2026: the flight firmware runs on the board and answers the settings link over
+   USB, in the debug build and the release build, and the settings page connects to it, shows
+   its settings, and writes and saves them ([what it showed](#step-9-usb)).
 
 ## Step 1: build and blink
 
@@ -181,7 +189,8 @@ No battery; propellers off. Nothing to solder.
 
 The Nucleo's self-test prints its report on a serial port that the ST-Link carries to the
 computer. The Lucid has no such thing: its serial ports are solder pads, and its USB socket needs
-a driver we haven't written (step 9). But the chip's ROM holds a program that does speak USB,
+a driver of ours, which came last ([step 9](#step-9-usb)) and which a self-test shouldn't lean
+on. But the chip's ROM holds a program that does speak USB,
 the loader that the BOOT button starts, and it can read the chip's memory out as well as write
 it. So the self-test (`selftest.cpp`)
 
@@ -201,7 +210,9 @@ cable. The script behind the target, `scripts/run-selftest-dfu.sh`, sends the pr
 back to compare, starts it, waits for the board to come back, and prints the report. It fails if
 a check failed. A board that holds the self-test ends up in the loader every time it is powered,
 so the next run needs no button; run the script with no argument to read the report of the run
-that power-up made.
+that power-up made. A board that is running the flight firmware needs no button either: the
+script asks it to restart into the loader ([step 9](#sending-the-firmware)). Afterwards the
+board holds the self-test, until the firmware is sent again.
 
 | Line | Checks |
 |---|---|
@@ -496,10 +507,187 @@ Not tested:
 
 - **A real power cut during a save.** The self-test makes the damage another way, by writing
   flash words twice.
-- **The flight firmware's own save** on this board: its SAVE comes over the settings link,
-  which needs USB (step 9). Until then `main.cpp` isn't built for the Lucid.
+- ~~**The flight firmware's own save** on this board.~~ Done in
+  [step 9](#the-firmware-on-the-board), over the settings link.
 - **The data cache.** It is off. The driver empties it over the sector after a save if it is
   ever on, and that line has never run.
+
+## Step 9: USB
+
+No battery; propellers off. Nothing to solder.
+
+The Nucleo's settings link is a serial port, and the ST-Link half of that board turns it into
+USB. The Lucid's USB socket goes straight to the chip, so the chip must be a USB device itself
+and say what kind. Ours says "a serial port" (USB's CDC-ACM class). Linux, Windows and macOS
+each have a driver for that, and the settings page opens it like any other port. Nothing above
+the port changes: `main.cpp` reads and writes bytes.
+
+It is written in two halves:
+
+- **What the device says** is `proto::UsbSerialControl`, in `protocols/`: who it is, what it
+  has, and its answer to each request a computer makes of it. There is no chip in it, so it is
+  tested on the PC, down to the bytes of the descriptors.
+- **Moving the packets** is `firmware/chip/stm32h7/usb.cpp`, behind `hal/usb_serial.hpp`. It
+  runs the chip's USB core the way ST's own driver does, with interrupts and no DMA, and has
+  the `init`, `read` and `write` that `hal::Uart` has.
+
+A board now says which kind of port its settings link is on:
+`using SettingsPort = hal::UsbSerial;` on the Lucid, `hal::Uart` on the Nucleo
+([adding a board](2-adding-a-board.md#a-board)).
+
+What USB needs of the chip that nothing before it did:
+
+- **A 48 MHz clock, right to a quarter of a percent.** The chip has a 48 MHz oscillator, which
+  alone isn't that good. A part of the chip made for this, the clock recovery system (CRS),
+  trims it: the computer marks every millisecond on the bus, and the CRS counts the oscillator
+  between two marks.
+- **The transceiver's 3.3 V supply,** which the chip won't use until told to check it is there.
+- **Not looking for the cable's 5 V.** The core would wait to see it on PA9 before joining the
+  bus, and on this board PA9 is a serial port's pin.
+
+The self-test is a serial port for a few seconds on every run, and has one line for it:
+
+| Line | Checks |
+|---|---|
+| `USB` | The chip's supply, clock and USB core start. A computer finds the device and sets it up within 3 s. Over the next 50 ms the 48 MHz clock gets a mark every millisecond and stays in step with them. If a program opens the port within 2 s, every byte it sends comes back with its bits turned over, none lost |
+
+Without a program the line passes on the first three. The script can be that program:
+
+```bash
+scripts/run-selftest-dfu.sh --try-usb build/firmware-lucid-debug/firmware/drone_selftest.bin
+```
+
+It opens the port when it appears and sends bursts of 1 byte to 60 000
+(`scripts/bench/usb_echo.py`). The last is sent without reading anything back until the port
+will take no more, so both directions have to make the other wait without losing a byte.
+
+On Linux a new serial port belongs to `root` and one group (`dialout` on most distributions,
+`uucp` on Arch), and nobody else may open it. `scripts/udev/70-drone-project.rules` gives this
+board's port to whoever is sitting at the computer; the file says how to install it.
+
+### What the board showed
+
+- **The computer finds it,** in half a second to a second, as `drone-project TBS-LUCID-H7`
+  with the chip's unique number for a serial number. Linux's serial driver takes it and makes
+  a port for it (`/dev/ttyACM1` here, after the Nucleo's). The debug build's line, and what
+  `lsusb` says:
+
+    ```text
+    USB: as 1209:0001, core 4F54330A with 952 words of queue; its supply's check was off until now, found and set up by the computer in 905 ms (address 7, 2 bus resets, 13 requests, 3 of them refused). Its 48 MHz clock is following the computer's: over 50 ms, never more than 55 in 48000 out (46 slow at the end), trim 33 (flags 0x8009). No program opened the port within 2000 ms, so no bytes were tried: scripts/run-selftest-dfu.sh --try-usb sends some  [PASS]
+    ```
+
+    ```text
+    Bus 003 Device 041: ID 1209:0001 Generic pid.codes Test PID
+    ```
+
+    The three refused requests are one, asked three times: Linux asks a full-speed device
+    whether it could go faster on another port, and "no" is said by refusing.
+- **ST's manual and ST's driver disagree on the CRS's setting, and the driver is right.** The
+  CRS is told which signal carries the millisecond marks. The manual's table has this bus as
+  source 0 and source 3 as "reserved". ST's driver writes 3 on every revision of the chip but
+  the first. With 3, on our revision V, the CRS reports a mark every millisecond and trims by
+  them.
+- **The clock stays within 0.14 % of the computer's.** USB allows 0.25 %. It doesn't settle
+  on one trim: one step of trim moves this chip's oscillator by about 80 parts in 48 000, and
+  the CRS steps whenever a count is more than 34 out. At trim 32 the oscillator is about 30
+  slow, at 33 about 50 fast, and the CRS goes back and forth between the two. The furthest out
+  in any run was 67.
+- **The optimised build found a wait that nothing asks for.** The first release build failed
+  the check two runs in three: the core's own reset never finished. The debug build never
+  failed. The cause was speed. The release build asked for the reset within a tenth of a
+  microsecond of switching the core's clock on, before the clock had reached the core. With a
+  millisecond's wait between the two it has passed eight runs in eight. ST's driver has no
+  such wait and is slow enough not to need one.
+- **The chip's errata sheet has a rule for empty packets,** which end every request that
+  carries no data back: let go in one step, the chip can send something else in an empty
+  packet's place (ES0392, 2.25.7). The driver does it in the sheet's three steps. ST's own
+  driver doesn't.
+- **The supply check was off when our program started,** in every run, though the chip's
+  loader had just used USB. So the driver's own line is what switches it on.
+- **The core is version 3.30a,** with 952 words of memory for its queues. The manual says
+  1024; the driver uses 272.
+
+- **Bytes get through, both ways, with none lost.** With the permission rule installed,
+  `--try-usb` sent 66 175 bytes in 12 bursts and every one came back with its bits turned
+  over: in 0.74 s from the debug build and 0.44 s from the release build. The board's count
+  and the computer's agree.
+
+### Sending the firmware
+
+The flight firmware is built for the Lucid now. A script sends it through the chip's loader,
+reads it back to compare, and starts it:
+
+```bash
+cmake --build --preset firmware-lucid-release
+scripts/flash-dfu.sh build/firmware-lucid-release/firmware/drone_firmware.bin
+```
+
+The board has to be in its loader for that, and the flight firmware doesn't end up there by
+itself as the self-test does. So the settings link has a request for it,
+[LOADER](3-settings-link.md#the-loader): the firmware answers, sends the motors "stop", and
+restarts the chip into the loader. It refuses while armed. Both scripts ask it of a board that
+is running the firmware, so going from the firmware to the self-test and back needs no button:
+
+```bash
+scripts/run-selftest-dfu.sh build/firmware-lucid-release/firmware/drone_selftest.bin
+scripts/flash-dfu.sh build/firmware-lucid-release/firmware/drone_firmware.bin
+```
+
+The BOOT button still works whatever is on the board: it is the way in when the firmware
+doesn't answer. `flash-dfu.sh` won't send a file that isn't a program's `.bin`, or one long
+enough to reach the settings' sector.
+
+### The firmware on the board
+
+No battery, no receiver, propellers off. The debug build first, then the release build:
+
+```text
+HELLO > list v1, 27 settings, firmware '0.1.0', board 'TBS-LUCID-H7'  [0.2 ms]
+LIVE > t=1106 ms, disarmed, won't arm: no radio link, flags: angle mode  [0.2 ms]
+  attitude [3.4, 1.3, 0.0] deg, gyro [0.0, 0.0, 0.0] deg/s, targets [0.0, 0.0, 0.0]
+  motors [0.0, 0.0, 0.0, 0.0] %, battery 0 mV, slowest step 51 us, missed 0, channels []
+```
+
+- **It starts, finds its IMU and runs its steps,** with none missed in 40 s. The slowest step
+  took 52 us in the release build and 157 us in the debug build, of the 1000 us there are.
+- **It answers in a fifth of a millisecond.** Through the Nucleo's ST-Link, at 115 200 baud,
+  an answer takes about 4 ms.
+- **All 27 settings read back,** at their defaults (`settings_link.py PORT list`).
+- **Its own save works.** Setting 3 was set to 60 and saved, which took 1.0 s. After a restart
+  it read 60. Then RESET and SAVE: the settings' sector, copied out through the loader, was
+  byte for byte what [step 6](#step-6-settings-in-flash) left, a record of the defaults.
+- **A save counts as about a thousand missed steps** in the live data. This chip keeps taking
+  the IMU's interrupts through the second a save takes, and the loop, waiting for the flash,
+  runs no step for any of them. Nothing is flying then: a save is refused unless disarmed. The
+  count goes back to 0 only at a restart, so a look at it means more before a save than after.
+- **LOADER works:** the loader is on the bus 0.7 to 0.9 s after the request, and the firmware
+  answers again 0.7 to 1.0 s after the loader is told to start it. Five times out of five by
+  hand, and each time a script needed it.
+- **The board's clock runs 0.10 % fast.** Over 40 s the board counted 39 ms more than the
+  computer did (`settings_link.py PORT watch 40`), and at the same rate in three shorter runs.
+  The Nucleo, on the same computer, is within 0.01 %. That is the clock everything but USB is
+  timed by, made from the 8 MHz part on the chip's HSE pins. A crystal is rarely more than
+  0.005 % out, so that part may be a ceramic resonator, which nobody has checked. Nothing in
+  the firmware minds a thousandth: a step's length is measured by the same clock as the gyro's
+  rate, and the serial ports and DShot allow far more. USB would mind most, at 0.25 %, and its
+  clock is the other oscillator, trimmed by the computer.
+
+- **The settings page works with it.** In a browser, with the release build on the board:
+  **Connect over USB** found the board and showed its settings, and a Write and then a Save
+  both went through. So the browser's own way to a serial port, Web Serial, reaches this
+  board as the bench script does.
+
+Not done yet:
+
+- **Any computer but this one,** which runs Linux. Windows and macOS have the same kind of
+  driver, and neither has seen the board.
+- **The Nucleo with this firmware.** It builds, and LOADER's refusal on a board with no loader
+  is checked on the PC. The Nucleo itself still runs an older build, which refuses LOADER as
+  a message it doesn't know.
+
+The pair of numbers the board gives the computer, `1209:0001`, is for testing at home: it is
+one of sixteen that [pid.codes](https://pid.codes/1209/0001/) keeps for that, it isn't unique
+to us, and firmware given to anyone else needs a pair of its own.
 
 ## To check on the board
 
@@ -513,7 +701,8 @@ Not tested:
   self-test's `IMU 1 interrupt` line). PE15, the second IMU's, isn't.
 - ~~**The crystal:** that it starts, and that it is 8 MHz.~~ Checked by the blink program: its
   green LED is lit, so the crystal starts and the PLL locks to it, and its blue LED keeps time
-  with a stopwatch, so the crystal is 8 MHz and the CPU is at 400.
+  with a stopwatch, so the crystal is 8 MHz and the CPU is at 400. Measured more finely since:
+  [0.10 % fast](#the-firmware-on-the-board), which is a lot for a crystal.
 - ~~**The chip's revision,** which decides 400 or 480 MHz.~~ Checked by the self-test's `chip`
   line, which reads `DBGMCU_IDCODE`: `0x2003` in the top half, revision V, the newer one
   (`0x1003` is the older, Y). We run at 400 MHz, which both allow.
@@ -559,9 +748,12 @@ way, so save them first (Betaflight's `diff all`, ArduPilot's parameter file).
 
 Two things that look like a dead board and aren't:
 
-- **The board doesn't show up over USB** while our firmware is on it: there is no USB driver
-  until step 9. The configurators won't see it. (After the self-test has run it does show up,
-  as the chip's loader, `STM32 BOOTLOADER`: that is the self-test handing its report over.)
+- **Betaflight's and ArduPilot's configurators don't see the board** while our firmware is on
+  it. It shows up over USB as something of ours: a serial port named `TBS-LUCID-H7`, for a few
+  seconds while the self-test runs and for good under the flight firmware. (After the
+  self-test has run it shows up as the chip's loader, `STM32 BOOTLOADER`: that is the self-test
+  handing its report over.) To flash theirs, get the board into its loader first: hold BOOT
+  while plugging in, or `scripts/bench/settings_link.py PORT loader`.
 - **OpenOCD can't reach the chip.** A program that has crashed badly can do that. Hold BOOT
   while plugging in: the ROM's loader runs instead of the program, and SWD works again.
 

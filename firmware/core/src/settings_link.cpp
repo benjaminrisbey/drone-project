@@ -70,6 +70,9 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
     case kMsgMotors:
         ok = motors(in, reply);
         break;
+    case kMsgLoader:
+        ok = loader();
+        break;
     default:
         break;
     }
@@ -179,6 +182,10 @@ bool SettingsLink::motors(proto::ByteReader& request, proto::ByteWriter& reply) 
         reply.u16(to_tenths_of_percent(used));
     }
     return true;
+}
+
+bool SettingsLink::loader() noexcept {
+    return host_.changes_allowed() && host_.restart_into_loader();
 }
 
 } // namespace fw
