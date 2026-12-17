@@ -75,7 +75,7 @@ ST's register definitions and start-up code (CMSIS) are downloaded at build time
 ## What has run on real hardware
 
 All of it builds and passes its unit tests, but only some has met the real part. As of
-16 December 2026:
+17 December 2026:
 
 | Part | On the Nucleo |
 |---|---|
@@ -85,7 +85,7 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
 | DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
 | IMU (ICM-42688) | **Never run** on the Nucleo: the module hasn't arrived, and `kImuAxes` is a guess until it has. The driver is proven on the Lucid, which has two of the chip |
-| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler, both of its IMUs, which answer and read 1 g the right way round, and the first one's data-ready pin. **Nothing else yet:** [the plan](5-lucid-h7.md) |
+| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler, both of its IMUs, which answer and read 1 g the right way round, the first one's data-ready pin, and DShot and PWM on its four motor pins, never with the ESC powered. **Nothing else yet:** [the plan](5-lucid-h7.md) |
 
 When something new first works on the bench, change this table.
 

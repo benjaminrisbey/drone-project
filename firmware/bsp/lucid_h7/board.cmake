@@ -29,12 +29,10 @@ set(BOARD_DEFINES USE_PWR_LDO_SUPPLY)
 set(BOARD_OPENOCD_CONFIG "${CMAKE_CURRENT_LIST_DIR}/openocd.cfg")
 
 # The chip family's drivers (firmware/chip/<BOARD_CHIP>/). All six files are there, but
-# system.cpp has no settings in flash yet and motors.cpp only stops the motors, so the flight
-# firmware can't be built: while this line is here, firmware/CMakeLists.txt leaves it out. Delete
-# the line when both are finished.
+# system.cpp has no settings in flash yet, so the flight firmware can't be built: while this line
+# is here, firmware/CMakeLists.txt leaves it out. Delete the line when system.cpp is finished.
 set(BOARD_CHIP stm32h7)
 set(BOARD_CHIP_FILES fault gpio spi system time uart)
-# motors.cpp has only stop_now() so far, which the fault handler calls.
 set(BOARD_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/board.cpp" "${CMAKE_CURRENT_LIST_DIR}/motors.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/report.cpp"
