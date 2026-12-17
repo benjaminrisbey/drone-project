@@ -44,9 +44,9 @@
 // pulses the firmware sends when it starts, and one DShot frame slowed 10 000 times (pulses of 6
 // and 12 ms, which no ESC protocol accepts) to read back from the pins. Everything at real speed,
 // with throttle in it, is made with the pins switched away from the timers. Even so: no battery,
-// and propellers off. The battery check runs before the motor checks, and if it finds a battery
-// plugged in they send nothing and fail. The board runs this each time it is powered, for as
-// long as it holds it.
+// and propellers off. The battery check runs before the motor checks, and unless it shows that
+// no battery is plugged in they send nothing and fail. The board runs this each time it is powered,
+// for as long as it holds it.
 
 #include "board.hpp"
 #include "chip/stm32h7/clocks.hpp"
@@ -278,6 +278,22 @@ std::uint32_t motor_pins_seen_high(std::uint32_t us) {
         }
     }
     return seen;
+}
+
+// A bit for each motor pin that is a plain output set low, as board::init() leaves them: bit 0
+// for motor 1. Read from the port's registers: MODER says how the pin is used (0b01 is an
+// output), and ODR what level it is told to drive.
+std::uint32_t motor_pins_held_low() {
+    std::uint32_t held = 0;
+    for (std::size_t i = 0; i < board::kMotorPins.size(); ++i) {
+        const hal::Pin pin = board::kMotorPins[i];
+        const auto* gpio = reinterpret_cast<const GPIO_TypeDef*>(
+            GPIOA_BASE + (static_cast<std::uint32_t>(pin.port) * 0x400U));
+        const bool output = ((gpio->MODER >> (2U * pin.number)) & 0b11U) == 0b01U;
+        const bool low = (gpio->ODR & (1U << pin.number)) == 0;
+        held |= (output && low) ? 1U << i : 0U;
+    }
+    return held;
 }
 
 void put_motors(std::uint32_t seen) {
@@ -556,16 +572,19 @@ constexpr std::uint32_t kNoBatteryMv = 5500;
 constexpr std::uint32_t kBatterySettleMs = 300;
 constexpr std::uint32_t kBatteryAgreeMv = 100;
 
-// Set by the battery check if it finds one plugged in. The motor checks after it then send
-// nothing: the self-test's rule is no battery, and this is the self-test keeping it.
-bool g_battery_connected = false;
+// Cleared by the battery check only once it has shown that no battery is plugged in. Until then
+// the motor checks after it send nothing: the self-test's rule is no battery, and this is the
+// self-test keeping it. It starts set, so that a battery check that gives up part of the way
+// (the converter won't start, a reading never comes) or is never reached leaves the motors
+// alone, rather than letting them run as if it had found no battery.
+bool g_battery_may_be_connected = true;
 
 // For the top of each motor check: true, with the reason printed, if it mustn't run.
 bool battery_forbids() {
-    if (g_battery_connected) {
-        put("not run: a battery is connected");
+    if (g_battery_may_be_connected) {
+        put("not run: the battery check didn't show that no battery is connected");
     }
-    return g_battery_connected;
+    return g_battery_may_be_connected;
 }
 
 AdcReadings read_input(hal::Adc& adc, hal::AdcInput input) {
@@ -706,23 +725,31 @@ bool check_battery() {
     const bool agrees = firmware_started && firmware_mv < battery_mv + kBatteryAgreeMv &&
                         battery_mv < firmware_mv + kBatteryAgreeMv;
     const bool no_battery = battery_mv < kNoBatteryMv;
-    g_battery_connected = !no_battery;
+    // The battery's figure is worked out from the supply's, so it is only believed when the
+    // supply's is: every reading came (or this line isn't reached), the supply is in range, and
+    // the battery reads under the limit.
+    g_battery_may_be_connected = !(supply_ok && no_battery);
     if (!no_battery) {
         put(": A BATTERY IS CONNECTED, and the self-test is run with none");
+    } else if (!supply_ok) {
+        put(": with the supply out of range, the battery's figure can't be trusted");
     }
     return supply_ok && steady && temperature_ok && agrees && no_battery;
 }
 
-// What the fault handler does first, hal::Motors::stop_now(), without a fault. First before the
-// outputs have ever been started, as a fault early in start-up would find them: the timers' and
-// the DMA's clocks are still off. Then with the outputs pulsing: afterwards no motor pin goes
-// high, even as the loop's write() goes on starting DShot frames. Only "stop" reaches the pins:
-// PWM's 1000 us pulse and DShot's frame of 0, which the firmware sends at start too.
+// What the fault handler does first, hal::Motors::stop_now(), without a fault. But before it,
+// that the motor pins are already held low, by board::init(): they mustn't float from reset
+// until the motor driver starts. Then stop_now() before the outputs have ever been started, as a
+// fault early in start-up would find them: the timers' and the DMA's clocks are still off. Then
+// with the outputs pulsing: afterwards no motor pin goes high, even as the loop's write() goes on
+// starting DShot frames. Only "stop" reaches the pins: PWM's 1000 us pulse and DShot's frame of 0,
+// which the firmware sends at start too.
 bool check_motors_stop_now() {
     if (battery_forbids()) {
         return false;
     }
     constexpr std::array<float, 4> kStop{0.0F, 0.0F, 0.0F, 0.0F};
+    const std::uint32_t held_low = motor_pins_held_low();
     const bool clocks_off = (RCC->AHB1ENR & RCC_AHB1ENR_DMA1EN) == 0 &&
                             (RCC->APB1LENR & (RCC_APB1LENR_TIM3EN | RCC_APB1LENR_TIM5EN)) == 0;
     hal::Motors::stop_now();
@@ -742,14 +769,16 @@ bool check_motors_stop_now() {
         after |= motor_pins_seen_high(100);
     }
 
-    put("PWM pulsing on ");
+    put("held low from start-up: ");
+    put_motors(held_low);
+    put("; PWM pulsing on ");
     put_motors(before);
     put("; high after stop_now(), with ");
     put(clocks_off ? "the clocks still off" : "the clocks already on");
     put(", PWM or 20 DShot frames: ");
     put_motors(after);
     put(timers_stopped ? "; timers stopped" : "; a timer still running");
-    return before == 0xFU && after == 0 && timers_stopped;
+    return held_low == 0xFU && before == 0xFU && after == 0 && timers_stopped;
 }
 
 // One DShot600 frame for each motor, slowed 10 000 times, read back from the pins themselves:

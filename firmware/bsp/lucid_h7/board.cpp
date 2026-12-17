@@ -70,6 +70,13 @@ void rest_pins() noexcept {
     // as a debug pin, JTDI, which SWD doesn't use).
     hal::gpio_output(kBeeper, false);
 
+    // The motor outputs low: no signal, to DShot and PWM alike. After reset they are inputs with
+    // nothing driving them, and they would stay that way until the motor driver takes them over,
+    // which an ESC could mistake noise on for a signal. Held low as Motors::stop_now() holds them.
+    for (const hal::Pin pin : kMotorPins) {
+        hal::gpio_output(pin, false);
+    }
+
     // Both IMUs' chip-selects high, so neither talks on its bus before its driver starts.
     hal::gpio_output(kImuCs, true);
     hal::gpio_output(kImu2Cs, true);

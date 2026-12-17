@@ -37,6 +37,23 @@ template <typename Done> bool wait_for(Done done) noexcept {
     return false;
 }
 
+// After a transfer that gave up: whatever it left in the FIFOs thrown away, and the bus ready to
+// start again. Without this, a byte left in the receive FIFO would be read as the first byte of
+// the next transfer, and every transfer after it would be shifted by one.
+//
+// RM0433 (chapter 50, "Disabling the SPI"): a master given no transfer length is first asked to
+// suspend (CSUSP), so that it stops between frames rather than in the middle of one, and then
+// switched off. Switching it off (SPE) empties both FIFOs and clears CSTART. If the suspend never
+// comes, the bus is switched off all the same: it is already broken.
+void flush(SPI_TypeDef* spi) noexcept {
+    spi->CR1 |= SPI_CR1_CSUSP;
+    (void)wait_for([spi] { return (spi->SR & SPI_SR_SUSP) != 0; });
+    spi->CR1 &= ~SPI_CR1_SPE;
+    spi->IFCR = SPI_IFCR_SUSPC | SPI_IFCR_EOTC | SPI_IFCR_TXTFC | SPI_IFCR_UDRC | SPI_IFCR_OVRC |
+                SPI_IFCR_MODFC | SPI_IFCR_TIFREC | SPI_IFCR_CRCEC | SPI_IFCR_TSERFC;
+    spi->CR1 |= SPI_CR1_SPE;
+}
+
 } // namespace
 
 bool SpiBus::init(const SpiConfig& cfg) noexcept {
@@ -121,21 +138,27 @@ bool SpiBus::transfer(std::span<const std::uint8_t> tx, std::span<std::uint8_t> 
     SPI_TypeDef* spi = regs(regs_);
     auto* send = reinterpret_cast<volatile std::uint8_t*>(&spi->TXDR);
     auto* received = reinterpret_cast<volatile std::uint8_t*>(&spi->RXDR);
-    spi->CR1 |= SPI_CR1_CSTART; // stays set: switching the bus off (set_clock) clears it
+    spi->CR1 |= SPI_CR1_CSTART; // stays set: switching the bus off (set_clock, flush) clears it
 
     const std::size_t count = std::min(tx.size(), rx.size());
     for (std::size_t i = 0; i < count; ++i) {
         if (!wait_for([spi] { return (spi->SR & SPI_SR_TXP) != 0; })) {
+            flush(spi);
             return false;
         }
         *send = tx[i];
         if (!wait_for([spi] { return (spi->SR & SPI_SR_RXP) != 0; })) {
+            flush(spi);
             return false;
         }
         rx[i] = *received;
     }
     // Everything sent and the clock back at rest, before the caller lets go of the chip-select.
-    return wait_for([spi] { return (spi->SR & SPI_SR_TXC) != 0; });
+    if (!wait_for([spi] { return (spi->SR & SPI_SR_TXC) != 0; })) {
+        flush(spi);
+        return false;
+    }
+    return true;
 }
 
 } // namespace hal
