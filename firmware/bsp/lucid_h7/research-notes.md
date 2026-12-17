@@ -196,6 +196,59 @@ under 1 MB). ArduPilot uses sectors 14-15 for its storage (`STORAGE_FLASH_PAGE 1
 bootloader is in sector 0 (`FLASH_RESERVE_START_KB 128`), which our SWD flashing overwrites.
 Betaflight can always be restored over USB DFU (ROM bootloader, BOOT button).
 
+**Saving to the settings' sector** (step 6). From RM0433 Rev 9, chapter 4, unless another source
+is named; read 17 December 2026.
+
+- **Three locks.** Each bank has a key register, a control register and a status register of its
+  own (`KEYR1`/`CR1`/`SR1`, `KEYR2`/`CR2`/`SR2`), and the option bytes a third key and lock
+  (`OPTKEYR`, `OPTCR`): table 22. The driver writes only `KEYR2`, `CR2`, `CCR2` and addresses
+  in bank 2, so it can't erase or write bank 1, where the program is, or change the option
+  bytes. ST's own driver and ArduPilot unlock both banks; ours doesn't.
+- **Unlocking** (4.5.1): `0x45670123` then `0xCDEF89AB` to `KEYR2`, and only if `CR2`'s LOCK is
+  set. A wrong key, a key to a bank already unlocked, or a write to another of the bank's
+  registers between the two is a bus error and leaves the bank locked until the next reset.
+- **Erase** (4.3.10): clear old flags through `CCR2` (`SR2` is read-only), set SER and the
+  sector number, set START, wait for QW. On revision V wait on QW, not BSY, which can come and
+  go during a write (ST's AN5312, 1.1.1). BER in the same register erases the whole bank.
+- **Write** (4.3.9): set PG, write one 32-byte flash word at a 32-byte address, wait for QW.
+  ST's driver and ArduPilot both do it as eight 32-bit writes. A word that is only part written
+  is put in flash only by FW, the "force write" bit: never set it.
+- **One write to a flash word after an erase** (4.3.9): writing one that isn't blank "may lead
+  to an inconsistent ECC code that will be systematically reported". ArduPilot checks a word
+  is all ones before it writes it; so do we, for the whole sector, after the erase.
+- **A word whose error-correcting code doesn't match is a bus error to read** (4.7.7, table 27),
+  with the DBECCERR flag and the word's address in `FLASH_ECC_FA2R`. On the H7 it is not an
+  NMI, as it is on some newer families (ST's AN5342, 4.2.1). With no handling that is a hard
+  fault.
+- **A reset or power cut during an erase or a write can leave such words** (4.3.14: the
+  contents "are not guaranteed"; AN5342, table 6, lists it as a way to make one on purpose).
+  A board that reads its settings at start-up then faults at every start. ArduPilot's
+  bootloader looks for them at start-up by reading the flash through DMA, and erases the
+  sector (`Tools/AP_Bootloader/support.cpp`, `check_ecc_errors`). Betaflight has no handling
+  for it. A third-party account of exactly this failure in the field: ARK Electronics, "How
+  to Brick Your Flight Controller", <https://arkelectron.com/?p=14484>. Erasing the sector is
+  the cure (4.3.10).
+- **Bank 2 can be erased and written while the CPU runs from bank 1** (4.3.7). A read of bank
+  2 meanwhile waits.
+- **How long, how often** (the data sheet, DS12110 Rev 11, tables 140 and 141, at 32 bits of
+  parallelism): a sector erase 1.1 s, 2.2 s at most; a flash word 130 us, 260 at most; 10 000
+  erases at least; 20 years' retention after those.
+- **The parallelism, PSIZE:** 32 bits, as ST's driver (`FLASH_VOLTAGE_RANGE_3`), ArduPilot and
+  Betaflight all set it. Nothing ST publishes says revision V ignores it.
+- **Errata** (ES0392 Rev 16): none for the flash on revision V. Revision Y has two about the
+  fault address and the failing-address register after a double error.
+- **The data cache**, if it is ever turned on, must be invalidated over the sector after an
+  erase or a write (4.3.10's note; ArduPilot does).
+- **Run on the board 17 December 2026** (`chip/stm32h7/system.cpp`, the self-test's settings
+  checks). A save takes 0.98 s, and the millisecond count keeps time through it. Of eight flash
+  words written twice on purpose, five were refused: CFSR `0x00008200` (a precise bus fault with
+  a valid address), the fault address the word's own, the flash's status `0x04010000`
+  (DBECCERR) and its failing-address register the same word. Three were handed over as "one bit
+  corrected", with wrong bits: with that much wrong the code can't tell. Read with the fault
+  ignored (FAULTMASK set, and CCR's BFHFNMIGN), none of them faulted. In one run of the release
+  build the flash's status, read straight after a refused read, didn't have the flag up yet,
+  though the CPU's record did: go by the CPU's.
+
 **The ROM loader** (system memory, what the BOOT button starts) begins with its vector table at
 `0x1FF0 9800` on the H743: Betaflight's `SYSMEMBOOT_VECTOR_TABLE` for `STM32H743xx`, in its
 `src/platform/STM32/system_stm32h7xx.c`, which is how its "reboot to DFU" gets there: it marks a

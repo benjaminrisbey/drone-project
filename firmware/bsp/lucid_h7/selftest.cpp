@@ -20,6 +20,10 @@
 //     the same way. TIM1 measures TIM3's two motors, and TIM8 measures TIM5's.
 //   - The receiver's serial port is put in half-duplex mode, which joins its receiver to its own
 //     TX line inside the chip: it hears the bytes it sends itself.
+//   - The settings' flash sector is read, and that is all: nothing here erases or writes it
+//     unless it holds a request to, which only `scripts/run-selftest-dfu.sh --try-saving` puts
+//     there (it erases the sector to do so). Then the self-test saves to it for real: see "The
+//     settings' flash sector" below.
 //   - The last check makes a real fault on purpose. The fault handler restarts the board, and the
 //     self-test picks up where it left off (its counts are kept in .noinit RAM, as the fault
 //     handler's record is) and checks what the handler wrote down.
@@ -43,9 +47,12 @@
 #include "hal/uart.hpp"
 #include "report.hpp"
 
+#include <fc/flight_controller.hpp>
 #include <fc/version.hpp>
 #include <fw/fault_report.hpp>
 #include <fw/imu_convert.hpp>
+#include <fw/settings.hpp>
+#include <fw/settings_store.hpp>
 #include <proto/dshot.hpp>
 
 #include <algorithm>
@@ -55,6 +62,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <stm32h7xx.h>
 #include <string_view>
 
@@ -757,6 +765,386 @@ bool check_pwm() {
     return ok && period + 3U > kPeriodUs && period < kPeriodUs + 3U;
 }
 
+// ---- The settings' flash sector ---------------------------------------------------------------
+
+// What `scripts/run-selftest-dfu.sh --try-saving` writes at the start of the settings' sector, to
+// ask for the checks that erase and write it. Saved settings start with other bytes ("DRST"), and
+// putting this there erases them: so the checks can't run over settings anyone meant to keep
+// without that command having been given.
+constexpr std::string_view kSaveRequest =
+    "TRY SAVING: the self-test may erase and write this flash sector.";
+static_assert(kSaveRequest.size() == 64);
+
+bool save_requested() {
+    const auto region = hal::settings_flash();
+    return region.size() >= kSaveRequest.size() &&
+           std::equal(kSaveRequest.begin(), kSaveRequest.end(), region.begin(),
+                      [](char want, std::uint8_t have) {
+                          return static_cast<std::uint8_t>(want) == have;
+                      });
+}
+
+// The CRC a settings record ends with, low byte first: a number to know one record by.
+std::uint32_t record_crc(std::span<const std::uint8_t> region) {
+    const std::size_t size = fw::settings_record_size();
+    std::uint32_t crc = 0;
+    for (std::size_t i = 0; i < 4 && size <= region.size(); ++i) {
+        crc |= static_cast<std::uint32_t>(region[size - 4U + i]) << (8U * i);
+    }
+    return crc;
+}
+
+std::uint32_t settings_off_default(const fc::Config& cfg) {
+    std::uint32_t count = 0;
+    for (std::size_t i = 0; i < fw::setting_count(); ++i) {
+        count += fw::setting_value(cfg, i) != fw::setting_default(i) ? 1U : 0U;
+    }
+    return count;
+}
+
+// True if the flash's three locks are all on: bank 1's, where the program is, bank 2's, where
+// the settings are, and the option bytes'. They are after every reset, and a save unlocks only
+// bank 2 and locks it again.
+bool flash_locked() {
+    return (FLASH->CR1 & FLASH_CR_LOCK) != 0 && (FLASH->CR2 & FLASH_CR_LOCK) != 0 &&
+           (FLASH->OPTCR & FLASH_OPTCR_OPTLOCK) != 0;
+}
+
+// The sector, read only: nothing is erased or written here.
+bool check_settings_flash() {
+    // How long the firmware spends on this as it starts: every flash word is read once, with
+    // the fault a bad one gives ignored, before any of the sector is trusted.
+    const std::uint32_t start_us = hal::micros();
+    const auto region = hal::settings_flash();
+    const std::uint32_t read_us = hal::micros() - start_us;
+    if (region.empty()) {
+        put("a flash word in the settings' sector can't be read, as a save cut short by a power "
+            "cut can leave it. The firmware would start on the defaults, and its next save "
+            "erases the sector, which mends it");
+        return false;
+    }
+    // Read from the chip's registers, none written: which sector that address is, whether the
+    // option bytes protect it from writing (a 1 means they don't), and the three locks.
+    const auto address = reinterpret_cast<std::uintptr_t>(region.data());
+    const bool in_bank2 = address >= FLASH_BANK2_BASE && address <= FLASH_END;
+    const std::uint32_t sector = in_bank2 ? (address - FLASH_BANK2_BASE) / FLASH_SECTOR_SIZE : 0;
+    const bool writable = in_bank2 && (FLASH->WPSN_CUR2 & (1U << sector)) != 0;
+    put_u32(static_cast<std::uint32_t>(region.size() / 1024U));
+    put(" KiB at 0x");
+    put_hex(address, 8);
+    if (in_bank2) {
+        put(", bank 2's sector ");
+        put_u32(sector);
+        put(writable ? ", not write-protected" : ", WRITE-PROTECTED by the option bytes");
+    } else {
+        put(", NOT in bank 2");
+    }
+    put(", every flash word of it readable (");
+    put_u32(read_us);
+    put(" us to read them all)");
+    put(flash_locked() ? "; both banks and the option bytes locked"
+                       : "; a bank or the option bytes NOT locked");
+    fc::Config cfg;
+    if (fw::decode_settings(region, cfg)) {
+        put(", holding saved settings (");
+        put_u32(settings_off_default(cfg));
+        put(" of ");
+        put_u32(static_cast<std::uint32_t>(fw::setting_count()));
+        put(" away from their defaults; record CRC 0x");
+        put_hex(record_crc(region), 8);
+        put(")");
+    } else if (save_requested()) {
+        put(", holding a request to try saving");
+    } else {
+        put(", holding no saved settings (the firmware uses the defaults)");
+    }
+    return region.size() == 128U * 1024U && in_bank2 && writable && flash_locked();
+}
+
+// True if the sector holds `record` at its start and reads as erased from there to its end.
+bool sector_is(std::span<const std::uint8_t> record) {
+    const auto region = hal::settings_flash();
+    if (region.size() < record.size() ||
+        !std::equal(record.begin(), record.end(), region.begin())) {
+        return false;
+    }
+    const auto rest = region.subspan(record.size());
+    return std::all_of(rest.begin(), rest.end(), [](std::uint8_t byte) { return byte == 0xFFU; });
+}
+
+// Saves `cfg` the way main.cpp's SAVE does, and checks that the sector then holds exactly its
+// record and that the record reads back as the same settings. `ms` is how long the save took.
+bool save_and_read_back(const fc::Config& cfg, std::uint32_t& ms, std::uint32_t& crc) {
+    std::array<std::uint8_t, 256> record{};
+    const std::size_t size = fw::encode_settings(cfg, record);
+    const std::uint32_t start = hal::micros();
+    const bool written = size > 0 && hal::settings_flash_write(std::span{record}.first(size));
+    ms = (hal::micros() - start + 500U) / 1000U;
+    fc::Config loaded;
+    const auto region = hal::settings_flash();
+    crc = record_crc(region);
+    return written && sector_is(std::span{record}.first(size)) &&
+           fw::decode_settings(region, loaded) && fw::same_settings(loaded, cfg);
+}
+
+// Every setting moved off its default, to one of its limits.
+fc::Config every_setting_changed() {
+    fc::Config cfg;
+    for (std::size_t i = 0; i < fw::setting_count(); ++i) {
+        const auto info = fw::setting_info(i);
+        if (info) {
+            const float value =
+                fw::setting_default(i) == info->lowest ? info->highest : info->lowest;
+            (void)fw::set_setting(cfg, i, value);
+        }
+    }
+    return cfg;
+}
+
+// Only when asked for. A save, a second save over the first, and a write too big to fit. Leaves
+// the sector holding a record of the default settings, which the firmware reads as it would
+// read none.
+bool check_settings_save() {
+    const fc::Config defaults;
+    const fc::Config changed = every_setting_changed();
+    const auto changed_count = settings_off_default(changed);
+
+    // While the first save runs: does the millisecond count, an interrupt's work, keep time?
+    const std::uint32_t before_ms = hal::millis();
+    const std::uint32_t before_us = hal::micros();
+    std::uint32_t first_ms = 0;
+    std::uint32_t first_crc = 0;
+    const bool first = save_and_read_back(changed, first_ms, first_crc);
+    const std::uint32_t by_ticks = hal::millis() - before_ms;
+    const std::uint32_t by_timer = (hal::micros() - before_us + 500U) / 1000U;
+
+    std::uint32_t second_ms = 0;
+    std::uint32_t second_crc = 0;
+    const bool second = save_and_read_back(defaults, second_ms, second_crc);
+
+    // A source that is certainly there to be read, though the write must refuse before reading
+    // any of it: the program's own flash.
+    const std::span<const std::uint8_t> too_big{
+        reinterpret_cast<const std::uint8_t*>(FLASH_BANK1_BASE), (128U * 1024U) + 1U};
+    const bool refused = !hal::settings_flash_write(too_big);
+    fc::Config loaded;
+    const auto region = hal::settings_flash();
+    const bool kept = fw::decode_settings(region, loaded) && fw::same_settings(loaded, defaults) &&
+                      record_crc(region) == second_crc;
+
+    constexpr std::string_view kSaved = "saved, the sector holding it and nothing else, and read "
+                                        "back as the same settings";
+    constexpr std::string_view kNotSaved = "NOT saved and read back as the same settings";
+    put("a record of ");
+    put_u32(static_cast<std::uint32_t>(fw::settings_record_size()));
+    put(" bytes with ");
+    put_u32(changed_count);
+    put(" of ");
+    put_u32(static_cast<std::uint32_t>(fw::setting_count()));
+    put(" settings changed: ");
+    put(first ? kSaved : kNotSaved);
+    put(" (");
+    put_u32(first_ms);
+    put(" ms). Over it, a record of the defaults: ");
+    put(second ? kSaved : kNotSaved);
+    put(" (");
+    put_u32(second_ms);
+    put(" ms, record CRC 0x");
+    put_hex(second_crc, 8);
+    put("). A write one byte bigger than the sector: ");
+    put(refused ? "refused" : "NOT refused");
+    put(kept ? ", the record kept" : ", the record NOT kept");
+    put(". Through the first save the millisecond count read ");
+    put_u32(by_ticks);
+    put(" ms and the timer ");
+    put_u32(by_timer);
+    const bool kept_time = by_ticks + 2U >= by_timer && by_ticks <= by_timer + 2U;
+    put(kept_time ? ": interrupts were served" : ": interrupts were NOT all served");
+    const bool locked = flash_locked();
+    put(locked ? ". Both banks and the option bytes locked afterwards"
+               : ". A bank or the option bytes NOT locked afterwards");
+    return first && second && refused && kept && kept_time && locked &&
+           changed_count == fw::setting_count();
+}
+
+// Bank 2's keys and flags, as chip/stm32h7/system.cpp has them: for the check below only.
+constexpr std::uint32_t kFlashKey1 = 0x45670123U;
+constexpr std::uint32_t kFlashKey2 = 0xCDEF89ABU;
+constexpr std::uint32_t kFlashClearAll =
+    FLASH_CCR_CLR_EOP | FLASH_CCR_CLR_WRPERR | FLASH_CCR_CLR_PGSERR | FLASH_CCR_CLR_STRBERR |
+    FLASH_CCR_CLR_INCERR | FLASH_CCR_CLR_OPERR | FLASH_CCR_CLR_RDPERR | FLASH_CCR_CLR_RDSERR |
+    FLASH_CCR_CLR_SNECCERR | FLASH_CCR_CLR_DBECCERR | FLASH_CCR_CLR_CRCEND | FLASH_CCR_CLR_CRCRDERR;
+// What write_flash_word_unerased() returns if bank 2 wouldn't unlock: no status has every bit.
+constexpr std::uint32_t kFlashStillLocked = 0xFFFFFFFFU;
+
+bool flash_bank2_idle() {
+    for (std::uint32_t i = 0; i < 400'000'000U; ++i) {
+        if ((FLASH->SR2 & (FLASH_SR_BSY | FLASH_SR_QW | FLASH_SR_WBNE)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Writes the flash word at `address`, in bank 2, whether or not it is erased: what the driver
+// takes care never to do. Returns bank 2's status afterwards.
+std::uint32_t write_flash_word_unerased(std::uintptr_t address,
+                                        const std::array<std::uint32_t, 8>& words) {
+    if ((FLASH->CR2 & FLASH_CR_LOCK) != 0) {
+        const hal::CriticalSection together;
+        FLASH->KEYR2 = kFlashKey1;
+        FLASH->KEYR2 = kFlashKey2;
+    }
+    if ((FLASH->CR2 & FLASH_CR_LOCK) != 0) {
+        return kFlashStillLocked;
+    }
+    (void)flash_bank2_idle();
+    FLASH->CCR2 = kFlashClearAll;
+    FLASH->CR2 |= FLASH_CR_PG;
+    auto* to = reinterpret_cast<volatile std::uint32_t*>(address);
+    __ISB();
+    __DSB();
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        to[i] = words[i];
+    }
+    __ISB();
+    __DSB();
+    (void)flash_bank2_idle();
+    const std::uint32_t status = FLASH->SR2;
+    FLASH->CR2 &= ~FLASH_CR_PG;
+    FLASH->CR2 |= FLASH_CR_LOCK;
+    return status;
+}
+
+// What the chip says when one word of flash is read with bus faults ignored, the way the
+// driver reads the sector: the CPU's fault status and fault address, and the flash's own flags
+// and the address it blames.
+struct FlashRead {
+    std::uint32_t cfsr;
+    std::uint32_t bfar;
+    std::uint32_t sr2;
+    std::uint32_t sr2_reads; // how many reads of the flash's status before it raised a flag
+    std::uint32_t ecc_address;
+};
+
+[[gnu::noinline]] FlashRead read_flash_guarded(std::uintptr_t address) {
+    const auto* from = reinterpret_cast<const volatile std::uint32_t*>(address);
+    const std::uint32_t faultmask = __get_FAULTMASK();
+    __set_FAULTMASK(1);
+    const std::uint32_t ccr = SCB->CCR;
+    SCB->CCR = ccr | SCB_CCR_BFHFNMIGN_Msk;
+    __DSB();
+    __ISB();
+    SCB->CFSR = SCB_CFSR_BUSFAULTSR_Msk;
+    FLASH->CCR2 = FLASH_CCR_CLR_DBECCERR | FLASH_CCR_CLR_SNECCERR;
+    (void)*from;
+    __DSB();
+    __ISB();
+    FlashRead read{
+        .cfsr = SCB->CFSR, .bfar = SCB->BFAR, .sr2 = 0, .sr2_reads = 0, .ecc_address = 0};
+    // The CPU has its record as soon as the read is over. The flash raises its own flag a little
+    // later, so its status is watched for a moment, not read once.
+    constexpr std::uint32_t kPatience = 1000;
+    do {
+        read.sr2 = FLASH->SR2;
+        ++read.sr2_reads;
+    } while ((read.sr2 & (FLASH_SR_DBECCERR | FLASH_SR_SNECCERR)) == 0 &&
+             read.sr2_reads < kPatience);
+    read.ecc_address = FLASH->ECC_FA2;
+    SCB->CFSR = SCB_CFSR_BUSFAULTSR_Msk;
+    FLASH->CCR2 = FLASH_CCR_CLR_DBECCERR | FLASH_CCR_CLR_SNECCERR;
+    SCB->CCR = ccr;
+    __DSB();
+    __ISB();
+    __set_FAULTMASK(faultmask);
+    return read;
+}
+
+// Only when asked for. Makes what a save cut short by a power cut can leave: flash words whose
+// bits and error-correcting code don't match, here by writing each a second time without an
+// erase. Reading one is a bus error. The check is that the firmware meets them without a
+// fault, takes the sector as holding nothing, and that a save mends it.
+bool check_settings_bad_word() {
+    constexpr std::size_t kWords = 8;
+    constexpr std::size_t kWordBytes = 32;
+    const auto region = hal::settings_flash();
+    if (region.size() != 128U * 1024U) {
+        put("the sector wasn't readable to begin with");
+        return false;
+    }
+    const auto first =
+        reinterpret_cast<std::uintptr_t>(region.data()) + region.size() - (kWords * kWordBytes);
+
+    // The sector's last flash words, far from the record: written once, then again with other
+    // bits.
+    std::uint32_t random = 0x2F6E2B1U;
+    std::uint32_t write_status = 0;
+    for (std::size_t word = 0; word < kWords; ++word) {
+        for (int pass = 0; pass < 2; ++pass) {
+            std::array<std::uint32_t, 8> bits{};
+            for (std::uint32_t& value : bits) {
+                value = next_random(random);
+            }
+            write_status |= write_flash_word_unerased(first + (word * kWordBytes), bits);
+        }
+    }
+
+    // Each of them, read with the fault ignored.
+    std::uint32_t refused = 0;
+    std::uint32_t corrected = 0;
+    FlashRead seen{};
+    for (std::size_t word = 0; word < kWords; ++word) {
+        const FlashRead read = read_flash_guarded(first + (word * kWordBytes));
+        if ((read.cfsr & SCB_CFSR_BUSFAULTSR_Msk) != 0 || (read.sr2 & FLASH_SR_DBECCERR) != 0) {
+            if (refused == 0) {
+                seen = read;
+            }
+            ++refused;
+        } else if ((read.sr2 & FLASH_SR_SNECCERR) != 0) {
+            ++corrected;
+        }
+    }
+    const bool as_nothing = hal::settings_flash().empty();
+
+    std::uint32_t ms = 0;
+    std::uint32_t crc = 0;
+    const bool mended = save_and_read_back(fc::Config{}, ms, crc);
+
+    put_u32(kWords);
+    put(" flash words written a second time with no erase between (the flash's status after: 0x");
+    put_hex(write_status, 8);
+    put("). Read with the fault ignored: ");
+    put_u32(refused);
+    put(" refused, ");
+    put_u32(corrected);
+    put(" handed over with one bit corrected");
+    if (refused != 0) {
+        put(". The first refusal: CFSR 0x");
+        put_hex(seen.cfsr, 8);
+        put(", fault address 0x");
+        put_hex(seen.bfar, 8);
+        put(", the flash's status 0x");
+        put_hex(seen.sr2, 8);
+        put(" at read ");
+        put_u32(seen.sr2_reads);
+        put(" of it");
+        // The flash counts in flash words from the start of the bank (RM0433, 4.9.23).
+        put(", the flash word it blames at 0x");
+        put_hex(FLASH_BANK2_BASE + ((seen.ecc_address & FLASH_ECC_FA_FAIL_ECC_ADDR) * 32U), 8);
+    }
+    put(as_nothing ? ". The sector then counted as holding nothing"
+                   : ". The sector did NOT then count as holding nothing");
+    put(mended ? ". A save mended it: every flash word readable, the defaults' record read back"
+               : ". A save did NOT mend it");
+    put(" (record CRC 0x");
+    put_hex(crc, 8);
+    put(")");
+    const bool locked = flash_locked();
+    put(locked ? ". Both banks and the option bytes locked afterwards"
+               : ". A bank or the option bytes NOT locked afterwards");
+    return refused != 0 && as_nothing && mended && locked;
+}
+
 // ---- The fault handler: a check that spans a restart ------------------------------------------
 
 // The run's counts, kept across the restart the fault check makes: in .noinit, like the fault
@@ -833,6 +1221,13 @@ constexpr std::array kChecks{
     Check{.name = "DShot600, paced", .run = check_dshot600_paced},
     Check{.name = "DShot300", .run = check_dshot300},
     Check{.name = "PWM", .run = check_pwm},
+    Check{.name = "settings flash", .run = check_settings_flash},
+};
+
+// The checks that erase and write the settings' sector: only when it holds the request.
+constexpr std::array kSaveChecks{
+    Check{.name = "settings save", .run = check_settings_save},
+    Check{.name = "settings, a bad flash word", .run = check_settings_bad_word},
 };
 
 // Every check, then the fault check, whose fault restarts the board: finish() writes the rest.
@@ -842,15 +1237,29 @@ constexpr std::array kChecks{
     put(", firmware ");
     put(fc::version());
     put("\n");
+    const bool save_asked_for = save_requested(); // before anything can erase the request
+    std::uint32_t passed = 0;
     std::uint32_t failed = 0;
-    for (const Check& check : kChecks) {
+    const auto run = [&passed, &failed](const Check& check) {
         put(check.name);
         put(": ");
         const bool ok = check.run();
         put(ok ? "  [PASS]\n" : "  [FAIL]\n");
+        passed += ok ? 1U : 0U;
         failed += ok ? 0U : 1U;
+    };
+    for (const Check& check : kChecks) {
+        run(check);
     }
-    start_fault_check(static_cast<std::uint32_t>(kChecks.size()) - failed, failed);
+    if (save_asked_for) {
+        for (const Check& check : kSaveChecks) {
+            run(check);
+        }
+    } else {
+        put("settings save: not tried. It erases the sector, so it runs only when asked: "
+            "scripts/run-selftest-dfu.sh --try-saving\n");
+    }
+    start_fault_check(passed, failed);
 }
 
 // After the fault check's restart: its line, then the totals.

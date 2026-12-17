@@ -5,7 +5,7 @@
 // (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
 // the bench. Proven so far: the LEDs and the clocks, by the blink program (blink.cpp); and by
 // the self-test (selftest.cpp), USART6 inside the chip, not its pads, both IMUs with the first
-// one's data-ready pin, and the four motor pins.
+// one's data-ready pin, the four motor pins, and the settings' flash sector.
 //
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high

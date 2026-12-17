@@ -11,8 +11,14 @@
 # The board must be in its loader to begin with: hold BOOT while plugging in the USB cable. A
 # board that already holds the self-test goes there by itself whenever it is powered.
 #
-# Usage: scripts/run-selftest-dfu.sh [drone_selftest.bin]
+# Usage: scripts/run-selftest-dfu.sh [--try-saving] [drone_selftest.bin]
 #        With no file, sends nothing: reads the report of the self-test the board last ran.
+#
+#        --try-saving  ERASES THE BOARD'S SAVED SETTINGS. Writes a request at the start of the
+#                      settings' flash sector, which the self-test answers by saving to the
+#                      sector for real: twice, and once more after spoiling some of it on
+#                      purpose. It leaves a record of the default settings. With no file, runs
+#                      the self-test the board already holds.
 #
 # Needs dfu-util. Only ever uses the loader's first memory, `-a 0`, the flash. The second, `-a 1`,
 # is the chip's option bytes, which this must never write.
@@ -20,9 +26,17 @@ set -euo pipefail
 
 readonly loader="0483:df11"      # the STM32's built-in loader, as USB sees it
 readonly flash=0x08000000        # where a program starts
-readonly report=0x2001F000       # the report's page: .report in bsp/lucid_h7/stm32h743.ld
+readonly settings=0x081E0000     # the settings' sector: SETTINGS in bsp/lucid_h7/stm32h743.ld
+readonly report=0x2001F000       # the report's page: .report in the same file
 readonly report_size=4096
+# kSaveRequest in bsp/lucid_h7/selftest.cpp, byte for byte.
+readonly save_request='TRY SAVING: the self-test may erase and write this flash sector.'
 
+try_saving=0
+if [ "${1:-}" = "--try-saving" ]; then
+    try_saving=1
+    shift
+fi
 program="${1:-}"
 if [ -n "$program" ] && [ ! -r "$program" ]; then
     echo "error: can't read $program" >&2
@@ -54,6 +68,27 @@ if [ -z "$before" ]; then
     exit 2
 fi
 
+if [ "$try_saving" -eq 1 ]; then
+    # The loader erases the sector to write this, so whatever was saved there is gone from here.
+    echo "Asking the self-test to try saving (this erases the settings' sector)..."
+    printf '%s' "$save_request" >"$work/request.bin"
+    dfu-util -d "$loader" -a 0 -s "$settings" -D "$work/request.bin" >"$work/request.log" 2>&1 || {
+        cat "$work/request.log" >&2
+        echo "error: writing the request failed" >&2
+        exit 2
+    }
+    dfu-util -d "$loader" -a 0 -s "$settings:$(wc -c <"$work/request.bin")" \
+        -U "$work/request-readback.bin" >"$work/request-readback.log" 2>&1 || {
+        cat "$work/request-readback.log" >&2
+        echo "error: reading the request back failed" >&2
+        exit 2
+    }
+    if ! cmp -s "$work/request.bin" "$work/request-readback.bin"; then
+        echo "error: the settings' sector doesn't hold the request that was sent" >&2
+        exit 2
+    fi
+fi
+
 if [ -n "$program" ]; then
     echo "Sending $(basename "$program") ($(wc -c <"$program") bytes)..."
     dfu-util -d "$loader" -a 0 -s "$flash" -D "$program" >"$work/send.log" 2>&1 || {
@@ -73,14 +108,21 @@ if [ -n "$program" ]; then
         echo "error: what the board holds isn't what was sent" >&2
         exit 2
     fi
+fi
 
+if [ -n "$program" ] || [ "$try_saving" -eq 1 ]; then
     # "Leave": the loader starts the program. The board drops off USB as it does, which dfu-util
     # may report as an error, so the test of whether it worked is the board coming back.
     echo "Running it..."
     dfu-util -d "$loader" -a 0 -s "$flash:leave" >"$work/leave.log" 2>&1 || true
 
+    # The saves erase a flash sector three times over, at a second or two each.
+    wait_s=15
+    if [ "$try_saving" -eq 1 ]; then
+        wait_s=60
+    fi
     after=""
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 $((wait_s * 4))); do
         sleep 0.25
         after="$(loader_number)"
         if [ -n "$after" ] && [ "$after" != "$before" ]; then
@@ -89,7 +131,7 @@ if [ -n "$program" ]; then
         after=""
     done
     if [ -z "$after" ]; then
-        echo "error: the board didn't come back to its loader within 15 s." >&2
+        echo "error: the board didn't come back to its loader within $wait_s s." >&2
         echo "       Unplug it and plug it in again WITHOUT the button: the self-test runs when" >&2
         echo "       the board is powered. Then read its report with:  $0" >&2
         exit 2

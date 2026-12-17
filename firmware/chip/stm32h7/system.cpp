@@ -1,17 +1,39 @@
-// Pin interrupts (EXTI) and restarting, on the STM32H743.
-//
-// Not here yet: the settings' flash sector, settings_flash() and settings_flash_write(), which
-// is step 6 of the Lucid's plan (docs/firmware/5-lucid-h7.md). Nothing built for the board calls
-// them until then.
+// Pin interrupts (EXTI), the settings' flash sector and restarting, on the STM32H743.
 //
 // The H7's EXTI is the F4's with its registers renamed and moved (RM0433, chapter 20): the
 // sixteen pin lines are in the registers numbered 1, and the CPU's mask and pending registers
 // sit apart from the edge selection.
+//
+// Its flash is not the F4's (RM0433, chapter 4):
+//   - Two banks of eight 128 KiB sectors, each bank with a key, a control register and a status
+//     register of its own. The program runs from bank 1, and the settings are the last sector
+//     of bank 2. Only bank 2 is ever unlocked here, so nothing in this file can erase or write
+//     the program. The option bytes have a third lock and key, which this file never touches.
+//   - Bank 2 is erased and written while the CPU goes on running from bank 1. Interrupts are
+//     served through a save, where the F4 stands still.
+//   - It is written 256 bits at a time, a "flash word" of 32 bytes, and each flash word keeps an
+//     error-correcting code of its own. A flash word can be written once after an erase: a
+//     second write leaves bits and code that no longer match.
+//   - A flash word whose bits and code disagree by more than one bit is not handed over. The
+//     flash answers the read with a bus error (RM0433, 4.7.7), which the CPU takes as a fault.
+//     A save cut short by a power cut or a reset can leave such a word: the manual doesn't
+//     promise the sector's contents then (4.3.14), and ST's AN5342 gives it as a way to make
+//     one on purpose. The firmware reads the settings as it starts, so unguarded that would be
+//     a board that faults at every start. So the sector is first read with that one fault
+//     ignored (read_flash_word), and a sector with such a word counts as holding nothing. The
+//     next save erases it, which mends it (4.3.10).
 
 #include "hal/system.hpp"
 
 #include <array>
+#include <cstddef>
 #include <stm32h7xx.h>
+
+extern "C" {
+// From the linker script: the flash sector kept for the settings.
+extern const std::uint8_t __settings_start[];
+extern const std::uint8_t __settings_end[];
+}
 
 namespace {
 
@@ -44,6 +66,136 @@ IRQn_Type exti_irq(std::uint8_t line) noexcept {
     default:
         return line <= 9 ? EXTI9_5_IRQn : EXTI15_10_IRQn;
     }
+}
+
+// ---- The settings' sector -------------------------------------------------------------------
+
+// The keys that unlock a bank's control register, written in this order (RM0433, 4.5.1).
+constexpr std::uint32_t kKey1 = 0x45670123U;
+constexpr std::uint32_t kKey2 = 0xCDEF89ABU;
+
+constexpr std::size_t kFlashWordBytes = 32;
+constexpr std::size_t kFlashWordWords = kFlashWordBytes / 4U;
+using FlashWord = std::array<std::uint32_t, kFlashWordWords>;
+constexpr FlashWord kErasedFlashWord{0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU,
+                                     0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU};
+
+// What can go wrong with an erase or a write.
+constexpr std::uint32_t kWriteErrors =
+    FLASH_SR_WRPERR | FLASH_SR_PGSERR | FLASH_SR_STRBERR | FLASH_SR_INCERR | FLASH_SR_OPERR;
+constexpr std::uint32_t kClearAllFlags =
+    FLASH_CCR_CLR_EOP | FLASH_CCR_CLR_WRPERR | FLASH_CCR_CLR_PGSERR | FLASH_CCR_CLR_STRBERR |
+    FLASH_CCR_CLR_INCERR | FLASH_CCR_CLR_OPERR | FLASH_CCR_CLR_RDPERR | FLASH_CCR_CLR_RDSERR |
+    FLASH_CCR_CLR_SNECCERR | FLASH_CCR_CLR_DBECCERR | FLASH_CCR_CLR_CRCEND | FLASH_CCR_CLR_CRCRDERR;
+
+std::uintptr_t settings_start() noexcept {
+    return reinterpret_cast<std::uintptr_t>(__settings_start);
+}
+
+std::size_t settings_size() noexcept {
+    return static_cast<std::size_t>(__settings_end - __settings_start);
+}
+
+// True if the linker script's settings region is one whole sector of bank 2: the only thing
+// this file will erase.
+bool settings_are_a_bank2_sector() noexcept {
+    const std::uintptr_t start = settings_start();
+    return start >= FLASH_BANK2_BASE && start <= FLASH_END &&
+           (start - FLASH_BANK2_BASE) % FLASH_SECTOR_SIZE == 0 &&
+           settings_size() == FLASH_SECTOR_SIZE;
+}
+
+// Waits for bank 2 to finish what it was given: nothing waiting (QW, the flag to go by on
+// revision V of the chip, where BSY can come and go during a write: ST's AN5312), nothing
+// running, and nothing left in the buffer a flash word is collected in. An erase takes 1.1 s,
+// 2.2 s at most (the data sheet, DS12110, table 140); this gives up after some tens of seconds,
+// counted in tries because it must work with no timer running.
+bool bank2_idle() noexcept {
+    constexpr std::uint32_t kTries = 2'000'000'000U;
+    for (std::uint32_t i = 0; i < kTries; ++i) {
+        if ((FLASH->SR2 & (FLASH_SR_BSY | FLASH_SR_QW | FLASH_SR_WBNE)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Idle, and with none of the errors an erase or a write can end in.
+bool bank2_done() noexcept {
+    return bank2_idle() && (FLASH->SR2 & kWriteErrors) == 0;
+}
+
+// Reads the flash word at `address` into `out`, and returns false if the flash refused any of
+// it. Nothing is read from the sector any other way until this has passed for all of it.
+//
+// A refused read is a bus error. With FAULTMASK set and CCR's BFHFNMIGN bit on, the CPU notes a
+// bus error on a load in its fault status register and goes on to the next instruction (Armv7-M
+// Architecture Reference Manual, B3.2.8); with either off it is a hard fault. FAULTMASK also
+// holds off every interrupt, for these eight loads. The flash raises a flag of its own as well,
+// and either one counts.
+[[gnu::noinline]] bool read_flash_word(std::uintptr_t address, FlashWord& out) noexcept {
+    const auto* from = reinterpret_cast<const volatile std::uint32_t*>(address);
+    const std::uint32_t faultmask = __get_FAULTMASK();
+    __set_FAULTMASK(1);
+    const std::uint32_t ccr = SCB->CCR;
+    SCB->CCR = ccr | SCB_CCR_BFHFNMIGN_Msk;
+    __DSB();
+    __ISB();
+    SCB->CFSR = SCB_CFSR_BUSFAULTSR_Msk; // writing 1s clears the bus fault's bits
+    FLASH->CCR2 = FLASH_CCR_CLR_DBECCERR;
+
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i] = from[i];
+    }
+    __DSB();
+    __ISB();
+
+    const bool refused =
+        (SCB->CFSR & SCB_CFSR_BUSFAULTSR_Msk) != 0 || (FLASH->SR2 & FLASH_SR_DBECCERR) != 0;
+    SCB->CFSR = SCB_CFSR_BUSFAULTSR_Msk;
+    FLASH->CCR2 = FLASH_CCR_CLR_DBECCERR;
+    SCB->CCR = ccr;
+    __DSB();
+    __ISB();
+    __set_FAULTMASK(faultmask);
+    return !refused;
+}
+
+// True if every flash word of the settings' sector can be read. Takes 3 ms on the board (10 in
+// the debug build), with interrupts held off for one flash word at a time.
+bool settings_readable() noexcept {
+    FlashWord word{};
+    const std::uintptr_t start = settings_start();
+    for (std::size_t offset = 0; offset < settings_size(); offset += kFlashWordBytes) {
+        if (!read_flash_word(start + offset, word)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// True if every flash word of the settings' sector reads as erased flash does: all ones.
+bool settings_erased() noexcept {
+    FlashWord word{};
+    const std::uintptr_t start = settings_start();
+    for (std::size_t offset = 0; offset < settings_size(); offset += kFlashWordBytes) {
+        if (!read_flash_word(start + offset, word) || word != kErasedFlashWord) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The flash word that starts `offset` bytes into `bytes`, as it is to be written: low byte
+// first, and 0xFF, as erased flash reads, wherever `bytes` has run out.
+FlashWord flash_word_of(std::span<const std::uint8_t> bytes, std::size_t offset) noexcept {
+    FlashWord word = kErasedFlashWord;
+    for (std::size_t b = 0; b < kFlashWordBytes && offset + b < bytes.size(); ++b) {
+        const std::uint32_t shift = 8U * static_cast<std::uint32_t>(b % 4U);
+        word[b / 4U] &= ~(0xFFU << shift);
+        word[b / 4U] |= static_cast<std::uint32_t>(bytes[offset + b]) << shift;
+    }
+    return word;
 }
 
 } // namespace
@@ -100,6 +252,87 @@ bool exti_enable(Pin pin, bool rising, EdgeCallback callback, std::uint8_t prior
     NVIC_SetPriority(irq, priority);
     NVIC_EnableIRQ(irq);
     return true;
+}
+
+std::span<const std::uint8_t> settings_flash() noexcept {
+    if (!settings_readable()) {
+        return {}; // see the top of the file
+    }
+    return {__settings_start, settings_size()};
+}
+
+bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept {
+    if (!settings_are_a_bank2_sector() || bytes.size() > settings_size()) {
+        return false;
+    }
+    const std::uintptr_t start = settings_start();
+    const auto sector = static_cast<std::uint32_t>((start - FLASH_BANK2_BASE) / FLASH_SECTOR_SIZE);
+
+    // Bank 2's lock, and only bank 2's. The two keys go in with nothing between them: any other
+    // write to the bank's registers there, or a key given to a bank already unlocked, is a bus
+    // error and leaves the bank locked until the next reset (RM0433, 4.5.1).
+    if ((FLASH->CR2 & FLASH_CR_LOCK) != 0) {
+        const CriticalSection together;
+        FLASH->KEYR2 = kKey1;
+        FLASH->KEYR2 = kKey2;
+    }
+    if ((FLASH->CR2 & FLASH_CR_LOCK) != 0) {
+        return false;
+    }
+
+    // Wait for anything the flash is still doing, then clear the flags an earlier failed write
+    // (or a debugger) left behind: only this write's own errors may stop it, and two of them
+    // would block it.
+    bool ok = bank2_idle();
+    FLASH->CCR2 = kClearAllFlags;
+
+    // Erase the sector (RM0433, 4.3.10): say which, then start. The register is written whole,
+    // so that nothing else is set in it: not the bit that erases the whole bank, and not the
+    // one that writes a flash word that is only part filled. PSIZE is how many bits are written
+    // at once, here 32, as ST's own driver, Betaflight and ArduPilot all have it.
+    if (ok) {
+        FLASH->CR2 = FLASH_CR_SER | FLASH_CR_PSIZE_1 | (sector << FLASH_CR_SNB_Pos);
+        FLASH->CR2 |= FLASH_CR_START;
+        ok = bank2_done();
+        FLASH->CR2 &= ~(FLASH_CR_SER | FLASH_CR_SNB);
+    }
+
+    // Erased, by its own account. Now by ours: a flash word that isn't all ones must not be
+    // written, because writing one twice is what leaves bits and code that don't match.
+    ok = ok && settings_erased();
+
+    // Write it a flash word at a time (RM0433, 4.3.9): eight 32-bit writes to the eight
+    // addresses in a row, and the flash writes the word when it has the eighth.
+    if (ok) {
+        FLASH->CR2 |= FLASH_CR_PG;
+        for (std::size_t offset = 0; ok && offset < bytes.size(); offset += kFlashWordBytes) {
+            const FlashWord word = flash_word_of(bytes, offset);
+            auto* to = reinterpret_cast<volatile std::uint32_t*>(start + offset);
+            __ISB();
+            __DSB();
+            for (std::size_t i = 0; i < word.size(); ++i) {
+                to[i] = word[i];
+            }
+            __ISB();
+            __DSB();
+            ok = bank2_done();
+        }
+        FLASH->CR2 &= ~FLASH_CR_PG;
+    }
+    FLASH->CR2 |= FLASH_CR_LOCK;
+
+    // If the data cache is ever turned on, it may hold the sector as it was.
+    if ((SCB->CCR & SCB_CCR_DC_Msk) != 0) {
+        SCB_InvalidateDCache_by_Addr(const_cast<std::uint8_t*>(__settings_start),
+                                     static_cast<std::int32_t>(settings_size()));
+    }
+
+    // Read it all back: what was written, and that every other flash word reads as erased.
+    FlashWord found{};
+    for (std::size_t offset = 0; ok && offset < settings_size(); offset += kFlashWordBytes) {
+        ok = read_flash_word(start + offset, found) && found == flash_word_of(bytes, offset);
+    }
+    return ok;
 }
 
 void system_reset() noexcept {

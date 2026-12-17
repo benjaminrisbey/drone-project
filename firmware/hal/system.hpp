@@ -13,12 +13,14 @@ namespace hal {
 using EdgeCallback = void (*)();
 bool exti_enable(Pin pin, bool rising, EdgeCallback callback, std::uint8_t priority) noexcept;
 
-// The flash sector kept for the settings, as it reads now.
+// The flash sector kept for the settings, as it reads now. Empty if the chip can't read it: the
+// H7's flash refuses to hand over bits that don't match their error-correcting code, which a
+// save cut short by a power cut can leave. The next write mends that.
 [[nodiscard]] std::span<const std::uint8_t> settings_flash() noexcept;
 
-// Erases the settings' sector and writes `bytes` at its start. Takes one to two seconds, and the
-// CPU can't run code from flash meanwhile: only while the motors are stopped. Returns false if
-// the flash reported an error or `bytes` don't read back.
+// Erases the settings' sector and writes `bytes` at its start. Takes one to two seconds, and on
+// the F4 the CPU can't run code from flash meanwhile: only while the motors are stopped. Returns
+// false if the flash reported an error or `bytes` don't read back.
 bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept;
 
 [[noreturn]] void system_reset() noexcept;
