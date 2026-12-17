@@ -17,9 +17,12 @@ set(BOARD_HSE_VALUE 8000000U)
 set(BOARD_OPENOCD_CONFIG board/st_nucleo_f4.cfg)
 
 # The chip family's drivers (firmware/chip/<BOARD_CHIP>/), and this board's own sources: its clock
-# set-up and its motor outputs.
+# set-up, its motor outputs, and the battery it can't measure.
 set(BOARD_CHIP stm32f4)
-set(BOARD_SOURCES "${CMAKE_CURRENT_LIST_DIR}/board.cpp" "${CMAKE_CURRENT_LIST_DIR}/motors.cpp")
+set(BOARD_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/battery.cpp" "${CMAKE_CURRENT_LIST_DIR}/board.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/motors.cpp"
+)
 
 # The board's self-test program (the `flash-selftest` target): see the top of selftest.cpp.
 set(BOARD_SELFTEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/selftest.cpp")

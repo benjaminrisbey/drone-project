@@ -75,7 +75,9 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   asked for ten times a second: the state and why it won't arm, the radio link, the mode,
   whether the sensors are faulty, the attitude, the gyro, the rates aimed for, the motors, the
   battery, the radio's channels, the slowest step, the missed steps and how long it's been
-  running.
+  running. The battery reads 0 on a board that can't measure it, and about 2.6 V on the Lucid
+  with only the USB cable in
+  ([why](../firmware/5-lucid-h7.md#step-7-the-battery)).
 - **If the firmware crashed before this start, the page says so** as it connects: what went
   wrong, where in the program, and the command that names the line in the code
   ([Faults](../firmware/3-settings-link.md#faults)).

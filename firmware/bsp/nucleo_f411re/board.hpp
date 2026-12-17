@@ -66,9 +66,6 @@ inline constexpr std::array<hal::Pin, 4> kMotorPins{
 inline constexpr std::uint8_t kMotorPinsAf = 2;
 inline constexpr hal::MotorProtocol kMotorProtocol = hal::MotorProtocol::Dshot600;
 
-// The Nucleo can't measure a battery.
-inline constexpr bool kHasBattery = false;
-
 // Runs the chip at 100 MHz from the PLL, fed by the 8 MHz clock the ST-Link gives the HSE pin
 // (or the internal 16 MHz oscillator if that clock isn't there). Called first thing in main().
 void init() noexcept;

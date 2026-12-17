@@ -4,6 +4,7 @@
 
 add_executable(
   firmware_tests
+  test_battery.cpp
   test_fault_report.cpp
   test_live_data.cpp
   test_motor_test.cpp

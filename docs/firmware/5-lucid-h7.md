@@ -1,9 +1,10 @@
 # The Lucid H7: the plan
 
 The drone's flight controller is a TBS Lucid H7: an STM32H743, four times the Nucleo's speed,
-with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver and no
-battery, it answers the settings link over the board's own USB socket
-([step 9](#step-9-usb)). It has never armed or turned a motor there: it has no receiver yet
+with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver, it answers
+the settings link over the board's own USB socket
+([step 9](#step-9-usb)) and measures its battery's voltage
+([step 7](#step-7-the-battery)). It has never armed or turned a motor there: it has no receiver yet
 (step 4), and the bench checks (step 8) come first. Before it came a first program that blinks
 the LEDs
 ([step 1](#step-1-build-and-blink)) and a self-test that checks each driver
@@ -13,10 +14,12 @@ order to do the work in.
 What's there so far is its folder, `firmware/bsp/lucid_h7/`: the build settings
 (`board.cmake`), the linker script, OpenOCD's config, the pins (`board.hpp`), the clock set-up
 (`board.cpp`), the blink program (`blink.cpp`), the self-test (`selftest.cpp`), the page of
-memory it reports on (`report.cpp`) and the motor outputs (`motors.cpp`); and the chip's drivers in
+memory it reports on (`report.cpp`), the motor outputs (`motors.cpp`) and the battery's voltage
+(`battery.cpp`); and the chip's drivers in
 `firmware/chip/stm32h7/`: `fault.cpp`, `gpio.cpp`, `spi.cpp`, `system.cpp`, `time.cpp` and
-`uart.cpp`, the six every chip needs, and `usb.cpp`, for this board's settings link, which is
-its USB socket ([step 9](#step-9-usb)).
+`uart.cpp`, the six every chip needs, `usb.cpp`, for this board's settings link, which is
+its USB socket ([step 9](#step-9-usb)), and `adc.cpp`, for the converter that measures the
+battery ([step 7](#step-7-the-battery)).
 
 !!! warning "Mostly not tested on the board"
     Everything here comes from Betaflight's and ArduPilot's files for this board, checked against
@@ -26,7 +29,9 @@ its USB socket ([step 9](#step-9-usb)).
     chip's revision, USART6 inside the chip (not its pads), the fault handler, the way into and
     out of the chip's USB loader, both IMUs with their buses and chip-selects, the first IMU's
     data-ready pin, the four motor pins with their timers, saving to the settings' flash
-    sector, and the USB socket, as the serial port the settings link is on.
+    sector, the USB socket, as the serial port the settings link is on, and the converter that
+    measures the battery, against the chip's own reference voltage. And, by the flight
+    firmware with a 6S pack plugged in, the battery pin's scale, against a multimeter.
 
 ## What's different from the Nucleo
 
@@ -44,7 +49,7 @@ its USB socket ([step 9](#step-9-usb)).
 | Settings link | The ST-Link's serial port | The board's USB port, with the chip itself as the USB device ([step 9](#step-9-usb)) |
 | Self-test's report | Printed on that serial port | No serial port reaches the computer without soldering. Left in RAM, and read out through the chip's own USB loader |
 | Sending a program | The ST-Link, whatever the chip is doing | The chip's own USB loader, which the BOOT button starts, or the firmware when asked ([`scripts/flash-dfu.sh`](#sending-the-firmware)) |
-| Battery | None | Voltage and current, through the ADC |
+| Battery | None: its voltage is always 0 | Voltage, through one of the chip's converters ([step 7](#step-7-the-battery)). The current's pin is known, and not read yet |
 | Debugger | On the board | The Nucleo's ST-Link, wired to the SWD pads |
 
 ## The pins
@@ -60,8 +65,8 @@ its USB socket ([step 9](#step-9-usb)).
 | VTX | USART3: PD8 TX, PD9 RX | |
 | Motors 1, 2 | PB0, PB1 | TIM3 channels 3 and 4 |
 | Motors 3, 4 | PA0, PA1 | TIM5 channels 1 and 2 |
-| Battery voltage | PC0 | The battery's voltage divided by 11 |
-| Battery current | PC1 | 25 mV per amp |
+| Battery voltage | PC0 | The battery's voltage divided by 11. Input 10 of ADC3 |
+| Battery current | PC1 | 25 mV per amp. Input 11 of ADC3. The firmware doesn't read it yet |
 | USB | PA11, PA12 | |
 | Other chip-selects | PB12 (OSD), PD4, PE2 | Held high by their pull-ups, not driven: see below |
 | microSD | PC8 to PC12, PD2 | For flight logs, later |
@@ -100,13 +105,22 @@ Each step ends with something to see. Propellers off throughout.
    *Done when* the self-test's DShot and stop checks pass with no frame wrong, as on
    [the Nucleo](4-the-nucleo.md#what-the-self-test-found). **Done,** 17 December 2026: the six
    checks pass on the board, in the debug build and the release build
-   ([what they found](#step-5-the-motors)). Not yet with the ESC powered: that is step 8.
+   ([what they found](#step-5-the-motors)). Not yet with a motor turning: that is step 8. A
+   powered ESC has since beeped that it armed on the firmware's "stop"
+   ([in step 7](#step-7-the-battery)).
 6. **Settings in flash,** the rest of `system.cpp`. *Done when* a saved setting survives a
    power cut. **Done,** 17 December 2026: the self-test saves, reads back and mends a
    spoiled sector on the board, in the debug build and the release build, and a saved record
    came through a power cut unchanged ([what it found](#step-6-settings-in-flash)).
 7. **The battery,** a small ADC driver. *Done when* the settings page shows the pack's voltage
-   to within 0.1 V of a multimeter.
+   to within 0.1 V of a multimeter. **Done,** 17 December 2026: the converter passes the
+   self-test on the board, in the debug build and the release build, and with a 6S pack
+   plugged in the settings page read 23.85 V where the multimeter read 23.9 V on the pack
+   ([what it found](#step-7-the-battery)). The meter shows only tenths at that voltage, so
+   this is as close as it can say. **Not explained:** with the board already on USB when the
+   battery goes in, the ESC holds notes of its own start-up tune without end; with the
+   battery in first it starts as it should. Until that is understood, the battery goes in
+   before the USB cable.
 8. **The bench checks:** each motor's place and direction (the settings page's
    motor test spins one at a time), the IMU's signs, tilt by hand in angle mode.
 9. **USB** for the settings link. Planned last, as the biggest driver. **Moved up to follow
@@ -403,7 +417,8 @@ PWM: M1 1000.00, M2 1250.00, M3 1500.00, M4 2000.00 us; one every 2500 us  [PASS
   their clocks still off, which the chip ignores: a fault early in start-up can't fault again
   there.
 
-Not tested: a powered ESC, or a motor. Which motor is on which output, and which way each
+Not tested here: a powered ESC, or a motor. (A powered ESC has since armed on the firmware's
+"stop": [step 7](#step-7-the-battery).) Which motor is on which output, and which way each
 turns, is step 8.
 
 ## Step 6: settings in flash
@@ -511,6 +526,226 @@ Not tested:
   [step 9](#the-firmware-on-the-board), over the settings link.
 - **The data cache.** It is off. The driver empties it over the sector after a save if it is
   ever on, and that line has never run.
+
+## Step 7: the battery
+
+Propellers off. No battery for the self-test. A battery only for the comparison at the end,
+and in before the USB cable ([why](#with-a-battery)). Nothing to solder.
+
+The battery reaches the chip on pin PC0 through a divider on the board, which leaves an
+eleventh of its voltage: a 6S pack's 25.2 V is 2.3 V at the pin, inside the 3.3 V the chip can
+measure. The chip measures the pin with an analog-to-digital converter, and the firmware
+multiplies by 11 again. That 11 is Betaflight's and ArduPilot's figure for this board. A
+multimeter agrees with it at 2.56 V, and at a 6S pack's 23.9 V to 0.05 V.
+
+Three new files for it, and one for the Nucleo:
+
+- **`chip/stm32h7/adc.cpp`,** the converter's driver, behind `hal/adc.hpp`. A reading is
+  started and collected later, or waited for, which takes 33 us.
+- **`bsp/lucid_h7/battery.cpp`,** the board's battery, behind `hal/battery.hpp`: which pin,
+  what scale, and when to read. A reading every 10 ms, started on one pass of the main loop
+  and collected on a later one, so the loop never waits for the converter.
+- **`fw/battery.hpp`,** in the part of the firmware that also builds for the PC: the scale and
+  the smoothing (each reading moves the figure an eighth of the way), with unit tests.
+- **`bsp/nucleo_f411re/battery.cpp`:** the Nucleo can't measure a battery, so its voltage is
+  always 0, which the live data takes as "not measured".
+
+What the driver has to get right on this chip:
+
+- **Which converter.** The chip has three. ADC3 is the only one that can also read the chip's
+  own reference voltage and its temperature sensor, and PC0 reaches all three, so ADC3 does
+  everything. (Betaflight and ArduPilot read the pin with ADC1 and keep ADC3 for the inside
+  of the chip.)
+- **Its clock.** The bus's 200 MHz divided by 4, and on this chip's revision, V, halved once
+  more inside the converter: 25 MHz. A setting called BOOST has to match that speed. Both the
+  halving and BOOST differ on the older revision Y, which the driver refuses to run on, because
+  we have none to try. (Betaflight's comment on its own line for this says 50 MHz: it leaves
+  the halving out.)
+- **A reading is a share of the chip's supply,** not a voltage. Full scale is whatever the
+  board's 3.3 V regulator gives, and regulators differ by a per cent or two. So the driver
+  measures the supply too. The chip has a reference voltage inside it, about 1.2 V, which
+  doesn't move with the supply, and the factory's reading of it at exactly 3.3 V is stored in
+  the chip. Read the reference now, compare, and the supply follows. The firmware does that as
+  it starts and once a second after.
+- **It calibrates itself at every start,** which takes 7 ms: its offset, and how evenly its
+  steps are spaced (its linearity).
+- **Its control register has bits that are commands.** They read as 1 while what they started
+  is going on, so setting another bit the usual way (`|=`) would give the command again. Every
+  write leaves them 0 but the one meant, as ST's own driver does.
+- **One bit of its configuration is left as a reset leaves it.** The faults ST lists for this
+  converter (ES0392, 2.9) are all about a second kind of conversion, which that bit keeps
+  switched off, and nothing here uses.
+
+If the converter doesn't start, or the supply it measures isn't between 3.0 and 3.6 V, or a
+reading never comes, the firmware reports 0 mV, "not measured", for the rest of that run: no
+voltage, not a wrong one.
+
+The self-test has one line for it, `battery`, which runs before the motor lines:
+
+| Checks | How |
+|---|---|
+| The converter starts, 50 times over | Each start is a reset and a new calibration. One that fails now and then would be easy to miss |
+| It measures right | Against the two things inside the chip whose right answers are known. The supply must come out within 5 % of 3.3 V, with the reference's 64 readings within 1 % of each other, and the chip between 5 and 90 °C |
+| The firmware's own reading agrees | `battery.cpp` is started and polled for 0.3 s, as the main loop polls it, and must land within 0.1 V of the figure worked out from the raw readings |
+| No battery is plugged in | The pin must read under 5.5 V of battery |
+
+**The self-test now keeps its own rule.** It has always been run with no battery. If the
+`battery` line finds one, the six motor lines after it send nothing to the motor pins, say
+`not run: a battery is connected`, and fail.
+
+What the runs found, 17 December 2026 (the release build):
+
+```text
+battery: converter at 25000000 Hz; started 50 times, 0 failed, the slowest 6873 us; calibration 977; a reading takes 33 us; reference reads 24127 (24118 .. 24136), so the supply is 3306 mV; chip at 33.52 C; voltage pin 233 mV (233 .. 234), a battery of 2563 mV; current pin 0 mV; the firmware reads 2563 mV  [PASS]
+17 passed, 0 failed.
+```
+
+- **All 17 pass,** in two runs of the debug build and four of the release build. The
+  self-test has 17 checks now, and 19 with `--try-saving`.
+- **The supply is 3.305 to 3.306 V.** The reference read 24 114 to 24 145 of 65 535 over
+  every run.
+- **The chip is at 33 to 34 °C,** which is believable for one that has just started in a room.
+  The factory's hot reading was taken at 130 °C on this revision and 110 °C on the older one;
+  ArduPilot's code uses 110 for both.
+- **A start takes 6.9 ms and a reading 33 us** (34 to 35 in the debug build). ST's data sheet
+  gives 165 010 of the converter's clock periods for the calibration, 6.6 ms, and a reading is
+  819 periods, 32.8 us.
+- **No start failed, of 650.** One line of the driver is a precaution borrowed from
+  Betaflight, whose code says, with a question mark, that ADC3 sometimes fails to calibrate
+  without it. It moves the converters' other clock input, which this driver doesn't convert
+  with, from a PLL the board never starts to an oscillator that is running. With the line,
+  400 starts; without it, 150; none failed either way. (The other 100 are the next line's.)
+  It stays because it costs nothing, not because the board showed a need.
+- **The linearity half of the calibration changes nothing we can see.** Tried without it,
+  twice: a start takes 0.3 ms in place of 6.9, and the reference, the supply and the battery's
+  pin read the same. ST's note on this converter (AN5354) would rather the factory's linearity
+  values were loaded from the chip than measured at our clock speed; Betaflight and ArduPilot
+  do neither. The driver keeps measuring them. Only two voltages were compared, 0.23 V and
+  1.2 V, and a pack puts 1 to 2.3 V on the pin.
+- **The battery's pin reads 0.233 V with no battery,** which is 2.56 V of battery, and steady:
+  233 to 234 mV in every run. The board is powered from the USB socket then, so that is where
+  it comes from: most likely the socket's 5 V reaching the battery's wires backwards through
+  one of the board's regulators. Nobody has traced it. A multimeter on those wires reads the
+  same, further down this section.
+  The first run failed this line for it, when "no battery" meant under 1 V. It now means
+  under 5.5 V: more than a USB socket can put there, and less than a two-cell pack has unless
+  it is ruined.
+- **The current pin reads 0 mV.** The ESC makes that signal, and has no power.
+- **The motor lines' refusal works on the board.** Tried once, with the limit lowered to 2 V
+  on purpose: `battery` failed, each of the six motor lines said `not run: a battery is
+  connected`, and the rest of the report came back as usual, 10 passed and 7 failed.
+
+Then the firmware, over the settings link (the release build, no battery):
+
+```text
+LIVE > t=56115 ms, disarmed, won't arm: no radio link, flags: angle mode  [0.3 ms]
+  attitude [1.2, 0.0, -0.1] deg, gyro [0.1, 0.0, 0.0] deg/s, targets [0.0, 0.0, 0.0]
+  motors [0.0, 0.0, 0.0, 0.0] %, battery 2555 mV, slowest step 56 us, missed 0, channels []
+```
+
+- **It reports the same 2.56 V:** 2544 to 2563 mV over 30 samples. So with no battery plugged
+  in, the settings page shows about 2.6 V, not 0, and its last digit moves: 2.54 to 2.56.
+- **A multimeter agrees, at that one voltage.** With only the USB cable in, an XL830L on its
+  20 V range read 2.56 to 2.57 V across the battery's plug, while the settings page showed
+  2.54 to 2.56 V. The page's figure moved the same with the probes on and off. So the two
+  are within 0.03 V. The meter's last digit is 0.4 % of this reading, so this can't show an
+  error in the 11 smaller than about 1 %, and 1 % of a 6S pack is 0.25 V. It doesn't stand
+  in for the battery.
+- **No step missed in 40 s,** in each of four runs.
+- **A save doesn't upset it.** The loop stands still for the second a save takes; the voltage
+  was reported again straight after one.
+- **Each way it can fail ends in 0 mV, and in nothing worse.** Three builds made wrong on
+  purpose: one never switches the converter's regulator on, one works the supply out as
+  2.5 V, and one switches the converter off five seconds after start. The first two reported
+  0 mV from the start. The third reported 2.56 V until 5.0 s and 0 mV from 5.5 s on. In all
+  three the firmware ran on, disarmed, with no step missed.
+- **The slowest step moves from build to build, and the battery isn't why.**
+  [Step 9](#the-firmware-on-the-board)'s build showed 52 us. This step's first build showed
+  62 to 64; with the battery's poll taken out of the loop, 56; with the poll moved to once a
+  step, 62; and the final build, which has the poll and differs from the first only in a few
+  lines that run once at start-up, 56. The battery isn't read inside a step, and no build
+  changed a step's own code. The CPU's caches are off, and without them a program's speed
+  depends on where each build happens to put its code in flash, which is the likely cause and
+  hasn't been shown. A step has 1000 us.
+
+### With a battery
+
+Six plug-ins of a 6S pack on 17 December 2026, with the flight firmware and the propellers
+off. The last is the one this step is done by:
+
+- **A battery.** One was first plugged in on 17 December 2026: a 6S pack that read
+  23.9 V on the multimeter, through a smoke stopper, with the flight firmware running and the
+  propellers off. The quad gave one loud, unbroken tone at once. The motors weren't seen to
+  twitch, the smoke stopper showed nothing, and the battery was pulled within seconds. The
+  board stayed on USB throughout without restarting. What made the tone wasn't known
+  then. It wasn't the beep commands: disarmed, the firmware sends the ESC "stop". By the code the
+  beeper's pin is held low from start-up, which Betaflight's and ArduPilot's files both give
+  as silent, but no check has ever looked at that pin on the board, and whether a beeper has
+  power on USB alone isn't known either. The quad has no beeper that a photograph of it
+  shows, and the smoke stopper is a bare 1 A resettable fuse with no light or sounder.
+- **The battery again, with the voltage logged** 50 times a second over the settings link,
+  for 6.6 s through the same fuse. The firmware's figure climbed to 23.82 V within 0.8 s and
+  stayed between 23.81 and 23.83 V, but for one dip to 23.59 V from 1.5 to 2.0 s after the
+  plug went in. After that it didn't move by more than 16 mV. The board didn't restart and
+  missed no step. So the fuse never tripped and nothing drew a heavy current. The multimeter
+  had read 23.9 V on the pack alone, 0.08 V more; the fuse's own resistance is some of that,
+  and the meter shows tenths there and is good to about 0.3 V. This time the motors were seen
+  to twitch and heard to beep, and a steady sound went on besides. An ESC beeps its motors
+  once when it starts and again when it arms, a second after it first reads "stop"; the
+  voltage can't say which of the two the dip was.
+- **A third time, for 73.5 s, with the sound recorded.** The voltage began at 23.82 V and
+  drifted down to 23.73 V, with no dip like the second time's; the board didn't restart and
+  missed no step. A 5.5 s video's sound holds two unbroken tones and their harmonics, at
+  585.4 Hz and 925.7 Hz, each steady to within about 2 dB when its level is taken every 2 ms.
+  So it is a tone, not a beeping. The ESC's firmware, AM32, makes a beep by slowing its
+  24 kHz motor PWM by a whole number (`Src/sounds.c` in its public source), and its start-up
+  tune is three notes of 0.2 s: 24000/56, 24000/41 and 24000/26, which are 429, 585.4 and
+  923 Hz. The first tone's twelfth harmonic measures 7024.38 Hz, where twelve times 24000/41
+  is 7024.39; the second is 0.3 % above the top note. So the ESC makes the sound: a held
+  note of its start-up tune from each of its chips that is sounding. An ESC beeps by pulsing
+  current through its motor's windings, which is the likely path here too, but nobody has
+  felt a motor for it, and by ear the sound seems to come from the stack in the middle.
+  Nothing was plugged into the battery's balance lead, so it isn't a battery alarm.
+- **What that points at, and hasn't been shown:** some of the ESC's four chips stopped
+  part-way through their tune. In AM32's source the tune plays with interrupts off and before
+  the watchdog is started, so a chip that stops there is never restarted, and its motor's PWM
+  keeps the note it was on. Why one would stop isn't known. All three plug-ins were made
+  with the board already on USB, which puts 2.56 V on the battery's rail: perhaps enough to
+  half-run the ESC's chips before the battery arrives. Its owner recalls no such tone with
+  Betaflight on the board. A beep is weak by design (AM32 caps its duty at 33 parts in
+  2000), and over the 73 s the voltage sagged by under 0.1 V through the 1 A fuse.
+- **A fourth time, from nothing:** the battery and the USB cable both out for ten seconds,
+  then the battery alone, through the fuse, filmed. The sound is the start-up tune's three
+  notes in order (429, 585 and 923 Hz, from 4.3 to 5.2 s into the video, the first of them
+  twice), then 1.0 s later three more (296, 338 and 585 Hz, from 6.2 to 6.6 s), then nothing
+  for the 7.8 s the recording goes on. At the held tones' pitches the level is back in the
+  noise. The second three are AM32's arming beep (`playInputTune`), which its source plays
+  once it has read a throttle of zero for a second. So the ESC took the firmware's "stop"
+  frames and armed: the first sign from a powered ESC that it reads the firmware's DShot.
+  There is no voltage log: the board wasn't on USB.
+- **So the held tone goes with the order of plugging in.** Three plug-ins with the board
+  already on USB gave it; the one start from nothing didn't. That is one trial, and the
+  reason isn't shown. Until it is, the battery goes in first and the USB cable after, and if
+  the battery comes out, the USB cable comes out too before the battery goes back.
+- **A fifth time, with the settings page:** the battery and the USB cable both in, through
+  the fuse, and no held tone. The page showed 23.77 V. The multimeter, on the pack once it
+  was unplugged, showed 23.9 V. That is 0.13 V apart, just outside the 0.1 V this step asks
+  for, with two things in it that this run can't tell apart: the fuse's drop, and the meter,
+  which shows only tenths on that range and is good to about 0.3 V. The page also read about
+  0.01 V under the same meter at 2.56 V, which is 0.4 %; 0.13 V in 23.9 V is 0.5 %.
+- **A sixth time, with no fuse:** the battery first and then the USB cable, and no held
+  tone. The page showed 23.85 V. The multimeter, on the pack once it was unplugged, showed
+  23.9 V. That is 0.05 V apart, inside the 0.1 V this step is done by. Against the fifth
+  time's 23.77 V, the fuse had been taking about 0.08 V. The meter shows only tenths on that
+  range and is good to about 0.3 V: so the page agrees with this meter, and neither is shown
+  right to 0.05 V.
+
+Not done yet:
+
+- **Why a battery plugged in with the board on USB freezes the ESC** under this firmware,
+  when its owner recalls none of it under Betaflight, where USB first is the usual order.
+- **The current.** The self-test reads PC1; the firmware doesn't, and the live data has no
+  field for it.
 
 ## Step 9: USB
 
@@ -707,6 +942,8 @@ to us, and firmware given to anyone else needs a pair of its own.
   line, which reads `DBGMCU_IDCODE`: `0x2003` in the top half, revision V, the newer one
   (`0x1003` is the older, Y). We run at 400 MHz, which both allow.
 - **The 9 V switch's sense:** that PC13 high really is "on".
+- **The battery's scale,** 11: the settings page's voltage against a multimeter's, with a
+  battery plugged in ([step 7](#step-7-the-battery)). The two agree at 2.56 V, with none.
 - **The current sensor's scale,** against a known load.
 - ~~**The fault record after a power cut.**~~ The H7's RAM has error correction, and start-up
   reads the record, and the other marks kept in `.noinit`, before anything has written to them.

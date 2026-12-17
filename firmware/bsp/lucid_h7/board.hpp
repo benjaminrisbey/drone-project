@@ -22,6 +22,7 @@
 #pragma once
 
 #include "devices/icm42688.hpp"
+#include "hal/adc.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
 #include "hal/spi.hpp"
@@ -118,11 +119,14 @@ inline constexpr std::array<hal::Pin, 4> kMotorPins{
 inline constexpr std::uint8_t kMotorPinsAf = 2;
 inline constexpr hal::MotorProtocol kMotorProtocol = hal::MotorProtocol::Dshot600;
 
-// The battery, through the ADC. The scales are the board's defaults, not yet measured.
-inline constexpr bool kHasBattery = true;
+// The battery, through the chip's converter (hal/adc.hpp), each pin with the number the chip
+// gives it as an input of ADC3. The scales are the board's defaults. The voltage's agrees with a
+// multimeter at 2.56 V and at a 6S pack's 23.9 V; the current's hasn't been measured.
 inline constexpr hal::Pin kBatteryVoltage{hal::Port::C, 0};
+inline constexpr hal::AdcInput kBatteryVoltageInput{.channel = 10};
 inline constexpr float kBatteryVoltageScale = 11.0F; // battery volts per volt at the pin
 inline constexpr hal::Pin kBatteryCurrent{hal::Port::C, 1};
+inline constexpr hal::AdcInput kBatteryCurrentInput{.channel = 11};
 inline constexpr float kBatteryAmpsPerVolt = 40.0F;
 
 // The CPU's clock once init() has done all it set out to.
