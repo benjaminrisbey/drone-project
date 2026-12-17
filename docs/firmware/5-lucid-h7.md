@@ -1,11 +1,12 @@
 # The Lucid H7: the plan
 
-The drone's flight controller is a TBS Lucid H7: an STM32H743 at 400 MHz, with two IMUs. Our firmware runs on it, on the bench: disarmed, with no receiver, it answers
-the settings link over the board's own USB socket
-([step 9](#step-9-usb)) and measures its battery's voltage
-([step 7](#step-7-the-battery)). It has never armed there: it has no receiver yet (step 4).
-Its motors have turned only in the settings page's motor test, with the propellers off, in the
-bench checks (step 8), which aren't finished. Before it came a first program that blinks
+The drone's flight controller is a TBS Lucid H7: an STM32H743 at 400 MHz, with two IMUs. Our
+firmware runs on it, on the bench: it answers the settings link over the board's own USB socket
+([step 9](#step-9-usb)), measures its battery's voltage
+([step 7](#step-7-the-battery)) and reads the receiver ([step 4](#step-4-the-receiver)). It
+has armed there with the propellers off, and its motors turn at the idle
+([how that went](#armed-with-no-propellers)). It has never flown, and the bench checks
+(step 8) aren't finished. Before it came a first program that blinks
 the LEDs
 ([step 1](#step-1-build-and-blink)) and a self-test that checks each driver
 ([step 2](#step-2-the-self-test-over-usb)). This page is what we know about the board and the
