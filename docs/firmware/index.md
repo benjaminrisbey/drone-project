@@ -129,7 +129,9 @@ When something new first works on the bench, change this table.
 - **The motor test spins motors while disarmed.** The settings page's
   [motor test](3-settings-link.md#the-motor-test) sends values straight to the motors, at most
   15 % and for half a second a request. It needs neither the IMU nor the radio, so it works on a
-  bare board.
+  bare board. Disarmed, the gyro goes on being calibrated, and motors turning steadily can
+  pass for stillness: the bias may follow whatever they do to the frame, and is put right in
+  the second after they stop.
 
 ## When the program crashes
 

@@ -31,7 +31,7 @@ flowchart TD
 | Stage | What it does | Header |
 |---|---|---|
 | Stick shaping | Before the step, the caller limits roll, pitch and yaw, takes out a small dead zone at the centre and softens the middle (expo) | `rc.hpp` |
-| Gyro calibration | Averages the gyro for a second at start-up, sitting still, and takes that bias off every reading | `attitude.hpp` |
+| Gyro calibration | Averages the gyro over a second of sitting still at start-up, and takes that bias off every reading. Still means no knock, and the second's two halves agreeing. While the quad is disarmed, each later still second replaces the bias | `attitude.hpp` |
 | Gyro filter | A 60 Hz low-pass filter that takes motor vibration out of the gyro | `filter.hpp` |
 | Attitude estimate | Works out which way is up by blending the gyro (quick, but drifts) with the accelerometer (noisy, but knows where down is) | `attitude.hpp` |
 | Angle loop | Angle mode only: the sticks set a tilt, and the tilt error sets how fast to rotate | `angle.hpp` |

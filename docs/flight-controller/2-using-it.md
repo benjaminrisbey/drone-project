@@ -37,7 +37,7 @@ can run inside the firmware's control loop.
 | `throttle_raised` | The throttle has been raised since arming, so the loops are correcting |
 | `failsafe_s` | Seconds in failsafe so far |
 | `mode` | The mode flown: failsafe always flies angle mode |
-| `calibrated`, `gyro_bias_dps` | Whether the start-up calibration is done, and the bias it measured |
+| `calibrated`, `gyro_bias_dps` | Whether the start-up calibration is done, and the bias it last measured: while disarmed, each still second measures it again |
 | `imu_fault` | The last sample had a NaN or an infinity in it, so the motors got 0 |
 | `gyro_dps` | The gyro after calibration and the filter: what the rate loop sees |
 | `attitude` | The attitude estimate |
@@ -49,8 +49,9 @@ can run inside the firmware's control loop.
 
 1. **Call `update()` every step,** with the real time since the last one. The gyro filter is set
    up for the step in `Config::loop_dt`, 1 ms.
-2. **Keep the quad still for the first second.** The gyro calibrates then, and nothing arms
-   until it has.
+2. **Keep the quad still at power-up.** The gyro calibrates once it has been still for a
+   second, and nothing arms until it has. Disarmed, it calibrates again each second it sits
+   still, so give it a second of stillness before arming too.
 3. **Shape roll, pitch and yaw first** with `fc::stick_to_command()` from `rc.hpp`. The
    simulator and the firmware use a deadband of 0.03 and an expo of 0.7. Throttle isn't
    shaped, but keep it within 0 to 1: the controller doesn't check.

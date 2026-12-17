@@ -17,7 +17,8 @@ stateDiagram-v2
 To arm, switch ARM on while all of these are true:
 
 - the radio link is up;
-- the gyro has calibrated, which takes the first second after power-up, sitting still;
+- the gyro has calibrated, which takes a second of sitting still after power-up (carried, or
+  with a hand still on the plug, it waits);
 - the throttle is below 5 %.
 
 The switch has to be turned on *while* they're true. An ARM switch that was already on at

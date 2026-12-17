@@ -17,31 +17,52 @@
 namespace fc {
 
 struct CalibrationConfig {
-    std::uint32_t samples{1000};      // 1 s at 1 kHz
-    float motion_threshold_dps{8.0F}; // a reading this far from the average means it was moved
+    std::uint32_t samples{1000};      // 1 s at 1 kHz, as two halves (an odd count is rounded up)
+    float motion_threshold_dps{8.0F}; // a reading this far from the average means it was knocked
+    float steady_dps{0.1F};           // the two halves' averages must agree this closely
 };
 
-// Averages the gyro while the quad sits still to find its bias. If it is moved before enough
-// samples are in (any axis further than motion_threshold_dps from the average so far), it starts
-// again from that sample.
+// Averages the gyro while the quad sits still to find its bias. The readings are taken as two
+// halves, one after the other, and the quad counts as still when both of these hold:
+//   - no reading is further than motion_threshold_dps, on any axis, from the average so far. One
+//     that is was a knock, and everything starts again from that reading;
+//   - the two halves' averages agree within steady_dps on every axis. A slow push passes the
+//     first test and fails this one: a hand still on the battery plug turns the quad a degree in
+//     that second, and averaging it in leaves the gyro a degree a second out until the next
+//     power-up. The earlier half is then dropped, and the later one waits for the next.
+// So a quad that is put down while it powers up is calibrated once it has been still for
+// `samples` readings, and one that is being carried isn't calibrated at all.
+//
+// It goes on for as long as it is fed: every later pair of halves that passes replaces the bias.
+// The first pair to pass may be the gentle end of a push, or have the ESC's start-up tones in it,
+// and be a tenth of a degree a second out; the next still second puts that right. The gyro's
+// bias also moves as the board warms, by a tenth of a degree a second in five minutes on ours.
 class GyroCalibrator {
 public:
     GyroCalibrator() noexcept;
     explicit GyroCalibrator(const CalibrationConfig& cfg) noexcept;
 
-    // Feeds one raw gyro reading. Does nothing once calibration is done.
+    // Feeds one raw gyro reading, taken with the motors off.
     void add(Vec3 gyro_dps) noexcept;
 
-    // Throws the samples away and starts again.
+    // Throws away the readings that haven't made a bias yet, and keeps the bias: for when the
+    // readings stop for a while, as they do while the quad is armed.
+    void drop_readings() noexcept;
+
+    // Throws the readings and the bias away and starts again.
     void restart() noexcept;
 
+    // A bias has been measured.
     [[nodiscard]] bool done() const noexcept;
-    // The measured bias, degrees per second (zero until done).
+    // The bias last measured, degrees per second (zero until done).
     [[nodiscard]] Vec3 bias_dps() const noexcept;
 
 private:
     CalibrationConfig cfg_;
-    Vec3 sum_dps_{};
+    std::uint32_t half_;     // readings in each half
+    Vec3 earlier_sum_dps_{}; // the half before this one, once there is one
+    bool have_earlier_{};
+    Vec3 sum_dps_{}; // the half being filled
     std::uint32_t count_{};
     Vec3 bias_dps_{};
     bool done_{};

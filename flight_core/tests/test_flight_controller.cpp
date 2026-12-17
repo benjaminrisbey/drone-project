@@ -143,6 +143,109 @@ TEST_CASE("flight controller: calibrates the gyro while still, then takes its bi
     CHECK_THAT(ctrl.state().gyro_dps.z, WithinAbs(0.0, 1e-4));
 }
 
+TEST_CASE("flight controller: pushed slowly as it powers up, it calibrates once it is still, "
+          "and yaw doesn't creep",
+          "[flight_controller]") {
+    // Found on the bench: the battery plug pushed in by hand turned the quad a degree in the
+    // second the gyro was being calibrated. That went into the average, the gyro read a degree
+    // a second out from then on, and yaw crept by as much.
+    const fc::Vec3 bias{.x = 0.6F, .y = -0.4F, .z = 0.25F};
+    fc::FlightController ctrl;
+    const auto sit = [&](float yaw_rate_dps, std::uint32_t steps) {
+        fc::ImuSample imu = still();
+        imu.gyro_dps = bias + fc::Vec3{.x = 0.0F, .y = 0.0F, .z = yaw_rate_dps};
+        run(ctrl, imu, sticks(false), steps);
+    };
+    sit(1.8F, kCalibrationSamples / 2);
+    sit(0.6F, kCalibrationSamples / 2);
+    CHECK_FALSE(ctrl.state().calibrated);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::NotCalibrated);
+    sit(0.0F, kCalibrationSamples); // let go
+    REQUIRE(ctrl.state().calibrated);
+    CHECK_THAT(ctrl.state().gyro_bias_dps.x, WithinAbs(0.6, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.y, WithinAbs(-0.4, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.25, 1e-5));
+
+    const float yaw_deg = fc::rad_to_deg(fc::to_euler(ctrl.state().attitude).yaw_rad);
+    sit(0.0F, 10000); // ten seconds on the bench
+    CHECK_THAT(ctrl.state().gyro_dps.z, WithinAbs(0.0, 1e-4));
+    CHECK_THAT(fc::rad_to_deg(fc::to_euler(ctrl.state().attitude).yaw_rad),
+               WithinAbs(yaw_deg, 0.001));
+}
+
+TEST_CASE("flight controller: disarmed, a quad sitting still goes on calibrating",
+          "[flight_controller]") {
+    // Found on the bench too: after the battery plug, the first second to pass as still left the
+    // gyro 0.1 deg/s out. It had the gentle end of the push in it, or the ESC's start-up tones.
+    // And the gyro's own bias moved by as much in the next five minutes, as the board warmed.
+    const fc::Vec3 bias{.x = 0.6F, .y = -0.4F, .z = 0.25F};
+    fc::FlightController ctrl;
+    const auto sit = [&](float yaw_rate_dps, std::uint32_t steps) {
+        fc::ImuSample imu = still();
+        imu.gyro_dps = bias + fc::Vec3{.x = 0.0F, .y = 0.0F, .z = yaw_rate_dps};
+        run(ctrl, imu, sticks(false), steps);
+    };
+    sit(0.08F, kCalibrationSamples / 2);
+    sit(0.0F, kCalibrationSamples / 2);
+    REQUIRE(ctrl.state().calibrated);
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.29, 1e-5)); // 0.04 deg/s out
+    sit(0.0F, kCalibrationSamples / 2);
+    CHECK(ctrl.state().calibrated);
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.25, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.x, WithinAbs(0.6, 1e-5));
+    CHECK_THAT(ctrl.state().gyro_bias_dps.y, WithinAbs(-0.4, 1e-5));
+}
+
+TEST_CASE("flight controller: armed or in failsafe, the gyro's bias is kept as it is",
+          "[flight_controller]") {
+    // A slow, steady turn is exactly what a bias looks like. In the air it is a turn.
+    fc::ImuSample turning = still();
+    turning.gyro_dps = {.x = 0.0F, .y = 0.0F, .z = 3.0F};
+    fc::Config cfg;
+    cfg.arming.failsafe_hold_s = 5.0F; // longer than the calibration takes
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    const fc::Vec3 bias = ctrl.state().gyro_bias_dps;
+
+    SECTION("armed") {
+        run(ctrl, turning, sticks(true), 3 * kCalibrationSamples);
+        REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    }
+    SECTION("in failsafe") {
+        fc::RcInput lost = sticks(true);
+        lost.link_ok = false;
+        run(ctrl, turning, lost, 3 * kCalibrationSamples);
+        REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    }
+    CHECK(ctrl.state().gyro_bias_dps.z == bias.z);
+    CHECK_THAT(ctrl.state().gyro_dps.z, WithinAbs(3.0, 1e-3));
+}
+
+TEST_CASE("flight controller: disarmed again, it calibrates only from readings taken since",
+          "[flight_controller]") {
+    fc::FlightController ctrl;
+    run(ctrl, still(), sticks(false), kCalibrationSamples);
+    REQUIRE(ctrl.state().calibrated);
+    // The board has warmed, and at rest the gyro reads 0.3 deg/s. The quad is armed one reading
+    // short of a still second of that.
+    fc::ImuSample warm = still();
+    warm.gyro_dps = {.x = 0.0F, .y = 0.0F, .z = 0.3F};
+    run(ctrl, warm, sticks(false), kCalibrationSamples - 2);
+    ctrl.update(warm, sticks(true), kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    CHECK(ctrl.state().gyro_bias_dps.z == 0.0F);
+    run(ctrl, warm, sticks(true), 10);
+
+    // Disarmed: the first reading taken since is on the second step. It mustn't complete that
+    // second, because the flight came between.
+    run(ctrl, warm, sticks(false), 2);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Disarmed);
+    CHECK(ctrl.state().gyro_bias_dps.z == 0.0F);
+    run(ctrl, warm, sticks(false), kCalibrationSamples - 2);
+    CHECK(ctrl.state().gyro_bias_dps.z == 0.0F);
+    ctrl.update(warm, sticks(false), kDt); // a whole still second since
+    CHECK_THAT(ctrl.state().gyro_bias_dps.z, WithinAbs(0.3, 1e-5));
+}
+
 TEST_CASE("flight controller: the calibration's length comes from the config",
           "[flight_controller]") {
     fc::Config cfg;

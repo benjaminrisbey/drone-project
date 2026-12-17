@@ -10,32 +10,55 @@ namespace fc {
 
 GyroCalibrator::GyroCalibrator() noexcept : GyroCalibrator(CalibrationConfig{}) {}
 
-GyroCalibrator::GyroCalibrator(const CalibrationConfig& cfg) noexcept : cfg_(cfg) {}
+namespace {
+
+// Every axis of v is within limit of zero.
+bool within(Vec3 v, float limit) noexcept {
+    return std::fabs(v.x) <= limit && std::fabs(v.y) <= limit && std::fabs(v.z) <= limit;
+}
+
+} // namespace
+
+GyroCalibrator::GyroCalibrator(const CalibrationConfig& cfg) noexcept
+    : cfg_(cfg), half_(std::max<std::uint32_t>((cfg.samples / 2U) + (cfg.samples % 2U), 1U)) {}
 
 void GyroCalibrator::add(Vec3 gyro_dps) noexcept {
-    if (done_) {
-        return;
-    }
-    if (count_ > 0) {
-        const Vec3 off = gyro_dps - (sum_dps_ / static_cast<float>(count_));
-        const float limit = cfg_.motion_threshold_dps;
-        if (std::fabs(off.x) > limit || std::fabs(off.y) > limit || std::fabs(off.z) > limit) {
-            restart(); // moved: this sample starts the next attempt
+    // A knock: a reading far from the average of everything kept so far.
+    const std::uint32_t kept = (have_earlier_ ? half_ : 0U) + count_;
+    if (kept > 0) {
+        const Vec3 average = (earlier_sum_dps_ + sum_dps_) / static_cast<float>(kept);
+        if (!within(gyro_dps - average, cfg_.motion_threshold_dps)) {
+            drop_readings(); // this reading starts the next attempt
         }
     }
     sum_dps_ += gyro_dps;
     ++count_;
-    if (count_ >= cfg_.samples) {
-        bias_dps_ = sum_dps_ / static_cast<float>(count_);
+    if (count_ < half_) {
+        return;
+    }
+    // A half is in. Still means its average is the one before's.
+    const auto readings = static_cast<float>(half_);
+    if (have_earlier_ && within((sum_dps_ - earlier_sum_dps_) / readings, cfg_.steady_dps)) {
+        bias_dps_ = (earlier_sum_dps_ + sum_dps_) / (2.0F * readings);
         done_ = true;
     }
+    earlier_sum_dps_ = sum_dps_;
+    have_earlier_ = true;
+    sum_dps_ = {};
+    count_ = 0;
 }
 
 void GyroCalibrator::restart() noexcept {
-    sum_dps_ = {};
-    count_ = 0;
+    drop_readings();
     bias_dps_ = {};
     done_ = false;
+}
+
+void GyroCalibrator::drop_readings() noexcept {
+    earlier_sum_dps_ = {};
+    have_earlier_ = false;
+    sum_dps_ = {};
+    count_ = 0;
 }
 
 bool GyroCalibrator::done() const noexcept {

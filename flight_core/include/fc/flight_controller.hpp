@@ -1,7 +1,8 @@
 // The flight controller: all the flight control in one object, which the simulator and the
 // firmware both run. Each step takes an IMU sample and the sticks and returns the four motor
 // commands. Inside, in this order:
-//   - the gyro is calibrated at start-up (attitude.hpp), then low-pass filtered (filter.hpp);
+//   - the gyro is calibrated at start-up, and again whenever the quad sits still and disarmed
+//     (attitude.hpp), then low-pass filtered (filter.hpp);
 //   - arming decides whether the motors may run, failsafe what to fly without the radio
 //     (arming.hpp);
 //   - armed, the motors only turn at the idle until the throttle is first raised past

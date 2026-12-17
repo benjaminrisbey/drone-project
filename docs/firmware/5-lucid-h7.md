@@ -816,13 +816,43 @@ the attitude:
   the two figures in that row are one measurement. Its sign follows from the other two, since
   the map is a turn and not a mirror image. Asked for a clockwise turn, seen from above, the
   drone read positive.
-- **At rest the gyro doesn't read zero:** -0.29, +0.17 and -0.05 deg/s, averaged over the
-  255 s before, in which the drone wasn't touched (three to seven minutes after it was
-  plugged in). Roll and pitch didn't move for that, because the accelerometer holds them. Yaw
-  has nothing to hold it, and drifted 3.0 deg a minute. Not explained. The start-up
-  calibration averages the gyro over one second and starts again only for a reading 8 deg/s
-  from its average, so a hand still on the drone as the cable went in would pass; or the
-  chip's offset may move as it warms.
+- **At rest the gyro didn't read zero, so yaw crept:** -0.29, +0.17 and -0.05 deg/s, averaged
+  over the 255 s before, in which the drone wasn't touched (three to seven minutes after it
+  was plugged in). Roll and pitch didn't move for that, because the accelerometer holds them.
+  Yaw has nothing to hold it, and crept 3.0 deg a minute. How far out the gyro was went with
+  how the board had been powered up: restarted by a flash with nobody touching it, 0.0, -0.1
+  and 0.0 deg/s; after the USB cable was pushed in, +0.30, +0.24 and +0.31, and another time
+  +0.02, -0.07 and +0.38, with yaw creeping 22 deg a minute; after the battery was, -0.20,
+  -0.24 and -1.21, and yaw crept 30 deg in 25 s.
+- **The start-up calibration had taken a second with a hand still on the plug.** It averaged
+  the gyro for a second and started again only for a reading 8 deg/s from its average, so it
+  took the first second in which the drone wasn't being knocked. A plug going in turns the
+  drone more gently than that, and the average kept the turn until the next power-up. It
+  wasn't the chip warming: after the battery went in, the 1.21 was there at 25 s and the
+  same at 140 s. **Changed:** the second is taken as two halves, which have to agree within
+  0.1 deg/s ([`calibration.steady_dps`](../flight-controller/3-settings.md#sensing)), so the
+  calibration waits until the drone is still.
+- **With that on the drone, the USB cable pushed in by hand leaves the gyro at zero.** The
+  same day: the calibration waited until 2.2 s after power-up, with the gyro reading up to
+  1.3 deg/s as the hand let go, where it used to finish in the first second. Then at rest,
+  over 20 s, the gyro read 0.00, -0.01 and 0.00 deg/s and yaw crept 0.3 deg a minute, where
+  it had crept 22.
+- **The battery pushed in still left a tenth of a degree a second:** +0.10, +0.04 and +0.11,
+  with yaw creeping 7.5 deg a minute, where it had been 1.21 and 72. That is the size of the
+  0.1 deg/s the halves may differ by. What was in that second isn't known, since USB goes in
+  after the battery: the gentle end of the push, or the ESC's start-up tones shaking the
+  frame.
+- **The gyro's own bias moves as the board warms.** On that power-up, untouched, it read
+  +0.10, +0.04 and +0.11 deg/s 20 to 40 s after the battery went in, and +0.04, +0.08 and
+  +0.20 five minutes later, with yaw creeping 12 deg a minute. So no one calibration at
+  power-up stays right. **Changed for both:** the calibration goes on whenever the drone is
+  disarmed, and each still second replaces the bias. Armed or in failsafe the bias is kept
+  as it is.
+- **With that on the drone, the battery pushed in leaves the gyro at zero too.** The same
+  day: the first calibration finished 5.6 s after power-up, once the USB cable was in as
+  well and the hands were off. Then at rest, over 20 s, the gyro read 0.00, 0.00 and
+  0.00 deg/s and yaw didn't move. Five minutes later, on the same power-up, it read the
+  same, and yaw had moved 0.1 deg in all.
 - **Flat on the desk it reads roll 3.9 and pitch -2.2 deg.** The desk, the drone's feet or
   how the board sits in the frame: not looked into. No setting trims it.
 - **No step missed** in the 99 s.

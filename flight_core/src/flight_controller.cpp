@@ -36,14 +36,21 @@ MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, f
 
 // The gyro: calibrated while the motors are off (arming waits for it), then filtered for the rate
 // loop. Returns the calibrated rates before the filter, for the estimator.
+//
+// The calibration goes on, a still second at a time, whenever the quad is disarmed: the first
+// second to pass may have the end of a push in it, and the bias moves as the board warms. Armed
+// or in failsafe the bias is kept, so nothing the quad does in the air can be taken for one.
 Vec3 FlightController::update_gyro(const ImuSample& imu) noexcept {
-    if (!calibrator_.done()) {
+    if (state_.arm_state == ArmState::Disarmed) {
+        const bool was_done = calibrator_.done();
         calibrator_.add(imu.gyro_dps);
-        if (calibrator_.done()) {
+        if (!was_done && calibrator_.done()) {
             // The estimate starts from the accelerometer's tilt, so it is right from the start
             // even on a slope.
             estimator_.reset(from_euler(tilt_from_accel(imu.accel_g)));
         }
+    } else {
+        calibrator_.drop_readings(); // none from before a flight is paired with one after it
     }
     state_.calibrated = calibrator_.done();
     state_.gyro_bias_dps = calibrator_.bias_dps();
