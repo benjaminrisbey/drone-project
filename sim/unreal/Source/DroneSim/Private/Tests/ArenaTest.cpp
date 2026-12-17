@@ -1,8 +1,8 @@
-// Checks of the Arena (Scripts/make_arena_map.py), the game's one level: Epic's Paragon sample
+// Checks of the Arena (Content/Maps/Arena), the game's one level: Epic's Paragon sample
 // scene on water, with its own collision, its plants and trees sorted as play begins
 // (ADroneMapCollision, FLevelTrees::SortMeshes). Each plays it in the editor (Play In Editor).
 // The Paragon pack isn't in Git (Content/ThirdParty/README.md): without it, the checks are skipped
-// with a warning. unreal/README.md says what each test checks.
+// with a warning. sim/unreal/README.md says what each test checks.
 
 #include "CollisionQueryParams.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -33,8 +33,8 @@ namespace DroneSimArenaTest {
 constexpr const TCHAR* kMap = TEXT("/Game/Maps/Arena");
 // The sample scene: the level is there only with the pack.
 constexpr const TCHAR* kPackPiece = TEXT("/Game/ThirdParty/Paragon/SampleMap/ParagonSample");
-// The scene's trees (make_arena_map.py's TREES): Kite Demo's hill trees, Scots pines, stumps and
-// fallen logs, and Paragon's flowering tree, a great flower on a stalk.
+// The scene's trees: Kite Demo's hill trees, Scots pines, stumps and fallen logs, and Paragon's
+// flowering tree, a great flower on a stalk.
 constexpr const TCHAR* kHillTree = TEXT("HillTree_Tall_02");
 constexpr const TCHAR* kTallPine = TEXT("ScotsPineTall_01");
 constexpr const TCHAR* kPine = TEXT("ScotsPine_01");
@@ -54,12 +54,10 @@ constexpr const TCHAR* kFoliagePlants[] = {TEXT("SM_Heather_Mesh_Clumps2"), TEXT
 constexpr const TCHAR* kFlownThrough[] = {TEXT("SM_FieldGrass_01"), TEXT("SM_DeadLeaves_Flat")};
 // Kite Demo's foliage: ferns, grass, heather, flowers, bushes, dead leaves.
 constexpr const TCHAR* kFoliage = TEXT("/KiteDemo/Environments/Foliage/");
-// The water, which the flat ground is: 71 cm below the scene's origin, lowered 84.68 cm with it
-// (make_arena_map.py).
+// The water, which the flat ground is: 71 cm below the scene's origin, lowered 84.68 cm with it.
 constexpr float kWaterDepthM = 1.5568F;
 constexpr float kNearM = 0.02F;
-// The scene's sky floor, which the Arena's water covers out to the foot of the floor's rim
-// (make_arena_map.py).
+// The scene's sky floor, which the Arena's water covers out to the foot of the floor's rim.
 const FVector kSkyFloorMiddleCm(9.088, 0.0, 0.0);
 constexpr double kSkyFloorRimCm = 166710.0;
 

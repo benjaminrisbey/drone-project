@@ -1,10 +1,10 @@
 // Unreal's build of flight_core and sim_core flies exactly as CMake's does.
 //
-// This flies the acro step responses from tests/sim/acro_step.hpp with the code Unreal compiled
+// This flies the acro step responses from sim/tests/acro_step.hpp with the code Unreal compiled
 // (Generated/), and compares each number with Catch2's from CMake's build of the same code, which
-// tests/sim/test_acro_loop.cpp saves in Saved/Catch2/acro_step.txt every time ctest runs. Each
-// number has a small tolerance, as two compilers may round the last bit differently. A bigger
-// difference means Unreal's build is wrong, not the physics.
+// sim/tests/test_acro_loop.cpp saves in this project's Saved/Catch2/acro_step.txt every time ctest
+// runs. Each number has a small tolerance, as two compilers may round the last bit differently. A
+// bigger difference means Unreal's build is wrong, not the physics.
 
 #include "CoreMinimal.h"
 #include "HAL/FileManager.h"
@@ -22,7 +22,8 @@ THIRD_PARTY_INCLUDES_END
 
 namespace {
 
-// Where test_acro_loop.cpp saves Catch2's numbers.
+// Where test_acro_loop.cpp saves Catch2's numbers (DRONE_UNREAL_SAVED_DIR in
+// sim/tests/CMakeLists.txt).
 FString Catch2File() {
     return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Catch2") /
                                              TEXT("acro_step.txt"));
@@ -44,9 +45,11 @@ TMap<FString, double> ReadCatch2Numbers(const TArray<FString>& Lines) {
 // The newest of the files this test's code comes from: our libraries and the closed-loop cases.
 // Changed after Catch2 saved its numbers, it may have made them out of date.
 FString NewestCodeFile(FDateTime& OutTime) {
-    const FString Repository = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT(".."));
+    // The repository's top folder, two up from the project's (sim/unreal/).
+    const FString Repository =
+        FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("../.."));
     TArray<FString> Files;
-    for (const TCHAR* Folder : {TEXT("flight_core"), TEXT("sim/src"), TEXT("tests/sim")}) {
+    for (const TCHAR* Folder : {TEXT("flight_core"), TEXT("sim/core"), TEXT("sim/tests")}) {
         IFileManager::Get().FindFilesRecursive(Files, *(Repository / Folder), TEXT("*"), true,
                                                false, false);
     }
@@ -73,7 +76,7 @@ bool FAcroStepMatchesCatch2Test::RunTest(const FString& Parameters) {
     TArray<FString> Lines;
     if (!FFileHelper::LoadFileToStringArray(Lines, *File)) {
         AddError(FString::Printf(TEXT("Catch2 hasn't saved its numbers in %s yet: build with "
-                                      "CMake and run ctest first (unreal/README.md)."),
+                                      "CMake and run ctest first (sim/unreal/README.md)."),
                                  *File));
         return false;
     }

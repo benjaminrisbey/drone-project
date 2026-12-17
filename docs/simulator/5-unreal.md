@@ -61,10 +61,9 @@ a header-only library in `bridge/`, mirrors z and turns metres into centimetres.
 ## Tests
 
 `DroneSim.Core.AcroStepMatchesCatch2` checks that Unreal's build of our code flies as CMake's
-does, against 90 numbers `sim_tests` saves from six acro steps. For now they land in
-`build/<preset>/unreal/Saved/`, not `sim/unreal/Saved/`, so the test fails until the file is
-copied across. The others check the game, in `TestField` (an empty test level) or the
-Arena, and the radio code.
+does, against 90 numbers `sim_tests` saves from six acro steps in `sim/unreal/Saved/Catch2/`,
+so it fails until ctest has run. The others check the game, in `TestField` (an empty test level)
+or the Arena, and the radio code.
 
 ## What Git keeps
 
