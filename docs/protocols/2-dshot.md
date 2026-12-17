@@ -81,11 +81,12 @@ for (std::size_t m = 0; m < 4; ++m) {
 
 Two slots of 0 follow the 16, and hold the lines low until the next frame. On the wire a frame
 is 19 timer periods: the first is silent while the DMA loads slot 0, then the 16 bits, then the
-two of 0. `dshot_pulses()` returns false, and writes nothing, if the buffer is too short for
-them. The timer and the DMA
-are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first is
-in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
-Lucid H7 needs two timers, two motors each ([the plan](../firmware/5-lucid-h7.md)).
+two of 0. `dshot_pulses()` writes only the 16 bits, and returns false, writing nothing, if the
+buffer is too short for them: the slots of 0 stay as the buffer started, at 0. The timer and the
+DMA are set up in `firmware/bsp/nucleo_f411re/motors.cpp`, and what went wrong with them at first
+is in [What the self-test found](../firmware/4-the-nucleo.md#what-the-self-test-found). The
+Lucid H7 has two timers, two motors each, so its buffers have a stride of 2
+(`firmware/bsp/lucid_h7/motors.cpp`, [step 5](../firmware/5-lucid-h7.md#step-5-the-motors)).
 
 ## Commands
 
@@ -127,6 +128,7 @@ While armed, the mixer keeps every motor at least at the idle, `motor_idle`
 throttle down, and a correction never has to start a stopped motor in flight. A 0, and so a stop
 frame, goes out only while disarmed, and for a step whose IMU reading was bad
 ([A bad sensor reading](../flight-controller/4-arming-and-failsafe.md#a-bad-sensor-reading)).
+That holds while `motor_idle` is above 0: the settings allow 0, which lets an armed motor stop.
 
 ## Not done yet
 
@@ -141,9 +143,11 @@ frame, goes out only while disarmed, and for a step whose IMU reading was bad
 - **Anything that isn't above 0 stops the motor,** NaN included, so a fault can't spin one.
 - **48 is the lowest throttle.** Whether a motor turns at all that low depends on the ESC, which
   is why the idle sits above it.
-- **The ESC sees stop frames from start-up,** before the loop starts, then every step,
-  because every command is 0 while disarmed.
-  An ESC won't turn a motor until it has had a steady run of them.
+- **The ESC sees stop frames from start-up,** before the loop starts, then every step while
+  disarmed, when the flight controller's commands are all 0 (the
+  [motor test](../firmware/3-settings-link.md#the-motor-test) and a
+  [change of direction](#commands) aside). An ESC won't turn a motor until it has had a steady
+  run of them.
 - **One frame per step.** If the last frame is still going out, the new one is skipped and
   counted (`Motors::skipped()`). A DShot600 frame takes under 40 µs, so in a 1 ms step it
   shouldn't happen.

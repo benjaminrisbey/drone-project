@@ -63,8 +63,8 @@ the frame rate, so 16 or 17 a frame at 60 frames a second. See
 - **No radio, no flying.** No key flies the quad. With no radio the link counts as lost, so the
   quad won't arm ([the radio](3-using-it.md#the-radio)).
 - **The noise repeats.** The IMU's noise and the foliage shake come from our own seeded random
-  numbers: the same flight gets the same noise every run, and the draws match on Linux and
-  Windows ([the IMU](1-the-quad.md#the-imu)).
+  numbers: the same flight gets the same noise every run, and Linux and Windows draw the same
+  numbers, to within the last bit ([the IMU](1-the-quad.md#the-imu)).
 
 ## The pages
 

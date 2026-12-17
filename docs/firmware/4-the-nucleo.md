@@ -74,11 +74,11 @@ the fault handler check; the report carries on after it.
 | Clock | The chip runs at 100 MHz from the ST-Link's crystal, and the millisecond count keeps time | Reads the clock registers, and times 100 ticks |
 | DShot on the pins | The right frame comes out of the right pin, first bit first, and the line ends low | Sends one frame 10 000 times slower and reads the pins |
 | DShot command on the pins | A [command](../protocols/2-dshot.md#commands) for one motor's ESC ("turn the reversed way", for motor 2) comes out of that motor's pin, and "stop" out of the other three | The same, with the frame that changing [a motor's direction](3-settings-link.md#a-motors-direction) sends |
-| DShot600, DShot300 | Every frame at real speed has exactly the pulses of its bits, with random throttle on all four motors | A second timer counts only while a motor's output is high |
+| DShot600, DShot300 | Every frame at real speed is high for as long as its bits add up to, within a timer tick a bit, with random throttle on all four motors | A second timer counts only while a motor's output is high |
 | DShot600, paced | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
 | PWM | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
 | Motors stop now | What the fault handler does first: every motor pin goes low and stays low, even as DShot frames go on being started | Reads the pins while PWM runs, after `stop_now()`, and while 20 frames are sent |
-| Receiver port | CRSF frames at 420 000 baud arrive whole, and the link counts as lost after 250 ms of silence | The port listens to its own transmit line |
+| Receiver port | CRSF frames at 420 000 baud arrive whole, and the link counts as lost after 300 ms of silence (its limit is 250 ms) | The port listens to its own transmit line |
 | IMU | With the IMU wired: its identity, and 1 g and no rotation at rest. With none: the SPI bus clocks bytes in | Reads it, or reads the bus with the pin pulled each way |
 | IMU interrupt | The data-ready pin interrupts: 1000 times a second with the IMU, or on three edges made without it | Counts interrupts |
 | Settings flash | The linker script keeps a whole 128 KiB sector for the settings. It also prints whether that holds saved settings, which doesn't change the result | Reads it; nothing is written |
