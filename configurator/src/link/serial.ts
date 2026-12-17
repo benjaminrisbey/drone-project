@@ -15,7 +15,7 @@ export interface Serial {
   requestPort(): Promise<SerialPort>
 }
 
-/** The Nucleo's serial port runs at this speed. A flight controller's own USB port ignores it. */
+/** A serial port's speed. A flight controller's own USB port, the Lucid's among them, ignores it. */
 const BAUD_RATE = 115200
 
 /** Lets the user pick a port from the browser's own list, and opens it. Needs a click first. */

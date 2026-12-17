@@ -1,8 +1,6 @@
-// The STM32H7's GPIO ports (RM0433, chapter 11). The registers are the F4's: each pin has two bits
-// in MODER (input, output, alternate function, analog), two in PUPDR (pull-up or pull-down), two
-// in OSPEEDR (how fast its edges are), one in OTYPER (push-pull or open-drain) and four in AFR
-// (which peripheral gets it). What differs is where the ports are, which register clocks them,
-// and how fast the edges should be.
+// The STM32H7's GPIO ports (RM0433, chapter 11). Each pin has two bits in MODER (input, output,
+// alternate function, analog), two in PUPDR (pull-up or pull-down), two in OSPEEDR (how fast its
+// edges are), one in OTYPER (push-pull or open-drain) and four in AFR (which peripheral gets it).
 
 #include "hal/gpio.hpp"
 
@@ -18,7 +16,7 @@ constexpr std::uint32_t kModeOutput = 0b01;
 constexpr std::uint32_t kModeAlternate = 0b10;
 constexpr std::uint32_t kModeAnalog = 0b11;
 
-// OSPEEDR's values. The H7's pins are much faster than the F4's at the same setting.
+// OSPEEDR's values. The H7's pins are fast: even the lowest setting is plenty for most of them.
 //
 // Plain outputs get the slowest edges: LEDs, chip-selects and power switches need no more, and
 // PC13 to PC15, of which the Lucid uses two, must not be driven faster (DS12110: they are fed

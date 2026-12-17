@@ -5,8 +5,8 @@ runs the [flight controller](../flight-controller/index.md) and sends its four m
 the ESC. In between it listens to the radio receiver and answers
 [the settings page](3-settings-link.md).
 
-It runs on [ST's Nucleo-F411RE on the breadboard](4-the-nucleo.md), and on the bench on the
-drone's own [Lucid H7 flight controller](5-lucid-h7.md), where it hasn't flown yet.
+It runs on the drone's own [Lucid H7 flight controller](5-lucid-h7.md), on the bench: it hasn't
+flown yet.
 
 The code is in
 [`firmware/`](https://github.com/benjaminrisbey/drone-project/tree/main/firmware) and
@@ -69,7 +69,7 @@ happens in the loop, so nothing in the flight controller has to be safe against 
 
 `protocols/` and `firmware/core/` also build for the PC, where their unit tests run them (in
 `protocols/tests/` and `firmware/tests/`). The rest only builds for the microcontroller, and each
-board's [self-test](4-the-nucleo.md#the-self-test) checks it on the chip.
+board's [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) checks it on the chip.
 
 ST's register definitions and start-up code (CMSIS) are downloaded at build time.
 
@@ -78,16 +78,20 @@ ST's register definitions and start-up code (CMSIS) are downloaded at build time
 All of it builds and passes its unit tests, but only some has met the real part. As of
 17 December 2026:
 
-| Part | On the Nucleo |
+| Part | On the Lucid H7 |
 |---|---|
-| Clock, time, serial ports, settings in flash, fault handler | Proven: the [self-test](4-the-nucleo.md#the-self-test) passes, and saved settings survive a restart |
-| Settings link | Proven: the settings page over the ST-Link's USB, every message |
-| Motor test | Proven over the settings link, with nothing on the motor pins: held at 15 %, ends half a second after the last request, and SAVE ends it |
-| A motor's direction | Proven as far as the pins, with no ESC: both boards' self-tests read the command's frame back from them, and over the Nucleo's settings link a change lasts 2.1 s with no step missed. On the Lucid the ESC took it for two motors, and kept it over a power cut |
-| Receiver | Proven with the real RP3 ([how far](../protocols/index.md#how-far-its-been-checked)) |
-| DShot | Proven on the pins by the self-test. **Never with a real ESC or motor** |
-| IMU (ICM-42688) | **Never run** on the Nucleo: the module hasn't arrived, and `kImuAxes` is a guess until it has. The driver is proven on the Lucid, which has two of the chip |
-| Lucid H7 | Proven: its first program runs on the board, at 400 MHz from the crystal, and keeps time with a stopwatch; and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) passes there: the clock, a serial port inside the chip, the fault handler, both of its IMUs, which answer and read 1 g the right way round, the first one's data-ready pin, DShot and PWM on its four motor pins, never with the ESC powered, saving settings to its flash, where a record came through a power cut, its USB socket as a serial port, and the converter that measures its battery, against the chip's own reference voltage. The flight firmware runs there on the bench, disarmed, the settings page reads, writes and saves its settings over that socket, and it reports its battery's voltage, which a multimeter agrees with to 0.05 V on a 6S pack. A powered ESC arms on its "stop" frames, and the settings page's motor test has turned each motor, propellers off: every output drives the motor it should. All four turned clockwise, so motors 2 and 3 were reversed in the ESC from the settings page, which the ESC kept over a power cut: all four now turn the way the firmware expects. Its gyro agrees with its accelerometer when the drone is tilted by hand ([step 8](5-lucid-h7.md#step-8-the-bench-checks)). **It has never armed there:** [the plan](5-lucid-h7.md) |
+| Clock and time | Proven: its first program runs at 400 MHz from the crystal and keeps time with a stopwatch, and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) checks the clock |
+| Serial ports | Proven inside the chip by the self-test. None is wired to anything yet |
+| Settings in flash | Proven: the self-test saves to the settings' sector, where a record came through a power cut, and the settings page saves over USB |
+| Fault handler | Proven: the self-test makes a fault on purpose and reads the record after the restart |
+| Settings link | Proven: the settings page reads, writes and saves its settings over the board's USB socket |
+| Motor test | Proven, propellers off: the settings page's motor test has turned each motor, and every output drives the motor it should |
+| A motor's direction | Proven: the self-test reads the command's frame back from the pins, and the ESC took it for motors 2 and 3 and kept it over a power cut. All four now turn the way the firmware expects |
+| DShot | Proven on the pins by the self-test, and with the ESC powered: it arms on the "stop" frames, and turns the motors in the motor test |
+| IMU (ICM-42688) | Proven: both answer and read 1 g the right way round, the first one's data-ready pin interrupts, and its gyro agrees with its accelerometer when the drone is tilted by hand ([step 8](5-lucid-h7.md#step-8-the-bench-checks)) |
+| Battery | Proven: its voltage agrees with a multimeter to 0.05 V on a 6S pack |
+| Receiver | **Not wired to the Lucid yet** (step 4). The CRSF code was proven with the real RP3 on the bench before the Lucid ([how far](../protocols/index.md#how-far-its-been-checked)) |
+| Arming and flight | **It has never armed:** [the plan](5-lucid-h7.md) |
 
 When something new first works on the bench, change this table.
 
@@ -107,12 +111,10 @@ When something new first works on the bench, change this table.
   stopped. The settings link and the receiver still work, so the settings page can show what is
   wrong.
 - **Interrupts, most urgent first:** the IMU's data-ready pin (priority 1), the receiver's
-  serial port (3), the settings link's (5, on the Nucleo's serial port) and the millisecond tick
-  (6). The Lucid's settings link is USB, at 7, after the tick. The receiver's port is the fast
-  one: its queue overflows if the bytes wait too long.
-- **Saving stops the loop for a second or two,** and DShot frames with it. On the Nucleo the
-  interrupts pause too: its chip can't fetch code from flash while it erases a sector. The
-  Lucid's chip erases the other bank of its flash and goes on serving interrupts. The timers don't
+  serial port (3), the millisecond tick (6) and the settings link's USB (7). The receiver's port
+  is the fast one: its queue overflows if the bytes wait too long.
+- **Saving stops the loop for a second or two,** and DShot frames with it. The chip erases the
+  other bank of its flash and goes on serving interrupts. The timers don't
   stop: a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and
   settings can only be saved while disarmed.
 - **Saved settings belong to one list of settings.** The record in flash is a marker (`DRST`),
@@ -163,7 +165,7 @@ on.
 To find the line, give the address to `addr2line` with the build that was on the board:
 
 ```bash
-arm-none-eabi-addr2line -e build/firmware-nucleo-debug/firmware/drone_firmware.elf 0x08001234
+arm-none-eabi-addr2line -e build/firmware-lucid-debug/firmware/drone_firmware.elf 0x08001234
 ```
 
 To stop in the debugger instead of restarting, `break HardFault_Handler` before `continue`.

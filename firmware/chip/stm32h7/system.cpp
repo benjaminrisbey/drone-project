@@ -1,16 +1,15 @@
 // Pin interrupts (EXTI), the settings' flash sector and restarting, on the STM32H743.
 //
-// The H7's EXTI is the F4's with its registers renamed and moved (RM0433, chapter 20): the
-// sixteen pin lines are in the registers numbered 1, and the CPU's mask and pending registers
-// sit apart from the edge selection.
+// The H7's EXTI (RM0433, chapter 20): the sixteen pin lines are in the registers numbered 1, and
+// the CPU's mask and pending registers sit apart from the edge selection.
 //
-// Its flash is not the F4's (RM0433, chapter 4):
+// Its flash (RM0433, chapter 4):
 //   - Two banks of eight 128 KiB sectors, each bank with a key, a control register and a status
 //     register of its own. The program runs from bank 1, and the settings are the last sector
 //     of bank 2. Only bank 2 is ever unlocked here, so nothing in this file can erase or write
 //     the program. The option bytes have a third lock and key, which this file never touches.
 //   - Bank 2 is erased and written while the CPU goes on running from bank 1. Interrupts are
-//     served through a save, where the F4 stands still.
+//     served through a save.
 //   - It is written 256 bits at a time, a "flash word" of 32 bytes, and each flash word keeps an
 //     error-correcting code of its own. A flash word can be written once after an erase: a
 //     second write leaves bits and code that no longer match.

@@ -1,10 +1,9 @@
 // The H743's SPI1 to SPI5 as masters, one byte at a time, waiting on the flags.
 //
-// The H7's SPI is a newer design than the F4's (RM0433, chapter 50). It has FIFOs, and a
-// transfer has to be started as well as enabled. Enabled (SPE), started (CSTART) and given no
-// length (TSIZE 0), the bus clocks whenever there is a byte in its transmit FIFO and stops when
-// there isn't: so a byte goes out when it is written, and the byte that came in with it is there
-// when RXP says so, as on the F4.
+// The H7's SPI (RM0433, chapter 50) has FIFOs, and a transfer has to be started as well as
+// enabled. Enabled (SPE), started (CSTART) and given no length (TSIZE 0), the bus clocks whenever
+// there is a byte in its transmit FIFO and stops when there isn't: so a byte goes out when it is
+// written, and the byte that came in with it is there when RXP says so.
 //
 // The data registers are 32 bits wide and must be read and written as single bytes: a 32-bit
 // write queues four.
@@ -25,10 +24,10 @@ SPI_TypeDef* regs(std::uintptr_t base) noexcept {
     return reinterpret_cast<SPI_TypeDef*>(base);
 }
 
-// Spins until `done`, giving up after 40 000 tries: the F4's 10 000, for a CPU four times as
-// fast. Each try reads a register over the APB bus, which takes 8 CPU cycles or more, so that
-// is 0.8 ms at least. Returns false on the timeout. A byte takes at most 21 us even at the
-// slowest divider, so only a bus that's switched off or set up wrong gives up.
+// Spins until `done`, giving up after 40 000 tries. Each try reads a register over the APB bus,
+// which takes 8 CPU cycles or more, so that is 0.8 ms at least. Returns false on the timeout. A
+// byte takes at most 21 us even at the slowest divider, so only a bus that's switched off or set up
+// wrong gives up.
 template <typename Done> bool wait_for(Done done) noexcept {
     for (std::uint32_t i = 0; i < 40'000U; ++i) {
         if (done()) {

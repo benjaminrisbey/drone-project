@@ -83,10 +83,10 @@ while (uart_.read(byte)) {
 
 ## How far it's been checked
 
-- **CRSF:** the unit tests, and the Nucleo's
-  [self-test](../firmware/4-the-nucleo.md#the-self-test), where the receiver's port hears
-  frames it sends itself at 420 000 baud. And with the real receiver, on the Nucleo on
-  9 December 2026: an RP3 on ExpressLRS 3.6.4 (LBT), bound to the Boxer. The link was up while
+- **CRSF:** the unit tests, and the Lucid's
+  [self-test](../firmware/5-lucid-h7.md#step-2-the-self-test-over-usb), where the receiver's
+  port hears bytes it sends itself at 420 000 baud. And with the real receiver, on the bench
+  before the Lucid, on 9 December 2026: an RP3 on ExpressLRS 3.6.4 (LBT), bound to the Boxer. The link was up while
   the radio was on and down when it was switched off, the sticks gave about 990 to 2011 µs on
   channels 1 to 4, and the ARM and mode switches moved channels 5 and 6 (the mode switch's three
   positions: 1000, 1503, 2000).
@@ -94,8 +94,7 @@ while (uart_.read(byte)) {
   down, then times thousands of frames at full speed. And on the Lucid H7, a powered ESC has
   armed on the firmware's "stop" frames ([how](../firmware/5-lucid-h7.md#with-a-battery)).
 - **MSP:** the unit tests, the settings page's tests on the same example packets, and the
-  settings page talking to the Nucleo over the ST-Link's USB, and to the Lucid H7 over its own
-  USB socket.
+  settings page talking to the Lucid H7 over its own USB socket.
 
 ## Changing it
 

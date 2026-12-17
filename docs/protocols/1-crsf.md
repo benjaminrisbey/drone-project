@@ -5,8 +5,8 @@ over a serial port. The format is CRSF, from TBS's Crossfire radios, which Expre
 The flight controller only listens.
 
 - **The wire:** a serial port at 420 000 baud, 8 data bits, no parity and 1 stop bit, at 3.3 V.
-  The receiver's TX goes to the flight controller's RX. On the Nucleo that's USART1
-  ([wiring](../firmware/4-the-nucleo.md#wiring)).
+  The receiver's TX goes to the flight controller's RX. On the Lucid H7 that's USART6
+  ([pins](../firmware/5-lucid-h7.md#the-pins)).
 - **How often:** channels come at about the radio's packet rate, which is set in its
   ExpressLRS menu.
 

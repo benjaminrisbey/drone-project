@@ -42,7 +42,7 @@ const HELLO_FIELDS: Hello = {
   listVersion: 1,
   settingCount: 27,
   firmwareVersion: '0.1.0',
-  board: 'NUCLEO-F411RE',
+  board: 'TBS-LUCID-H7',
 }
 
 const SETTING_FIELDS: Setting = {
