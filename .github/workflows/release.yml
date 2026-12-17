@@ -1,6 +1,5 @@
-# Pushing a tag like v0.3.0 runs the tests, builds each board's firmware and attaches it to a
-# GitHub release. Only firmware from a release goes on a quad with its props on
-# (CONTRIBUTING.md, Safety).
+# Pushing a tag like v0.3.0 runs the tests, builds the firmware and attaches it to a GitHub
+# release. Only firmware from a release goes on a quad with its props on (CONTRIBUTING.md, Safety).
 name: Release
 
 on:
@@ -25,8 +24,6 @@ jobs:
           ctest --preset host-release
       - name: Build the firmware
         run: |
-          cmake --preset firmware-nucleo-release -DDRONE_WARNINGS_AS_ERRORS=ON
-          cmake --build --preset firmware-nucleo-release
           cmake --preset firmware-lucid-release -DDRONE_WARNINGS_AS_ERRORS=ON
           cmake --build --preset firmware-lucid-release
       - name: Create the release
@@ -34,13 +31,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Each board's files carry its name (its folder in firmware/bsp/), so one board's can't
-          # be taken for the other's.
+          # The files carry the board's name (its folder in firmware/bsp/).
+          out=build/firmware-lucid-release/firmware
           for ext in elf bin hex; do
-            cp "build/firmware-nucleo-release/firmware/drone_firmware.$ext" \
-              "drone_firmware-nucleo_f411re-$TAG.$ext"
-            cp "build/firmware-lucid-release/firmware/drone_firmware.$ext" \
-              "drone_firmware-lucid_h7-$TAG.$ext"
+            cp "$out/drone_firmware.$ext" "drone_firmware-lucid_h7-$TAG.$ext"
           done
-          gh release create "$TAG" --verify-tag --generate-notes \
-            drone_firmware-nucleo_f411re-"$TAG".* drone_firmware-lucid_h7-"$TAG".*
+          gh release create "$TAG" --verify-tag --generate-notes drone_firmware-lucid_h7-"$TAG".*

@@ -1,13 +1,21 @@
 // The fault handler, on the STM32H743 (docs/firmware/index.md, "When the program crashes").
 //
-// A Cortex-M7 faults the way a Cortex-M4 does, so this is the F4's handler
-// (chip/stm32f4/fault.cpp, which tells the whole story) with the H7's header. A fault is the CPU
-// refusing to go on. It saves eight registers on the stack (the "exception frame") and runs the
-// hard fault handler, which here
+// A fault is the CPU refusing to go on: an instruction it doesn't have, a read or write of an
+// address with nothing there, a jump through a broken function pointer. It saves eight registers
+// on the stack (the "exception frame") and runs the hard fault handler. A Cortex-M7 also has
+// handlers for each kind of fault (memory protection, bus, usage), but until they are switched on
+// in SCB->SHCSR every fault comes to the hard fault handler, and CFSR still says which kind it
+// was.
+//
+// ST's start-up file points every handler at one endless loop. That loop is the danger: the CPU
+// stops, but the timers don't, and with PWM they go on sending the last pulse by themselves, so
+// the motors go on at their last speed. HardFault_Handler below replaces it. It
 //   1. stops the motors, before anything else can go wrong;
 //   2. writes down what the chip says went wrong, in RAM that the start-up code leaves alone
-//      (.noinit in the linker script), for the next run to report;
+//      (.noinit in the linker script), for the next run to report (FAULT on the settings link);
 //   3. restarts the chip, which comes back disarmed with the motors stopped.
+// In the air a crash is a fall either way. What this buys is on the bench: the motors stop, and
+// the settings page says where the program crashed.
 //
 // The record is in DTCM, the RAM the data cache never holds, so no cache stands between it and
 // the RAM. The RAM's error correction does: the H743 keeps a code for every 32-bit word, and a

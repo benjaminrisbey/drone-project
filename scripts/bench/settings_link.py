@@ -15,8 +15,8 @@ browser (docs/firmware/3-settings-link.md).
     settings_link.py PORT watch SECONDS     live data every 100 ms: the board's clock and timings
     settings_link.py PORT raw [SECONDS]     print whatever the board sends unasked
 
-PORT is the board's serial port: on Linux, /dev/ttyACM0 for the Nucleo, and the next one up for
-the Lucid's own USB socket. Like any request on the link, each of these stops the quad arming
+PORT is the Lucid's own USB socket: on Linux, /dev/ttyACM0, or the next one up if an ST-Link
+plugged in first took that one. Like any request on the link, each of these stops the quad arming
 for 2 s.
 
 Standard library only: the port is opened with termios, 115 200 baud, raw (the speed means

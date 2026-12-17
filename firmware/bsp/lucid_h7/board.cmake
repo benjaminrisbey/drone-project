@@ -1,6 +1,6 @@
 # TBS Lucid H7 flight controller (STM32H743, Cortex-M7F, 2 MiB flash, 1 MiB RAM). Ours is the
 # original board, with two ICM-42688-P IMUs (SPI1 and SPI4). Debugged over its SWD pads (3V3, DIO, CLK, GND)
-# with the Nucleo's ST-Link. LEDs on PE3 (blue) and PE4 (green), both lit when the pin is low.
+# with an ST-Link. LEDs on PE3 (blue) and PE4 (green), both lit when the pin is low.
 #
 # Being brought up: all the chip's drivers are written, and besides the flight firmware the board
 # has two programs, one that blinks its LED (blink.cpp) and a self-test (selftest.cpp). What is

@@ -41,15 +41,6 @@ FetchContent_Declare(
 )
 
 FetchContent_Declare(
-  cmsis_device_f4
-  GIT_REPOSITORY https://github.com/STMicroelectronics/cmsis-device-f4.git
-  GIT_TAG v2.6.12
-  GIT_SHALLOW TRUE
-  SOURCE_SUBDIR _no_cmake_
-)
-
-# The same for the Lucid H7 flight controller's chip family (firmware/bsp/lucid_h7).
-FetchContent_Declare(
   cmsis_device_h7
   GIT_REPOSITORY https://github.com/STMicroelectronics/cmsis-device-h7.git
   GIT_TAG v1.10.8

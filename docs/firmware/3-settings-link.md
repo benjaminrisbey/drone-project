@@ -106,8 +106,8 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Channel count | `u8` | how many follow |
 | Channels | count × `u16` | µs, channel 1 first, as the radio sent them |
 
-A field the board can't measure is 0: the battery's on the Nucleo always, and on the Lucid if
-its converter fails. Slowest step and missed steps count from start-up and
+A field the board can't measure is 0: the battery's on a board with no way to measure it, and on
+the Lucid if its converter fails. Slowest step and missed steps count from start-up and
 stop at 65 535. The channel count is 0 until the first channels frame arrives from the receiver.
 
 The page stops with an error on a state or "why it won't arm" number it doesn't know, so a new
@@ -218,8 +218,7 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
   drives no motor pin, and an ESC that hears nothing keeps its motors stopped.
 - **What isn't saved is lost,** as at any restart.
 - **Only on a board with such a loader on the settings link's cable.** A board says so in its
-  `board.hpp` (`kHasLoader`). The Nucleo doesn't: its programs come through its ST-Link,
-  whatever the chip is doing, so it refuses LOADER.
+  `board.hpp` (`kHasLoader`). A board without one refuses LOADER.
 - **A firmware from before LOADER refuses it too,** as it does any message it doesn't know
   (DIRECTION as well). So the list's version is still 1.
 - **Getting back** is starting a program from the loader: send one (`scripts/flash-dfu.sh`), or
@@ -227,11 +226,9 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
 
 ## Where it runs
 
-- **Nucleo:** the board's own USB cable, which carries a serial port at 115 200 baud (the
-  chip's USART2).
-- **Lucid H7:** its own USB socket, which goes straight to the chip. The firmware is a USB
-  serial port itself there ([how](5-lucid-h7.md#step-9-usb)), and the speed a program sets on
-  it means nothing.
+On the Lucid H7, its own USB socket, which goes straight to the chip. The firmware is a USB
+serial port itself there ([how](5-lucid-h7.md#step-9-usb)), and the speed a program sets on it
+means nothing.
 
 ## Testing both sides
 

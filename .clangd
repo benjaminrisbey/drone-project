@@ -1,7 +1,7 @@
 # clangd (code completion and navigation in VS Code, Neovim and others).
 # Tells clangd which build directory describes each file. Configure the presets first:
 #   cmake --preset host-debug
-#   cmake --preset firmware-nucleo-debug     (only needed when editing firmware/)
+#   cmake --preset firmware-lucid-debug     (only needed when editing firmware/)
 CompileFlags:
   CompilationDatabase: build/host-debug
 ---
@@ -10,7 +10,7 @@ If:
   # The firmware's tests only build for the PC, so they stay with host-debug.
   PathExclude: firmware/tests/.*
 CompileFlags:
-  CompilationDatabase: build/firmware-nucleo-debug
+  CompilationDatabase: build/firmware-lucid-debug
 ---
 # Tests widen float to double on purpose when working out expected values. GCC (the real build)
 # accepts that; clang's -Wdouble-promotion is stricter and, with -Werror, shows it as an error.

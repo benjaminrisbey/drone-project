@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    fw::SettingsLink link{host, "0.1.0", "NUCLEO-F411RE", fc::Config{}};
+    fw::SettingsLink link{host, "0.1.0", "TBS-LUCID-H7", fc::Config{}};
 
     std::array<std::uint8_t, proto::kMspMaxPacket> answer{};
     std::uint8_t byte = 0;

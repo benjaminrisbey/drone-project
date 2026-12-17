@@ -29,8 +29,8 @@ needs Chrome or Edge, because only they can open a serial port.
 
 ## Connecting
 
-**Connect over USB** asks the browser for a serial port: on the Nucleo, the ST-Link's; on the
-Lucid, the board's own, which calls itself `TBS-LUCID-H7`. The page
+**Connect over USB** asks the browser for a serial port: the Lucid's own, which calls itself
+`TBS-LUCID-H7`. The page
 then asks HELLO, and the status line shows the board's name and the firmware's version. It
 stops, and says why, when:
 
