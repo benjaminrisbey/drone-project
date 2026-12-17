@@ -36,9 +36,9 @@ target_link_libraries(
 target_include_directories(
   sim_tests PRIVATE "${PROJECT_SOURCE_DIR}/sim/raylib" "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-# Where test_acro_loop.cpp saves its numbers for the Unreal build's automation test: in the build
-# folder, not the source tree, for now.
+# Where test_acro_loop.cpp saves its numbers for the Unreal build's automation test: the Unreal
+# project's own Saved/ folder, where that test reads them. Git ignores it (sim/unreal/.gitignore).
 target_compile_definitions(
-  sim_tests PRIVATE DRONE_UNREAL_SAVED_DIR="${PROJECT_BINARY_DIR}/unreal/Saved"
+  sim_tests PRIVATE DRONE_UNREAL_SAVED_DIR="${PROJECT_SOURCE_DIR}/sim/unreal/Saved"
 )
 catch_discover_tests(sim_tests)

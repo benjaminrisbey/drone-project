@@ -9,7 +9,8 @@
 //     named as leaves (FMeshKinds::LeafMaterials). They're tested triangle by triangle, as the
 //     level's collision is. A twig in the leaves, wood thinner than kTwigCm, counts as leaves.
 //   - The tree's leaves, and the whole of a bush, a fern or a flower, are foliage: the quad pushes
-//     through them, slowed and shaken (sim/src/foliage.hpp), as thick as Foliage() finds them.
+//     through them, slowed and shaken (sim/core/include/sim/foliage.hpp), as thick as Foliage()
+//     finds them.
 //   - Grass and dead leaves are flown through, as if they weren't there.
 // Runs on the game thread, where the steps run. Nothing here allocates once play has begun.
 

@@ -1,10 +1,10 @@
 # Simulator in Unreal Engine
 
 The simulator with Unreal Engine drawing the world: the quad flying round a real scene, to show
-the project off at the end of a demonstration. Testing and data stay in the raylib window (`sim/`),
-which is light enough for any machine. The physics and the flight controller are our own C++ from
-`sim/` and `flight_core/`, the files the raylib window is built from, stepped 1000 times a second
-at any frame rate; Unreal shows the result and reads the radio.
+the project off at the end of a demonstration. Testing and data stay in the raylib window
+(`sim/raylib/`), which is light enough for any machine. The physics and the flight controller are
+our own C++ from `sim/core/` and `flight_core/`, the files the raylib window is built from,
+stepped 1000 times a second at any frame rate; Unreal shows the result and reads the radio.
 
 **Status:** the quad flies in the Arena, the game's one level: Epic's Paragon sample scene on water
 that runs out to the horizon. The quad turns its props at the rotor speeds, two cameras follow it,
@@ -101,8 +101,7 @@ ferns, flowers, heather and bushes, are soft: the quad pushes through them, slow
 faster it goes, and shaken a little, but never stopped. It flies through the grass and
 the dead leaves. It lands on the water as on the ground. The map is all the water there is:
 only where the water ends, 1150 m from the start each way, does the quad go back to the start,
-disarmed, as R would put it: switch ARM off and on to fly again. `Scripts/make_arena_map.py`
-builds the level.
+disarmed, as R would put it: switch ARM off and on to fly again.
 
 The trees' wood and leaves are read from their meshes' triangles as play begins. A packaged game
 can't read a mesh's triangles unless the mesh allows it (Allow CPU Access), so there the trees
@@ -172,8 +171,8 @@ even when the test passes.
 `DroneSim.Core.AcroStepMatchesCatch2` checks that Unreal's build of our libraries flies exactly
 as CMake's does. It flies the six acro step responses from `sim/tests/acro_step.hpp` and compares
 90 numbers (overshoot, settling time, and where each step leaves the quad) with the ones Catch2
-got from CMake's build. ctest saves Catch2's numbers in `Saved/Catch2/acro_step.txt`, so run it
-first:
+got from CMake's build. ctest saves Catch2's numbers in the project's `Saved/Catch2/acro_step.txt`,
+where the test reads them, so run it first:
 
 ```bash
 cmake --build --preset host-debug && ctest --preset host-debug
@@ -259,7 +258,7 @@ The tests can't hold the sticks. After changing the game or the radio, fly it:
 | `Config/` | Project settings: the start-up level, the renderer, the FPV camera's tilt (`DefaultGame.ini`), the radios (`DefaultRadio.ini`) |
 | `Content/Maps/` | Levels: `Arena`, the game's one level, with `Arena_Islet`, which it streams in, and `TestField`, the tests' own |
 | `Content/Quad/` | The quad's model, with its materials |
-| `Scripts/` | `make_arena_map.py`, Python that runs inside the editor, and `third_party.py`, which copies in the pack from Fab and checks it |
+| `Scripts/` | `third_party.py`, which copies in the pack from Fab and checks it |
 
 ## What Git keeps
 
@@ -330,12 +329,13 @@ position and attitude the game draws.
 
 ## The levels and the models
 
-- `Scripts/make_arena_map.py` makes `Content/Maps/Arena`, the game's one level, which the editor
-  opens on and the game starts in (`Config/DefaultEngine.ini`): Epic's Paragon sample scene
-  streamed in as it comes, the water round it out to the horizon (`ADroneWater`), and
-  `ADroneMapCollision`, which hands the simulation the scene's own collision, sorting the trees,
-  whose wood it hits and whose leaves are soft, from the plants, soft all through, and the grass
-  it flies through. It needs the Paragon pack. The command is at its top.
+- `Content/Maps/Arena` is the game's one level, which the editor opens on and the game starts in
+  (`Config/DefaultEngine.ini`): Epic's Paragon sample scene streamed in as it comes, the water
+  round it out to the horizon (`ADroneWater`), and `ADroneMapCollision`, which hands the
+  simulation the scene's own collision, sorting the trees, whose wood it hits and whose leaves are
+  soft, from the plants, soft all through, and the grass it flies through. A Python script run
+  inside the editor, `make_arena_map.py`, made it, but the script isn't in Git: change the level
+  by hand in the editor (*Adding to the Arena*, below).
 - `Content/Maps/TestField`, the tests' own level, was made by hand in the editor, and isn't a
   World Partition level: a player start at the origin, and an `ADroneMapCollision` with the edges
   100 m from the pad each way and the flat ground at the pad's height. There's nothing in it to
@@ -344,9 +344,7 @@ position and attitude the game draws.
   `SM_Quad`, the quad without its props, and `Prop_001` to `Prop_004`, its props in Betaflight's
   motor order, each with its origin at its hub, where `ADroneQuad` turns it. Unreal's glTF import
   leaves a model facing -Y, so an import turns it a quarter turn about Z (yaw +90 degrees), to
-  face north (+X). No collision and no Nanite. `Content/Quad` holds a quad made in Blender,
-  not the configurator's in `sim/models`, which `ADroneQuad` can't take yet
-  (`sim/models/README.md`).
+  face north (+X). No collision and no Nanite. `Content/Quad` holds a quad made in Blender.
 
 Unreal draws nothing nearer the camera than 1 cm (`NearClipPlane` in `Config/DefaultEngine.ini`;
 its own default is 10 cm): on the pad, the FPV camera is 2 cm off the ground.

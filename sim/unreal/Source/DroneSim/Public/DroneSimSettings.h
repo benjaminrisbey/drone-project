@@ -14,8 +14,8 @@ class DRONESIM_API UDroneSimSettings : public UDeveloperSettings {
 
 public:
     // How far the FPV camera looks up from the quad's level, as a real quad's camera is tilted up
-    // to see ahead when it leans forward to fly: more for flying faster. 25 degrees, as on our
-    // quad's model (sim/models), is a calm freestyle setting. Changes show at once, even in flight.
+    // to see ahead when it leans forward to fly: more for flying faster. 25 degrees is a calm
+    // freestyle setting. Changes show at once, even in flight.
     UPROPERTY(Config, EditAnywhere, Category = "Cameras",
               meta = (ClampMin = "0", ClampMax = "60", Units = "Degrees"))
     float FpvCameraTiltDeg = 25.0F;

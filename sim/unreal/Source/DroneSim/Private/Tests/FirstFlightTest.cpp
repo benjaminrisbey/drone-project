@@ -1,7 +1,7 @@
 // Checks that need the game running: each plays the test field in the editor (Play In Editor),
 // with sticks the test sets in place of the radio, and checks what it sees frame by frame. The
 // test field is the tests' own level, empty, with edges 100 m from the pad each way.
-// unreal/README.md says what each test checks.
+// sim/unreal/README.md says what each test checks.
 
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -227,7 +227,7 @@ void ArmOnThePad(const FRunRef& Run) {
 }
 
 // The throttle command that holds the quad's weight, level: thrust grows with the square of the
-// command (sim/src/quad.hpp), so sqrt(weight / (4 x full thrust)).
+// command (sim/core/include/sim/motor.hpp), so sqrt(weight / (4 x full thrust)).
 float HoverThrottle() {
     const sim::QuadParams& Params = Simulation()->GetSimulation().QuadParams();
     constexpr float kGravityMps2 = 9.80665F;
