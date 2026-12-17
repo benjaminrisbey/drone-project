@@ -105,7 +105,8 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Channel count | `u8` | how many follow |
 | Channels | count × `u16` | µs, channel 1 first, as the radio sent them |
 
-A field the board can't measure yet is 0. Slowest step and missed steps count from start-up and
+A field the board can't measure is 0: the battery's on the Nucleo always, and on the Lucid if
+its converter fails. Slowest step and missed steps count from start-up and
 stop at 65 535. The channel count is 0 until the first channels frame arrives from the receiver.
 
 The page stops with an error on a state or "why it won't arm" number it doesn't know, so a new

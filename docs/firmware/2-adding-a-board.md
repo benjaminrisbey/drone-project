@@ -35,12 +35,16 @@ A new board on a chip family we already have needs, in `firmware/bsp/<board>/`:
 5. **`motors.cpp`:** `hal::Motors` for the board's motor pins. It's the board's, not the chip's,
    because which timer and DMA stream serve those pins differs from board to board. Its
    `stop_now()` is what the fault handler calls first: every motor pin a plain output, held low.
-6. **`selftest.cpp`,** if the board is to have a [self-test](4-the-nucleo.md#the-self-test).
+6. **`battery.cpp`:** `hal::Battery`, the pack's voltage in millivolts. The board's too: which
+   pin, through what divider, read how often. A board that can't measure its battery has one
+   that always says 0, as the Nucleo's does; [the Lucid's](5-lucid-h7.md#step-7-the-battery)
+   reads a pin with the chip's converter.
+7. **`selftest.cpp`,** if the board is to have a [self-test](4-the-nucleo.md#the-self-test).
    The `selftest` target flashes it with OpenOCD and reads its report from a serial port. A
    board with neither names a script in `scripts/` that does both its own way
    (`BOARD_SELFTEST_RUNNER`), as [the Lucid's](5-lucid-h7.md#step-2-the-self-test-over-usb)
    does over USB.
-7. **Two presets** in `CMakePresets.json`, `firmware-<name>-debug` and `firmware-<name>-release`,
+8. **Two presets** in `CMakePresets.json`, `firmware-<name>-debug` and `firmware-<name>-release`,
    setting `DRONE_BOARD` to the folder's name (the Nucleo's presets are `firmware-nucleo-*`,
    its folder `nucleo_f411re`); then both in the CI firmware job's matrix. The release job,
    `.github/workflows/release.yml`, names the Nucleo's preset and files outright: give it steps
@@ -63,6 +67,11 @@ A board whose settings port is the chip's own USB socket needs a seventh, `usb.c
 `firmware/hal/usb_serial.hpp`. Not every family has one, so the board asks for it by name:
 `set(BOARD_CHIP_EXTRAS usb)` in its `board.cmake`. The H7's is written; the F4 has none, because
 the Nucleo's USB socket isn't the F411's.
+
+A board that measures its battery with the chip's analog-to-digital converter needs `adc.cpp`,
+for `firmware/hal/adc.hpp`, and asks for it the same way: the Lucid's line is
+`set(BOARD_CHIP_EXTRAS adc usb)`. The H7's is written; the F4 has none, because the Nucleo has
+no battery to measure.
 
 `main.cpp` needs all six, so until they are written the board builds a first program of its own
 instead. Its `board.cmake` lists the chip files that exist in `BOARD_CHIP_FILES` and the
