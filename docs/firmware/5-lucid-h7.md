@@ -841,9 +841,22 @@ slider at a time (17 December 2026). The first time a motor has turned under thi
   other way at a little over twice the speed would look the same.
 - **In motor 1's video the motor pulsed:** on for about 0.55 s and off for 0.5 s, a dozen times.
   That is the firmware's half-second hold with a request coming about once a second, not every
-  0.1 s. The likely cause, not confirmed: the page waits between requests with a timer, and a
-  browser slows a page's timers to one a second while the page isn't showing. It fails the
-  safe way, with the motor stopped.
+  0.1 s. It failed the safe way, with the motor stopped.
+- **A hidden page asks once a second,** measured in Chromium 159 with the pretend flight
+  controller (17 December 2026). The page waits between requests with a timer, and a browser
+  lets a hidden page's timers run only once a second. While the page showed, MOTORS went out
+  every 0.1 s: 50 requests in 4.9 s. Behind another tab it went out every 1.0 s: 20 requests in
+  19 s, none more than 1 ms early or late. With the half-second hold that is half a second on
+  and half a second off, close to the video's 0.55 s and 0.5 s.
+- **The page now stops the motor test when it is hidden**
+  ([The motor test](../configurator/index.md#the-motor-test)): every slider goes back to 0, one
+  request of 0 goes at once, and a note says why. Measured the same way: one request of 0 as
+  the tab was hidden, then none in the 20 s behind the other tab, and none once it showed
+  again. The firmware's hold is as it was.
+- **Not seen on the drone.** Whether the page was hidden while motor 1's video was made isn't
+  known, so the hidden page fits the pulse but isn't proven to be its cause. The measurement
+  used the pretend flight controller, not a USB port. And no motor has been watched since the
+  change: it should stop once when the page is hidden, and stay stopped.
 - **Which way a motor turns is kept in the ESC,** not in this firmware. AM32's public source
   takes DShot commands for it: 7 and 8 set the direction and 12 saves it, each acted on once
   it has come six times in a row to an ESC that is armed with its motor stopped.
@@ -1085,6 +1098,10 @@ to us, and firmware given to anyone else needs a pair of its own.
 - ~~**The battery's scale,** 11: the settings page's voltage against a multimeter's, with a
   battery plugged in.~~ [Compared](#with-a-battery): 23.85 V against 23.9 V on a 6S pack.
 - **The current sensor's scale,** against a known load.
+- **The motor test with the page hidden.** Spin a motor from the settings page, then switch to
+  another tab. It should stop once and stay stopped, and the page should say why when it shows
+  again. So far only [measured in a browser](#the-motors-one-at-a-time), with the pretend
+  flight controller.
 - ~~**The fault record after a power cut.**~~ The H7's RAM has error correction, and start-up
   reads the record, and the other marks kept in `.noinit`, before anything has written to them.
   Checked 16 December 2026: the board was unplugged and plugged in again without the button, and

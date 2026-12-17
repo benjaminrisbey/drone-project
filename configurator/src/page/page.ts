@@ -63,7 +63,13 @@ const MOTORS_STOPPED = [0, 0, 0, 0]
  */
 const DIRECTION_WAIT_MS = 2500
 
-export function startPage(parts: PageParts): void {
+/**
+ * Starts the page. The function it returns takes the page's listener off the document again.
+ * The app never calls it: its one page lasts as long as the document does. The tests do, as
+ * each starts a new page in the same document, and a page left listening would act on the next
+ * test's events.
+ */
+export function startPage(parts: PageParts): () => void {
   const status = byId('status', HTMLElement)
   const note = byId('note', HTMLElement)
   const connectUsb = byId('connect-usb', HTMLButtonElement)
@@ -109,6 +115,8 @@ export function startPage(parts: PageParts): void {
   let motorsDriven: Connection | null = null
   /** Ends the wait for a direction change at once. It does nothing while none is waited for. */
   let endDirectionWait: () => void = () => {}
+  /** Ends the motor test's wait for its next request at once. The same, while it waits for none. */
+  let endMotorsWait: () => void = () => {}
 
   /** Shows what follows from the state above: the list of changes, and what can be pressed. */
   function refresh(): void {
@@ -153,7 +161,34 @@ export function startPage(parts: PageParts): void {
 
   /** The motor test may spin motors, and set their directions, only while this holds. */
   function motorTestOpen(): boolean {
-    return connection !== null && !busy && !armed && propsOff.checked
+    return (
+      connection !== null && !busy && !armed && propsOff.checked && pageShows()
+    )
+  }
+
+  /** Whether the browser is showing this page: not hidden behind another tab, or minimised. */
+  function pageShows(): boolean {
+    return document.visibilityState === 'visible'
+  }
+
+  /**
+   * The browser has hidden the page, or is showing it again. A browser lets a hidden page's
+   * timers run only once a second. A motor test left running would then ask that seldom, and
+   * the flight controller holds a request for half a second: the motor would turn for half a
+   * second and stand for half a second, over and over. So hiding the page closes the test,
+   * and the motors are stopped at once and not by a timer that is already slowed.
+   */
+  function pageShownOrHidden(): void {
+    const wasTurning = sliderValues().some((value) => value > 0)
+    refresh()
+    if (pageShows()) return
+    // Also for a slider that was just put back to 0: its request of 0 is still to go.
+    endMotorsWait()
+    if (!wasTurning) return
+    note.textContent =
+      'The motors were stopped, because this page was no longer showing. ' +
+      'The motor test runs only while the page is showing. ' +
+      'Move a slider to start again.'
   }
 
   async function connect(open: () => Transport | Promise<Transport>) {
@@ -322,6 +357,9 @@ export function startPage(parts: PageParts): void {
   async function sendMotors(watched: Connection): Promise<void> {
     for (;;) {
       if (connection !== watched) return
+      // Whatever closes the test puts the sliders to 0. This doesn't count on it: with the test
+      // closed and a slider left up, it would send 0 after 0 with no wait and no end.
+      if (!motorTestOpen()) zeroSliders()
       // Nothing but 0 goes out unless the test is open, whatever the sliders say.
       const percent = motorTestOpen() ? sliderValues() : MOTORS_STOPPED
       let kept: number[]
@@ -336,8 +374,20 @@ export function startPage(parts: PageParts): void {
       const sentStop = percent.every((value) => value === 0)
       // A slider may have been moved while the answer was on its way.
       if (sentStop && sliderValues().every((value) => value === 0)) return
-      if (!sentStop) await sleep(MOTORS_EVERY_MS)
+      // If the test closed while the answer was on its way, the 0s go next and don't wait.
+      if (!sentStop && motorTestOpen()) await nextMotorsRequest()
     }
+  }
+
+  /** Waits until the next MOTORS is due. The page being hidden ends the wait at once. */
+  function nextMotorsRequest(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, MOTORS_EVERY_MS)
+      endMotorsWait = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
   }
 
   /** The motor test can't go on. Why is noted, unless the link broke: the status says that. */
@@ -525,6 +575,7 @@ export function startPage(parts: PageParts): void {
   }
   // The sending goes on, and sends the 0s.
   stopMotorsButton.addEventListener('click', zeroSliders)
+  document.addEventListener('visibilitychange', pageShownOrHidden)
   directionButtons.forEach(({ normal, reversed }, motor) => {
     normal.addEventListener('click', () => void setDirection(motor, false))
     reversed.addEventListener('click', () => void setDirection(motor, true))
@@ -537,6 +588,9 @@ export function startPage(parts: PageParts): void {
       'The pretend flight controller works anywhere.'
   }
   refresh()
+  return () => {
+    document.removeEventListener('visibilitychange', pageShownOrHidden)
+  }
 }
 
 function changeRow({ setting, value }: Change): HTMLElement {
