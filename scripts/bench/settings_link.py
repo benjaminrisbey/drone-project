@@ -55,6 +55,9 @@ SAVED_SETTINGS = ["loaded", "nothing saved", "for another settings list", "damag
                   "partly loaded"]
 RESTARTED_BY = ["unknown", "power on", "reset pin", "the firmware", "watchdog", "brown-out"]
 FLAGS = ["link up", "angle mode", "sensor fault", "unsaved", "logging"]
+# LIVE's flight log, by its number.
+LOG_STATES = ["no card", "getting ready", "ready", "writing", "finishing",
+              "card unreadable or full", "card failed"]
 
 
 def crc8(data, crc=0):
@@ -168,8 +171,9 @@ def live(fd, quiet=False):
     gyro = struct.unpack_from("<3h", d, 13)
     target = struct.unpack_from("<3h", d, 19)
     motors = struct.unpack_from("<4H", d, 25)
-    battery, slowest, missed, nch = struct.unpack_from("<HHHB", d, 33)
-    channels = struct.unpack_from(f"<{nch}H", d, 40)
+    battery, slowest, missed = struct.unpack_from("<HHH", d, 33)
+    log, dropped, skipped, restarts, nch = struct.unpack_from("<BHHHB", d, 39)
+    channels = struct.unpack_from(f"<{nch}H", d, 47)
     flag_names = [name for bit, name in enumerate(FLAGS) if flags & (1 << bit)]
     if not quiet:
         print(f"LIVE {direction} t={t} ms, {STATES[state]}, won't arm: {BLOCKS[block]}, "
@@ -178,7 +182,11 @@ def live(fd, quiet=False):
               f"targets {[x / 10 for x in target]}")
         print(f"  motors {[m / 10 for m in motors]} %, battery {battery} mV, "
               f"slowest step {slowest} us, missed {missed}, channels {list(channels)}")
-    return dict(t=t, state=state, block=block, flags=flags, slowest=slowest, missed=missed, ms=ms)
+        print(f"  flight log: {LOG_STATES[log]}, {dropped} frames left out; motor frames skipped "
+              f"{skipped}, motor output restarts {restarts}")
+    return dict(t=t, state=state, block=block, flags=flags, slowest=slowest, missed=missed, ms=ms,
+                battery=battery, log=LOG_STATES[log], dropped=dropped, skipped=skipped,
+                restarts=restarts)
 
 
 def setting(fd, index):

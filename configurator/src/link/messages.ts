@@ -17,8 +17,9 @@ export const DIRECTION = 0x5021
 
 /**
  * The version of the message list this code speaks. 2: LIVE's reason not to arm can be "tilted",
- * "sensor fault" or "runaway takeoff". 3: STARTUP, and LIVE's reason not to arm can be "a part
- * didn't start".
+ * "sensor fault" or "runaway takeoff". 3: STARTUP, LIVE's reason not to arm can be "a part
+ * didn't start", and LIVE says where the flight log is and counts what the log and the motor
+ * outputs left out.
  */
 export const LIST_VERSION = 3
 
@@ -63,6 +64,17 @@ const ARM_BLOCKS = [
   "a part didn't start",
 ] as const
 
+/** Where the flight log is, in the order of LIVE's numbers for it. */
+const FLIGHT_LOGS = [
+  'no card',
+  'getting ready',
+  'ready',
+  'writing',
+  'finishing',
+  'card unreadable or full',
+  'card failed',
+] as const
+
 export interface Axes {
   roll: number
   pitch: number
@@ -79,8 +91,11 @@ export interface Live {
   sensorFault: boolean
   /** It holds settings it hasn't saved. */
   unsaved: boolean
-  /** A flight log is being written to the microSD card. */
-  logging: boolean
+  /**
+   * Where the flight log on the microSD card is. Arming starts one only from "ready". After
+   * "card unreadable or full" and "card failed" there is none until the firmware restarts.
+   */
+  flightLog: (typeof FLIGHT_LOGS)[number]
   attitudeDeg: Axes
   gyroDps: Axes
   rateTargetDps: Axes
@@ -89,6 +104,12 @@ export interface Live {
   batteryV: number
   slowestStepUs: number
   missedSteps: number
+  /** Frames left out of the log being written, or the last one: the card was too slow. */
+  logFramesDropped: number
+  /** Motor frames not sent because the one before was still going out. */
+  motorFramesSkipped: number
+  /** Times the motor outputs were started afresh because a frame never finished. */
+  motorRestarts: number
   /** Channel 1 first, as the radio sent them. */
   channelsUs: number[]
 }
@@ -241,7 +262,7 @@ export function encodeLive(live: Live): Uint8Array {
         (live.angleMode ? ANGLE_MODE : 0) |
         (live.sensorFault ? SENSOR_FAULT : 0) |
         (live.unsaved ? UNSAVED : 0) |
-        (live.logging ? LOGGING : 0),
+        (live.flightLog === 'writing' ? LOGGING : 0),
     )
   for (const axes of [live.attitudeDeg, live.gyroDps, live.rateTargetDps]) {
     writer.i16(tenths(axes.roll)).i16(tenths(axes.pitch)).i16(tenths(axes.yaw))
@@ -253,6 +274,10 @@ export function encodeLive(live: Live): Uint8Array {
     .u16(Math.round(live.batteryV * 1000))
     .u16(live.slowestStepUs)
     .u16(live.missedSteps)
+    .u8(FLIGHT_LOGS.indexOf(live.flightLog))
+    .u16(live.logFramesDropped)
+    .u16(live.motorFramesSkipped)
+    .u16(live.motorRestarts)
     .u8(live.channelsUs.length)
   for (const us of live.channelsUs) writer.u16(us)
   return writer.done()
@@ -277,6 +302,16 @@ export function parseLive(data: Uint8Array): Live {
   const batteryV = reader.u16() / 1000
   const slowestStepUs = reader.u16()
   const missedSteps = reader.u16()
+  // The "writing a flight log" flag says nothing this doesn't.
+  const flightLog = FLIGHT_LOGS[reader.u8()]
+  if (flightLog === undefined) {
+    throw new RangeError(
+      'the live data has a flight log state this page does not know',
+    )
+  }
+  const logFramesDropped = reader.u16()
+  const motorFramesSkipped = reader.u16()
+  const motorRestarts = reader.u16()
   const channelsUs = Array.from({ length: reader.u8() }, () => reader.u16())
   return {
     timeMs,
@@ -286,7 +321,7 @@ export function parseLive(data: Uint8Array): Live {
     angleMode: (flags & ANGLE_MODE) !== 0,
     sensorFault: (flags & SENSOR_FAULT) !== 0,
     unsaved: (flags & UNSAVED) !== 0,
-    logging: (flags & LOGGING) !== 0,
+    flightLog,
     attitudeDeg,
     gyroDps,
     rateTargetDps,
@@ -294,6 +329,9 @@ export function parseLive(data: Uint8Array): Live {
     batteryV,
     slowestStepUs,
     missedSteps,
+    logFramesDropped,
+    motorFramesSkipped,
+    motorRestarts,
     channelsUs,
   }
 }

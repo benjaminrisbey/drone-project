@@ -3,6 +3,8 @@
 // what the firmware measured around it.
 #pragma once
 
+#include "fw/fat32.hpp"
+
 #include <fc/flight_controller.hpp>
 #include <proto/bytes.hpp>
 
@@ -32,6 +34,23 @@ enum class LiveArmBlock : std::uint8_t {
 // fc::ArmBlock's reason as the link numbers it.
 [[nodiscard]] LiveArmBlock live_arm_block(fc::ArmBlock block) noexcept;
 
+// Where the flight log is, as the link numbers it.
+enum class LiveLog : std::uint8_t {
+    NoCard = 0,       // no card, or no FAT32 volume on it
+    GettingReady = 1, // the next log's place on the card is being found: arming now flies
+                      // without a log
+    Ready = 2,        // arming starts a log
+    Logging = 3,      // a log is being written
+    Finishing = 4,    // disarmed: what is left of the log is being written
+    Unusable = 5,     // the card couldn't be read, or has no room for a log: none until a restart
+    Failed = 6,       // the card failed while a log was being written: none until a restart
+};
+
+// Where the log is, from where its parts are: whether a card's volume was found, the planner of
+// the next log, and the writer.
+[[nodiscard]] LiveLog live_log(bool card, LogPlanner::State planner,
+                               LogFileWriter::State writer) noexcept;
+
 inline constexpr std::size_t kLiveMaxChannels = 16;
 
 struct LiveData {
@@ -42,14 +61,21 @@ struct LiveData {
     bool angle_mode{};
     bool sensor_fault{};
     bool unsaved{};
-    bool logging{};          // a flight log is being written
-    fc::Vec3 attitude_deg{}; // roll, pitch, yaw
+    LiveLog log{LiveLog::NoCard}; // the "writing a flight log" flag is this, when it is Logging
+    fc::Vec3 attitude_deg{};      // roll, pitch, yaw
     fc::Vec3 gyro_dps{};
     fc::Vec3 rate_target_dps{};
     std::array<float, 4> motors{}; // 0 .. 1
     std::uint16_t battery_mv{};
     std::uint32_t slowest_step_us{};
     std::uint32_t missed_steps{};
+    // Of the log being written, or the last one: frames left out because the card was too slow
+    // to make room for them, or had failed.
+    std::uint32_t log_frames_dropped{};
+    // The motor outputs' two counts (hal/motors.hpp): frames skipped because the one before was
+    // still going out, and times the outputs were started afresh because one never finished.
+    std::uint32_t motor_frames_skipped{};
+    std::uint32_t motor_restarts{};
     std::array<std::uint16_t, kLiveMaxChannels> channels_us{};
     std::size_t channel_count{};
 };

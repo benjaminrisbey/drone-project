@@ -161,3 +161,11 @@ frame, goes out only while disarmed, and while the IMU's readings have been bad 
 - **One frame per step.** If the last frame is still going out, the new one is skipped and
   counted (`Motors::skipped()`). A DShot600 frame takes under 40 µs, so in a 1 ms step it
   shouldn't happen.
+- **A frame that never ends doesn't end the frames.** The DMA streams switch themselves off as
+  a frame ends, and a new frame waits for that. If they are still on 500 µs after a frame
+  began, it isn't going out any more: the DMA or its timer has stopped. The driver then sets
+  both timers and both streams up again, as at start-up, sends the new frame, and counts it
+  (`Motors::restarts()`). Otherwise every later frame would be skipped, and the ESC, hearing
+  nothing, would stop the motors. Nothing is known to cause it, and the self-test makes it
+  happen on purpose. The settings page shows both counts
+  ([Live data](../firmware/3-settings-link.md#live-data)).

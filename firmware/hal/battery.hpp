@@ -20,7 +20,8 @@ public:
     // and it collects it on a later pass.
     void poll(std::uint32_t now_ms) noexcept;
 
-    // The pack's voltage in millivolts, smoothed. 0 if the board can't measure it, or hasn't yet.
+    // The pack's voltage in millivolts, smoothed. 0 if the board can't measure it, hasn't yet,
+    // or has had no reading for half a second: it comes back when the readings do.
     [[nodiscard]] std::uint16_t millivolts() const noexcept;
 };
 

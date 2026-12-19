@@ -280,7 +280,8 @@ bool readying_next_log() {
 // folder and the FAT), then the sectors it will change (the writer keeps them as they were).
 // Each read waits for the card, a millisecond or two, so only while disarmed: one that arms
 // before the log is ready flies without one, and this goes on from where it was afterwards.
-// If the card can't be read or has no room, there is no log until the next start-up.
+// If the card can't be read or has no room, there is no log until the next start-up. Which of
+// these it is, the settings page is told (LIVE's flight log: fw::live_log).
 void ready_next_log(bool disarmed) {
     if (!disarmed) {
         return;
@@ -376,7 +377,10 @@ public:
             live.arm_block = fw::LiveArmBlock::StartUpFault;
         }
         live.battery_mv = g_battery.millivolts(); // 0 on a board that can't measure it
-        live.logging = g_flight_log.logging();
+        live.log = fw::live_log(g_volume.has_value(), g_log_planner.state(), g_log_writer.state());
+        live.log_frames_dropped = g_flight_log.dropped();
+        live.motor_frames_skipped = g_motors.skipped();
+        live.motor_restarts = g_motors.restarts();
         live.link_up = g_link_ok;
         live.slowest_step_us = g_slowest_step_us;
         live.missed_steps = g_missed_steps;

@@ -11,7 +11,7 @@ export function liveRows(live: Live): [label: string, text: string][] {
     ['Radio link', live.radioLinkUp ? 'up' : 'down'],
     ['Mode', live.angleMode ? 'angle' : 'acro'],
     ['Sensors', live.sensorFault ? 'fault' : 'ok'],
-    ['Flight log', live.logging ? 'writing' : 'not writing'],
+    ['Flight log', flightLog(live)],
     ['Roll, pitch, yaw', `${axes(live.attitudeDeg)} deg`],
     ['Gyro', `${axes(live.gyroDps)} deg/s`],
     ['Rate target', `${axes(live.rateTargetDps)} deg/s`],
@@ -19,6 +19,8 @@ export function liveRows(live: Live): [label: string, text: string][] {
     ['Battery', `${live.batteryV.toFixed(2)} V`],
     ['Slowest step', `${live.slowestStepUs} us`],
     ['Missed steps', String(live.missedSteps)],
+    ['Motor frames skipped', String(live.motorFramesSkipped)],
+    ['Motor output restarts', String(live.motorRestarts)],
     [
       'Radio channels',
       live.channelsUs.length > 0 ? `${live.channelsUs.join(', ')} us` : 'none',
@@ -39,6 +41,30 @@ export function showLive(list: HTMLElement, live: Live): void {
     const reading = list.children[row * 2 + 1]
     if (reading) reading.textContent = text
   })
+}
+
+/** Where the log is, in words, and how many frames it has had to leave out, if any. */
+function flightLog(live: Live): string {
+  const leftOut =
+    live.logFramesDropped > 0
+      ? `, ${live.logFramesDropped} frames left out`
+      : ''
+  switch (live.flightLog) {
+    case 'getting ready':
+      // Arming starts a log only once one is ready.
+      return live.state === 'disarmed'
+        ? 'getting ready'
+        : 'none for this flight: it armed before one was ready'
+    case 'card unreadable or full':
+      return 'none until a restart: the card is unreadable or full'
+    case 'card failed':
+      return `none until a restart: the card failed${leftOut}`
+    case 'no card':
+    case 'ready':
+    case 'writing':
+    case 'finishing':
+      return live.flightLog + leftOut
+  }
 }
 
 function axes({ roll, pitch, yaw }: Axes): string {

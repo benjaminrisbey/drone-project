@@ -50,6 +50,7 @@ fw::LiveData example_sample(int which) {
         d.motors = {0.125F, 0.13F, 0.12F, 0.128F};
         d.battery_mv = 16800;
         d.slowest_step_us = 180;
+        d.log = fw::LiveLog::Ready;
         d.channels_us = {1500, 1500, 1000, 1500};
         d.channel_count = 4;
     } else if (which == 2) { // "live reply armed"
@@ -65,7 +66,11 @@ fw::LiveData example_sample(int which) {
         d.battery_mv = 14800;
         d.slowest_step_us = 412;
         d.missed_steps = 3;
-    } else { // "live reply failsafe": both counters are past what their fields can carry
+        d.log = fw::LiveLog::Logging;
+        d.log_frames_dropped = 7;
+        d.motor_frames_skipped = 2;
+        d.motor_restarts = 1;
+    } else { // "live reply failsafe": every counter is past what its field can carry
         d.time_ms = 4294967295U;
         d.state = fc::ArmState::Failsafe;
         d.arm_block = fw::LiveArmBlock::None;
@@ -73,6 +78,10 @@ fw::LiveData example_sample(int which) {
         d.motors = {0.3F, 0.3F, 0.3F, 0.3F};
         d.slowest_step_us = 70000;
         d.missed_steps = 70000;
+        d.log = fw::LiveLog::Failed;
+        d.log_frames_dropped = 70000;
+        d.motor_frames_skipped = 70000;
+        d.motor_restarts = 70000;
         d.channels_us = {988};
         d.channel_count = 1;
     }
@@ -119,6 +128,7 @@ public:
         d.angle_mode = true;
         d.battery_mv = 16800;
         d.slowest_step_us = 180;
+        d.log = fw::LiveLog::Ready;
         d.channels_us = {1500, 1500, 1000, 1500};
         d.channel_count = 4;
         return d;
