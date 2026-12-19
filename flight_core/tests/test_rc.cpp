@@ -3,6 +3,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <fc/rc.hpp>
 
+#include <limits>
+
 using Catch::Matchers::WithinAbs;
 
 // Expected values are worked out from how each function is meant to behave (the formulas
@@ -230,4 +232,69 @@ TEST_CASE("stick command keeps the stick's sign", "[rc]") {
         CAPTURE(raw);
         CHECK(fc::stick_to_command(-raw, 0.05F, 0.3F) == -fc::stick_to_command(raw, 0.05F, 0.3F));
     }
+}
+
+// ---------------------------------------------------------------------------
+// The MODE switch
+// ---------------------------------------------------------------------------
+
+TEST_CASE("MODE down is angle mode, and the middle and up are acro, as Betaflight on our Lucid",
+          "[rc]") {
+    // Betaflight's `aux 1 1 1 900 1200`: angle mode from 900 to 1200 us, -1 to -0.6 here.
+    CHECK(fc::mode_from_switch(-1.0F) == fc::Mode::Angle);
+    CHECK(fc::mode_from_switch(-0.6F) == fc::Mode::Angle);
+    CHECK(fc::mode_from_switch(-0.55F) == fc::Mode::Acro);
+    CHECK(fc::mode_from_switch(0.0F) == fc::Mode::Acro);
+    CHECK(fc::mode_from_switch(1.0F) == fc::Mode::Acro);
+}
+
+TEST_CASE("A MODE switch position that isn't a number reads as angle mode", "[rc]") {
+    CHECK(fc::mode_from_switch(std::numeric_limits<float>::quiet_NaN()) == fc::Mode::Angle);
+}
+
+TEST_CASE("MODE up asks for return to home, and nothing else does", "[rc]") {
+    CHECK(fc::rth_from_switch(1.0F));
+    CHECK_FALSE(fc::rth_from_switch(0.0F));
+    CHECK_FALSE(fc::rth_from_switch(-1.0F));
+}
+
+// ---------------------------------------------------------------------------
+// actual_rate_dps: Betaflight's "Actual" rates
+// ---------------------------------------------------------------------------
+
+TEST_CASE("actual rates: the centre rate near the middle, the max rate at full stick", "[rc]") {
+    // Worked by hand from Betaflight's applyActualRates: center x + (max - center) |x| x, no expo.
+    CHECK(fc::actual_rate_dps(0.0F, 70.0F, 670.0F, 0.0F) == 0.0F);
+    CHECK_THAT(fc::actual_rate_dps(1.0F, 70.0F, 670.0F, 0.0F), WithinAbs(670.0, 1e-3));
+    CHECK_THAT(fc::actual_rate_dps(-1.0F, 70.0F, 670.0F, 0.0F), WithinAbs(-670.0, 1e-3));
+    CHECK_THAT(fc::actual_rate_dps(0.5F, 70.0F, 670.0F, 0.0F), WithinAbs(35.0 + 150.0, 1e-3));
+    CHECK_THAT(fc::actual_rate_dps(-0.25F, 70.0F, 670.0F, 0.0F), WithinAbs(-(17.5 + 37.5), 1e-3));
+    // Near the middle it rises at the centre rate: 0.01 of a stick, 0.7 + 0.06.
+    CHECK_THAT(fc::actual_rate_dps(0.01F, 70.0F, 670.0F, 0.0F), WithinAbs(0.76, 1e-4));
+}
+
+TEST_CASE("actual rates: expo pushes the rise out towards the ends", "[rc]") {
+    // Expo 1: the part above the centre rate grows as x^6 rather than x^2: at half stick,
+    // 35 + 600 x 0.5 x 0.5^5 = 44.375. Full stick is still the max.
+    CHECK_THAT(fc::actual_rate_dps(0.5F, 70.0F, 670.0F, 1.0F), WithinAbs(44.375, 1e-3));
+    CHECK_THAT(fc::actual_rate_dps(1.0F, 70.0F, 670.0F, 1.0F), WithinAbs(670.0, 1e-3));
+    // Expo 0.5, half stick: 35 + 600 x 0.5 x (0.5^5 x 0.5 + 0.5 x 0.5) = 114.6875.
+    CHECK_THAT(fc::actual_rate_dps(0.5F, 70.0F, 670.0F, 0.5F), WithinAbs(114.6875, 1e-3));
+}
+
+TEST_CASE("actual rates: with the centre as fast as full stick, a straight line", "[rc]") {
+    for (const float stick : {-1.0F, -0.3F, 0.2F, 0.9F}) {
+        CAPTURE(stick);
+        CHECK_THAT(fc::actual_rate_dps(stick, 400.0F, 400.0F, 0.7F),
+                   WithinAbs(static_cast<double>(stick) * 400.0, 1e-3));
+    }
+}
+
+TEST_CASE("actual rates: a centre above the max gives the centre at full stick, as Betaflight",
+          "[rc]") {
+    CHECK_THAT(fc::actual_rate_dps(1.0F, 500.0F, 300.0F, 0.0F), WithinAbs(500.0, 1e-3));
+}
+
+TEST_CASE("actual rates: a stick past the end is held at it", "[rc]") {
+    CHECK_THAT(fc::actual_rate_dps(1.3F, 70.0F, 670.0F, 0.0F), WithinAbs(670.0, 1e-3));
 }

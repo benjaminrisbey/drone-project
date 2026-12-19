@@ -4,6 +4,8 @@
 #include <fc/rate_controller.hpp>
 #include <fc/types.hpp>
 
+#include <utility>
+
 using Catch::Matchers::WithinAbs;
 
 // The rate loop on its own: the sticks' setpoint, and three PIDs. The tests use their own gains,
@@ -30,13 +32,22 @@ fc::RateConfig i_only() {
     return cfg;
 }
 
+// Rates that are a straight line: the centre as fast as full stick.
+fc::RateConfig linear(fc::Vec3 max_dps) {
+    fc::RateConfig cfg;
+    cfg.max_rate_dps = max_dps;
+    cfg.center_dps = max_dps;
+    return cfg;
+}
+
 } // namespace
 
-TEST_CASE("rate setpoint is each stick times its axis's maximum rate", "[rate controller]") {
+TEST_CASE("with straight-line rates, the setpoint is each stick times its axis's rate",
+          "[rate controller]") {
     fc::RcInput rc;
     rc.roll = 0.5F;
     rc.yaw = -1.0F;
-    const fc::Vec3 sp = fc::rate_setpoint_dps(rc, {.x = 360.0F, .y = 300.0F, .z = 270.0F});
+    const fc::Vec3 sp = fc::rate_setpoint_dps(rc, linear({.x = 360.0F, .y = 300.0F, .z = 270.0F}));
     CHECK_THAT(sp.x, WithinAbs(180.0, 1e-4));
     CHECK(sp.y == 0.0F);
     CHECK_THAT(sp.z, WithinAbs(-270.0, 1e-4));
@@ -46,8 +57,26 @@ TEST_CASE("rate setpoint for pitch forward is nose down, a negative pitch rate",
           "[rate controller]") {
     fc::RcInput rc;
     rc.pitch = 0.5F;
-    CHECK_THAT(fc::rate_setpoint_dps(rc, {.x = 360.0F, .y = 360.0F, .z = 270.0F}).y,
+    CHECK_THAT(fc::rate_setpoint_dps(rc, linear({.x = 360.0F, .y = 360.0F, .z = 270.0F})).y,
                WithinAbs(-180.0, 1e-4));
+}
+
+TEST_CASE("the default rates are Betaflight's: 70 at the centre, 670 at full stick, no expo",
+          "[rate controller]") {
+    // 70 x + 600 x |x|: a quarter stick 17.5 + 37.5, half 35 + 150.
+    const fc::RateConfig defaults;
+    fc::RcInput rc;
+    for (const auto [stick, dps] : {std::pair{0.25F, 55.0}, {0.5F, 185.0}, {1.0F, 670.0}}) {
+        CAPTURE(stick);
+        rc.roll = stick;
+        rc.yaw = -stick;
+        CHECK_THAT(fc::rate_setpoint_dps(rc, defaults).x, WithinAbs(dps, 1e-3));
+        CHECK_THAT(fc::rate_setpoint_dps(rc, defaults).z, WithinAbs(-dps, 1e-3));
+    }
+    const fc::Vec3 full = fc::full_stick_rate_dps(defaults);
+    CHECK(full.x == 670.0F);
+    CHECK(full.y == 670.0F);
+    CHECK(full.z == 670.0F);
 }
 
 TEST_CASE("rate controller drives each axis towards its setpoint", "[rate controller]") {
@@ -95,6 +124,17 @@ TEST_CASE("rate controller reset clears the I terms", "[rate controller]") {
         rates.update({.x = 10.0F, .y = 10.0F, .z = 10.0F}, {}, 0.5F, kDt);
     }
     rates.reset();
+    for (const fc::PidTerms& t : rates.terms()) {
+        CHECK(t.i == 0.0F);
+    }
+}
+
+TEST_CASE("rate controller clear_i clears the I terms", "[rate controller]") {
+    fc::RateController rates(i_only());
+    for (int i = 0; i < 100; ++i) {
+        rates.update({.x = 10.0F, .y = 10.0F, .z = 10.0F}, {}, 0.5F, kDt);
+    }
+    rates.clear_i();
     for (const fc::PidTerms& t : rates.terms()) {
         CHECK(t.i == 0.0F);
     }

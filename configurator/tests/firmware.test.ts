@@ -186,7 +186,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
     it('hello: the version of the list, the board and the firmware', async () => {
       const hello = await sayHello(new Link(board()))
       expect(hello).toMatchObject({
-        listVersion: 1,
+        listVersion: 2,
         firmwareVersion: '0.1.0',
         board: 'TBS-LUCID-H7',
       })

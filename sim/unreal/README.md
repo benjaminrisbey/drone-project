@@ -111,7 +111,8 @@ above.
 ## Flying
 
 Fly with the Boxer (next section): throttle down and ARM off while the gyro calibrates, a second
-and a half after Play, then ARM on. MODE picks acro or angle mode. Nothing crashes the quad: it
+and a half after Play, then ARM on. MODE picks angle mode when it's down and acro in the middle or
+up, as Betaflight is set up on the real quad. Nothing crashes the quad: it
 bounces off whatever it hits, a hard landing too, and flies on. The screen shows only what the
 pilot needs, at the top left: that there's no radio, armed or not and what stops it arming, the
 mode. The line at the bottom lists the two keys:
@@ -230,10 +231,10 @@ The tests can't hold the sticks. After changing the game or the radio, fly it:
 - [ ] Every stick moves the quad the right way, in each camera view: roll right banks right, pitch
       forward dips the nose and flies forward, yaw right turns it clockwise seen from above,
       throttle up climbs.
-- [ ] **Angle mode** (the screen says which mode MODE gives): take off and hover, then let go of
+- [ ] **Angle mode** (MODE down; the screen says which mode it gives): take off and hover, then let go of
       the right stick, and the quad levels itself. Full roll or pitch leans it 55 degrees and no
       further. Fly round the ruins in the chase view.
-- [ ] **Acro mode:** the sticks set rotation rates, and with them centred the quad holds its
+- [ ] **Acro mode** (MODE in the middle): the sticks set rotation rates, and with them centred the quad holds its
       attitude. Roll and flip it, and fly between the trees in FPV.
 - [ ] In FPV, the camera's tilt (Project Settings, Game, Drone Simulator) changes the view at once.
 - [ ] **Over Bluetooth:** pair the module's BLE Joystick and pull the USB cable. Everything above

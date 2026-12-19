@@ -19,7 +19,7 @@ TEST_CASE("Channel microseconds map onto -1 .. +1") {
 }
 
 TEST_CASE("Sticks, throttle and switches come from AETR channels") {
-    // Roll full right, pitch centred, throttle low, yaw full left, ARM on, mode low (acro).
+    // Roll full right, pitch centred, throttle low, yaw full left, ARM on, mode down (angle).
     const std::array<std::uint16_t, 8> ch{2000, 1500, 1000, 1000, 2000, 1000, 1500, 1500};
     const auto rc = fw::rc_from_channels(ch, true);
     CHECK(rc.roll == 1.0F);
@@ -27,28 +27,35 @@ TEST_CASE("Sticks, throttle and switches come from AETR channels") {
     CHECK(rc.yaw == -1.0F);
     CHECK(rc.throttle == 0.0F);
     CHECK(rc.arm_switch);
-    CHECK(rc.mode == fc::Mode::Acro);
+    CHECK(rc.mode == fc::Mode::Angle);
     CHECK_FALSE(rc.rth_switch);
     CHECK(rc.link_ok);
 }
 
-TEST_CASE("The mode switch's middle is angle, and its top adds RTH") {
+TEST_CASE("The mode switch's middle is acro, and its top adds RTH, as Betaflight is set up") {
+    // Betaflight on our Lucid H7: `aux 1 1 1 900 1200`, angle mode on channel 6 from 900 to
+    // 1200 us, and acro above.
     std::array<std::uint16_t, 6> ch{1500, 1500, 1500, 1500, 1000, 1500};
     auto rc = fw::rc_from_channels(ch, true);
-    CHECK(rc.mode == fc::Mode::Angle);
+    CHECK(rc.mode == fc::Mode::Acro);
     CHECK_FALSE(rc.rth_switch);
     CHECK_FALSE(rc.arm_switch);
     CHECK_THAT(rc.throttle, WithinAbs(0.5, 1e-6));
     ch[5] = 2000;
     rc = fw::rc_from_channels(ch, true);
-    CHECK(rc.mode == fc::Mode::Angle);
+    CHECK(rc.mode == fc::Mode::Acro);
     CHECK(rc.rth_switch);
+    ch[5] = 1200;
+    CHECK(fw::rc_from_channels(ch, true).mode == fc::Mode::Angle);
+    ch[5] = 1225;
+    CHECK(fw::rc_from_channels(ch, true).mode == fc::Mode::Acro);
 }
 
-TEST_CASE("Missing channels are safe: throttle low, ARM off") {
+TEST_CASE("Missing channels are safe: throttle low, ARM off, angle mode") {
     const auto rc = fw::rc_from_channels({}, false);
     CHECK(rc.throttle == 0.0F);
     CHECK_FALSE(rc.arm_switch);
+    CHECK(rc.mode == fc::Mode::Angle);
     CHECK_FALSE(rc.link_ok);
 }
 

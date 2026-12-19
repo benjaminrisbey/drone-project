@@ -5,6 +5,7 @@
 #include <fc/quaternion.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
@@ -81,10 +82,22 @@ TEST_CASE("Live data takes the flight controller's state") {
     CHECK(live.motors[3] == 0.4F);
 }
 
-TEST_CASE("Why it won't arm keeps fc::ArmBlock's numbers") {
+TEST_CASE("Why it won't arm goes on the link as the wiki numbers it") {
+    // docs/firmware/3-settings-link.md, "Live data". 6, a tool talking, is the firmware's own.
+    const auto [block, number] = GENERATE(table<fc::ArmBlock, int>({
+        {fc::ArmBlock::None, 0},
+        {fc::ArmBlock::NoLink, 1},
+        {fc::ArmBlock::NotCalibrated, 2},
+        {fc::ArmBlock::SwitchOff, 3},
+        {fc::ArmBlock::ThrottleHigh, 4},
+        {fc::ArmBlock::SwitchNotCycled, 5},
+        {fc::ArmBlock::Tilted, 7},
+        {fc::ArmBlock::SensorFault, 8},
+        {fc::ArmBlock::RunawayTakeoff, 9},
+    }));
     fc::State state;
-    state.arm_block = fc::ArmBlock::SwitchNotCycled;
+    state.arm_block = block;
     fw::LiveData live;
     fw::fill_from_state(state, live);
-    CHECK(static_cast<int>(live.arm_block) == 5);
+    CHECK(static_cast<int>(live.arm_block) == number);
 }

@@ -20,8 +20,16 @@ bool exti_enable(Pin pin, bool rising, EdgeCallback callback, std::uint8_t prior
 
 // Erases the settings' sector and writes `bytes` at its start. Takes one to two seconds: only
 // while the motors are stopped. Returns false if the flash reported an error or `bytes` don't
-// read back.
+// read back. It feeds the watchdog while it waits for the flash.
 bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept;
+
+// The chip's own watchdog, which runs from a clock of its own: once started it restarts the
+// chip unless it is fed at least every `timeout_ms` (1 to 4095), and nothing but a restart stops
+// it. It stands still while a debugger has the CPU stopped. Doesn't wait for the timeout to take
+// hold: for the first few tens of milliseconds the watchdog may still allow longer.
+void watchdog_start(std::uint32_t timeout_ms) noexcept;
+// Starts its count again. Does nothing if it isn't running.
+void watchdog_feed() noexcept;
 
 [[noreturn]] void system_reset() noexcept;
 

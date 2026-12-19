@@ -9,8 +9,8 @@
 
 namespace sim {
 
-// Where the sticks are, as the radio reports them, before the deadband and expo the flight
-// controller's input gets: -1 .. +1 each, the throttle too (-1 is all the way down).
+// Where the sticks are, as the radio reports them, before the flight controller's rates curve:
+// -1 .. +1 each, the throttle too (-1 is all the way down).
 struct StickPositions {
     float roll{};     // + right
     float pitch{};    // + forward

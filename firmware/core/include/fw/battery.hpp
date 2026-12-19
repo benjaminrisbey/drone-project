@@ -39,6 +39,46 @@ private:
     bool any_{};
 };
 
+// What the pack's voltage tells the pilot, worked out as Betaflight does with its defaults
+// (sensors/battery.c): whether a pack is plugged in, how many cells it has, and how much is
+// left. For the battery telemetry the radio shows. The voltage is smoothed more than
+// BatteryMeter's: through a low-pass filter at 1/3 Hz (Betaflight's vbat_display_lpf_period, 3
+// s), which takes about half a second to follow a change, so that a punch-out's sag doesn't read
+// as an empty pack.
+class BatteryGauge {
+public:
+    static constexpr std::uint32_t kCellFullMv = 4300;   // vbatmaxcellvoltage
+    static constexpr std::uint32_t kCellEmptyMv = 3300;  // vbatmincellvoltage
+    static constexpr std::uint32_t kNotPresentMv = 3000; // vbatnotpresentcellvoltage
+    static constexpr std::uint8_t kMostCells = 8;        // MAX_AUTO_DETECT_CELL_COUNT
+    static constexpr float kCutoffHz = 1.0F / 3.0F;
+    // A pack is counted, or found gone, only once the smoothed voltage has stayed within this
+    // much for this long: so not while it is still climbing after being plugged in
+    // (sensors/voltage.c, VOLTAGE_STABLE_MAX_DELTA and its ten 100 ms checks).
+    static constexpr float kSteadyMv = 100.0F;
+    static constexpr std::uint32_t kSteadyMs = 1000;
+
+    // Takes the pack's voltage, BatteryMeter's, at now_ms. 0, for a board that hasn't measured
+    // yet or can't, is left out.
+    void update(std::uint16_t pack_mv, std::uint32_t now_ms) noexcept;
+
+    // The smoothed voltage, in millivolts: 0 until the first reading.
+    [[nodiscard]] std::uint32_t millivolts() const noexcept;
+    // The cells counted when the pack was found: its voltage over 4.3 V, plus one, as Betaflight
+    // counts them. 0 with no pack, as on USB alone, when the pin reads a volt or two.
+    [[nodiscard]] std::uint8_t cells() const noexcept;
+    // What is left, 0 to 100: where the voltage is between 3.3 and 4.3 V a cell. 0 with no pack.
+    [[nodiscard]] std::uint8_t percent() const noexcept;
+
+private:
+    float mv_{};
+    bool any_{};
+    std::uint32_t last_ms_{};
+    float steady_mv_{};
+    std::uint32_t steady_since_ms_{};
+    std::uint8_t cells_{};
+};
+
 // The chip's analog supply, from the chip's own measurements of it. Smoothed as the battery is,
 // and only believed near the 3.3 V it is meant to be: a measurement far from that says the
 // converter is wrong, not the supply, and a battery voltage worked out from it would be wrong

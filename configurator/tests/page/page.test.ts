@@ -246,7 +246,7 @@ describe('connecting', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 2,
+        listVersion: 3,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -255,7 +255,7 @@ describe('connecting', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(text('status')).toBe(
-      'This page speaks version 1 of the message list, and the firmware speaks version 2.',
+      'This page speaks version 2 of the message list, and the firmware speaks version 3.',
     )
     expect(transport.closed).toBe(true)
   })

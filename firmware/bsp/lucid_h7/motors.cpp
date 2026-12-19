@@ -214,6 +214,16 @@ bool Motors::write_command(std::size_t motor, std::uint16_t command) noexcept {
     return true;
 }
 
+bool Motors::write_command_to_all(std::uint16_t command) noexcept {
+    if (protocol_ == MotorProtocol::Pwm || command == 0 || command > proto::kDshotCommandMax) {
+        return false;
+    }
+    std::array<std::uint16_t, 4> frames{};
+    frames.fill(proto::dshot_frame(command, true));
+    send_frames(frames);
+    return true;
+}
+
 void Motors::send_frames(const std::array<std::uint16_t, 4>& frames) noexcept {
     if (((DMA1_Stream0->CR | DMA1_Stream1->CR) & DMA_SxCR_EN) != 0) {
         skipped_ = skipped_ + 1; // the last frame is still going out
@@ -242,6 +252,9 @@ void Motors::send_frames(const std::array<std::uint16_t, 4>& frames) noexcept {
     DMA1_Stream0->NDTR = g_tim3_buffer.size();
     DMA1_Stream1->M0AR = reinterpret_cast<std::uint32_t>(g_tim5_buffer.data());
     DMA1_Stream1->NDTR = g_tim5_buffer.size();
+    // The buffers are written before the streams start: the CPU's writes to memory and to the DMA's
+    // registers go by different paths, which the architecture doesn't keep in order without this.
+    __DSB();
     // The DMA answers the waiting requests at once: slot 0's widths go into the CCRs' holding
     // registers.
     DMA1_Stream0->CR |= DMA_SxCR_EN;

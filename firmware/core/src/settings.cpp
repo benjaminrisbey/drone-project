@@ -35,7 +35,8 @@ constexpr std::array kRows{
     Row{"rates.max_rate_dps.pitch", "deg/s", 100.0F, 2000.0F, FW_FIELD(rates.max_rate_dps.y)},
     Row{"rates.max_rate_dps.yaw", "deg/s", 100.0F, 2000.0F, FW_FIELD(rates.max_rate_dps.z)},
     Row{"angle.max_tilt_deg", "deg", 10.0F, 80.0F, FW_FIELD(angle.max_tilt_deg)},
-    Row{"angle.kp", "", 0.0F, 20.0F, FW_FIELD(angle.kp)},
+    // Not 0: failsafe flies angle mode, and with no gain it wouldn't level.
+    Row{"angle.kp", "", 1.0F, 20.0F, FW_FIELD(angle.kp)},
     Row{"angle.max_rate_dps", "deg/s", 50.0F, 1000.0F, FW_FIELD(angle.max_rate_dps)},
     // The rate loop
     Row{"rates.roll.kp", "", 0.0F, 0.05F, FW_FIELD(rates.roll.kp)},
@@ -61,6 +62,18 @@ constexpr std::array kRows{
     Row{"gyro_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(gyro_cutoff_hz)},
     // The motors
     Row{"motor_idle", "", 0.0F, 0.2F, FW_FIELD(motor_idle)},
+    // Angle mode's level, after the rest so that their numbers stay as they were: set each to
+    // what the live view reads with the quad standing level.
+    Row{"angle.trim_roll_deg", "deg", -10.0F, 10.0F, FW_FIELD(angle.trim_roll_deg)},
+    Row{"angle.trim_pitch_deg", "deg", -10.0F, 10.0F, FW_FIELD(angle.trim_pitch_deg)},
+    // The rest of Betaflight's "Actual" rates, beside rates.max_rate_dps at the top, and within
+    // Betaflight's own limits for them: its centre sensitivity and its expo.
+    Row{"rates.center_dps.roll", "deg/s", 10.0F, 2000.0F, FW_FIELD(rates.center_dps.x)},
+    Row{"rates.center_dps.pitch", "deg/s", 10.0F, 2000.0F, FW_FIELD(rates.center_dps.y)},
+    Row{"rates.center_dps.yaw", "deg/s", 10.0F, 2000.0F, FW_FIELD(rates.center_dps.z)},
+    Row{"rates.expo.roll", "", 0.0F, 1.0F, FW_FIELD(rates.expo.x)},
+    Row{"rates.expo.pitch", "", 0.0F, 1.0F, FW_FIELD(rates.expo.y)},
+    Row{"rates.expo.yaw", "", 0.0F, 1.0F, FW_FIELD(rates.expo.z)},
 };
 
 #undef FW_FIELD

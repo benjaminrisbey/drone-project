@@ -1,0 +1,59 @@
+# Betaflight's tune on this board, as this firmware's settings. On the settings page: Restore
+# (choose this file), then Write and Save. It changes only the settings it names: the filters,
+# motor idle and level trims stay as they are.
+#
+# From the Lucid H7's Betaflight diff of 18 December 2026 (Betaflight 2026.6.2), whose PID and
+# rate profiles were Betaflight's defaults: so this is Betaflight's default tune, worked into
+# our units with Betaflight's own scales (flight/pid.h). The quad hadn't flown on it then. Once
+# it has, and has been tuned there, its own numbers go here the same way. A gain of ours is the
+# motor command, out of 1, per degree a second of error:
+#
+#   P: Betaflight's P x 0.032029 / 1000      (PTERM_SCALE, then PID_MIXER_SCALING)
+#   I: Betaflight's I x 0.244381 / 1000      (ITERM_SCALE), per second
+#   D: Betaflight's D x 0.000529 / 1000      (DTERM_SCALE), per degree a second squared
+#
+# Roll P 45, I 80, D 30; pitch P 47, I 84, D 34; yaw P 45, I 80, D 0. The PID sum is held within
+# 500 on roll and pitch and 400 on yaw, and the I term within 80 % of that (iterm_windup). Angle
+# mode: strength 50, which is 5 deg/s per degree, and a 60 degree limit.
+#
+# Rates, the "Actual" type, on every axis: centre sensitivity 70 (rc_rate 7, x 10 deg/s), max
+# rate 670 (rates 67, x 10) and expo 0 (rc_expo, out of 100). Ours are the same curve
+# (fc::actual_rate_dps).
+#
+# What doesn't come across, because this firmware has nothing for it: feedforward (F 120 and
+# 125), D max (40 and 46), iterm relax, TPA, anti-gravity, the RPM filter and the dynamic notch.
+# So the sticks will feel softer than on Betaflight. Our filters are left as they are: lighter
+# ones, like Betaflight's, would let motor noise through without its RPM filter.
+#
+# firmware/tests/test_betaflight_tune.cpp checks these numbers against the working above.
+
+rates.roll.kp = 0.00144
+rates.roll.ki = 0.0196
+rates.roll.kd = 0.000016
+rates.roll.i_limit = 0.4
+rates.roll.output_limit = 0.5
+
+rates.pitch.kp = 0.00151
+rates.pitch.ki = 0.0205
+rates.pitch.kd = 0.000018
+rates.pitch.i_limit = 0.4
+rates.pitch.output_limit = 0.5
+
+rates.yaw.kp = 0.00144
+rates.yaw.ki = 0.0196
+rates.yaw.kd = 0
+rates.yaw.i_limit = 0.32
+rates.yaw.output_limit = 0.4
+
+angle.kp = 5
+angle.max_tilt_deg = 60
+
+rates.max_rate_dps.roll = 670
+rates.max_rate_dps.pitch = 670
+rates.max_rate_dps.yaw = 670
+rates.center_dps.roll = 70
+rates.center_dps.pitch = 70
+rates.center_dps.yaw = 70
+rates.expo.roll = 0
+rates.expo.pitch = 0
+rates.expo.yaw = 0

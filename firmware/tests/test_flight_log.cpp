@@ -1,0 +1,247 @@
+// The flight log (fw/flight_log.hpp): what a frame holds, in Betaflight's units and on its axes,
+// and when a log begins and ends. A whole log decoded by Betaflight's own decoder is in
+// scripts/check-flight-log.sh.
+
+#include "memory_card.hpp"
+
+#include <fw/fat32.hpp>
+#include <fw/flight_log.hpp>
+#include <proto/dshot.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Three = std::array<std::int32_t, 3>;
+using Four = std::array<std::int32_t, 4>;
+
+fw::FlightLogStep step_of(const fc::State& s, const fc::RcInput& rc, std::uint32_t time_us = 0) {
+    return {.time_us = time_us,
+            .state = &s,
+            .rc = &rc,
+            .motors = {0.0F, 0.055F, 1.0F, 0.5F},
+            .battery_mv = 25004,
+            .link_ok = true};
+}
+
+// A card with a log ready on it.
+struct Card {
+    test::MemoryCard card;
+    std::array<std::uint8_t, fw::kSector> sector{};
+    std::array<std::uint8_t, fw::kSector> fat{};
+    std::vector<std::uint8_t> ring = std::vector<std::uint8_t>(64 * fw::kSector);
+    std::array<std::uint8_t, fw::kSector> meta{};
+    fw::Fat32 fs{};
+    fw::LogFileWriter writer{ring, meta};
+
+    Card() {
+        (void)test::format(card);
+        fs = fw::fat32_mount(card, sector).value();
+        const auto plan = fw::fat32_plan_log(card, fs, fs.next_free_hint, sector);
+        REQUIRE(plan);
+        REQUIRE(writer.prepare(card, fs, *plan));
+    }
+
+    // Polls the writer until the log is on the card, and reads it back.
+    std::string finish() {
+        test::SlowCard slow{card, 1};
+        for (std::uint32_t now = 0;
+             now < 100'000 && writer.state() == fw::LogFileWriter::State::Ending; ++now) {
+            writer.poll(slow, now);
+        }
+        REQUIRE(writer.state() == fw::LogFileWriter::State::Done);
+        std::array<fw::LogFile, 1> logs{};
+        REQUIRE(fw::fat32_logs(card, fs, logs, sector) == std::optional<std::size_t>{1});
+        fw::FileReader r;
+        r.open(fs, logs[0]);
+        std::vector<std::uint8_t> bytes(logs[0].size);
+        REQUIRE(r.read(card, 0, bytes, sector, fat) == std::optional<std::size_t>{bytes.size()});
+        return {bytes.begin(), bytes.end()};
+    }
+};
+
+// Steps the log through `armed` steps between two disarmed ones, ending in `end`.
+void fly(fw::FlightLog& log, fc::State& s, const fc::RcInput& rc, int armed, fc::ArmState last,
+         fc::ArmBlock end_block = fc::ArmBlock::SwitchOff) {
+    const fc::Config cfg;
+    s.arm_state = fc::ArmState::Disarmed;
+    log.step(step_of(s, rc), cfg, 0);
+    for (int i = 0; i < armed; ++i) {
+        s.arm_state = i + 1 == armed ? last : fc::ArmState::Armed;
+        log.step(step_of(s, rc, static_cast<std::uint32_t>(1000 * (i + 1))), cfg,
+                 static_cast<std::uint32_t>(i + 1));
+    }
+    s.arm_state = fc::ArmState::Disarmed;
+    s.arm_block = end_block;
+    log.step(step_of(s, rc), cfg, static_cast<std::uint32_t>(armed + 1));
+}
+
+// The disarm event's reason: the byte after 'E' 15, just before the end of the log.
+int disarm_reason(const std::string& log) {
+    const std::string end = std::string("E\xFF") + "End of log" + '\0';
+    REQUIRE(log.size() > end.size() + 3);
+    REQUIRE(log.substr(log.size() - end.size()) == end);
+    const std::string disarm = log.substr(log.size() - end.size() - 3, 3);
+    REQUIRE(disarm[0] == 'E');
+    REQUIRE(disarm[1] == 15);
+    return disarm[2];
+}
+
+} // namespace
+
+TEST_CASE("Flight log: a frame in Betaflight's units, on its axes") {
+    fc::State s;
+    s.pid[0] = {.p = 0.1F, .i = 0.02F, .d = -0.003F};
+    s.pid[1] = {.p = 0.2F};
+    s.pid[2] = {.p = 0.3F};
+    s.rate_setpoint_dps = {.x = 100.0F, .y = -50.0F, .z = 20.0F};
+    s.command.throttle = 0.4F;
+    s.gyro_dps = {.x = 10.0F, .y = 20.0F, .z = 30.0F};
+    s.gyro_raw_dps = {.x = 11.0F, .y = 21.0F, .z = 31.0F};
+    s.accel_g = {.x = 0.0F, .y = 0.0F, .z = -1.0F};
+    fc::RcInput rc;
+    rc.roll = 0.5F;
+    rc.pitch = 0.5F;
+    rc.yaw = 0.5F;
+    rc.throttle = 0.3F;
+    const auto m = fw::flight_log_frame(7, step_of(s, rc, 123456));
+    CHECK(m.iteration == 7);
+    CHECK(m.time_us == 123456);
+    // Roll as ours; pitch and yaw the other way: Betaflight's y points left and its z up. 1000
+    // is the mixer's whole range.
+    CHECK(m.p == Three{100, -200, -300});
+    CHECK(m.i[0] == 20);
+    CHECK(m.d[0] == -3);
+    CHECK(m.f == Three{});
+    // The sticks times 500, its yaw negative to the right; the throttle 1000 .. 2000.
+    CHECK(m.rc_command == Four{250, 250, -250, 1300});
+    CHECK(m.setpoint == Four{100, 50, -20, 400});
+    CHECK(m.vbat_cv == 2500);
+    CHECK(m.gyro == Three{10, -20, -30});
+    CHECK(m.gyro_raw == Three{11, -21, -31});
+    CHECK(m.acc == Three{0, 0, 2048}); // level and still: 1 g up, Betaflight's z
+    // DShot's values: stopped, the idle, full, half.
+    CHECK(m.motor == Four{0, 158, 2047, proto::dshot_throttle(0.5F)});
+}
+
+TEST_CASE("Flight log: the slow fields say angle mode, failsafe and the link") {
+    fc::State s;
+    const fc::RcInput rc;
+    s.mode = fc::Mode::Angle;
+    s.arm_state = fc::ArmState::Armed;
+    auto step = step_of(s, rc);
+    auto slow = fw::flight_log_slow(step);
+    CHECK(slow.flight_mode_flags == proto::kBlackboxAngleMode);
+    CHECK(slow.failsafe_phase == proto::kBlackboxFailsafeIdle);
+    CHECK(slow.rx_signal_received);
+    s.arm_state = fc::ArmState::Failsafe;
+    step.link_ok = false;
+    slow = fw::flight_log_slow(step);
+    CHECK(slow.flight_mode_flags == (proto::kBlackboxAngleMode | proto::kBlackboxFailsafeMode));
+    CHECK(slow.failsafe_phase == proto::kBlackboxFailsafeRxLossDetected);
+    CHECK_FALSE(slow.rx_signal_received);
+}
+
+TEST_CASE("Flight log: the header names Betaflight 4.5's format, and the settings in its numbers") {
+    fc::Config cfg;
+    // betaflight-tune.txt's roll: Betaflight's P 45, I 80, D 30.
+    cfg.rates.roll.kp = 0.00144F;
+    cfg.rates.roll.ki = 0.0196F;
+    cfg.rates.roll.kd = 0.000016F;
+    std::array<std::uint8_t, 4096> out{};
+    proto::BlackboxHeader h{out};
+    fw::flight_log_header(h, cfg, "0.1.0", "TBS-LUCID-H7", 25004);
+    REQUIRE(h.ok());
+    const std::string text(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(h.size()));
+    for (const char* line :
+         {"H Product:Blackbox flight data recorder by Nicholas Sherlock\n",
+          "H Firmware type:Cleanflight\n",
+          "H Firmware revision:drone-project 0.1.0 (as Betaflight 4.5.0) TBS-LUCID-H7\n",
+          "H rollPID:45,80,30\n", "H rates_type:3\n", "H rc_rates:7,7,7\n", "H rates:67,67,67\n",
+          "H rc_expo:0,0,0\n", "H looptime:1000\n", "H vbatref:2500\n", "H motorOutput:48,2047\n",
+          "H gyro_scale:0x3f800000\n", "H gyro_lpf1_static_hz:60\n", "H dshot_idle_value:550\n"}) {
+        CAPTURE(line);
+        CHECK(text.find(line) != std::string::npos);
+    }
+}
+
+TEST_CASE("Flight log: arming begins a log, each armed step adds a frame, disarming ends it") {
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    fc::State s;
+    const fc::RcInput rc;
+    const fc::Config cfg;
+    log.step(step_of(s, rc), cfg, 0);
+    CHECK_FALSE(log.logging());
+    CHECK(c.writer.state() == fw::LogFileWriter::State::Ready);
+    s.arm_state = fc::ArmState::Armed;
+    log.step(step_of(s, rc, 1000), cfg, 1);
+    CHECK(log.logging());
+    const std::uint32_t after_one = c.writer.taken();
+    log.step(step_of(s, rc, 2000), cfg, 2);
+    CHECK(c.writer.taken() > after_one);
+    s.arm_state = fc::ArmState::Disarmed;
+    s.arm_block = fc::ArmBlock::SwitchOff;
+    log.step(step_of(s, rc, 3000), cfg, 3);
+    CHECK_FALSE(log.logging());
+    CHECK(c.writer.state() == fw::LogFileWriter::State::Ending);
+    const std::string file = c.finish();
+    CHECK(file.starts_with("H Product:Blackbox flight data recorder by Nicholas Sherlock\n"));
+    CHECK(disarm_reason(file) == 4); // the switch
+    CHECK(log.dropped() == 0);
+}
+
+TEST_CASE("Flight log: why it disarmed: failsafe, or runaway takeoff") {
+    const fc::RcInput rc;
+    {
+        Card c;
+        fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+        fc::State s;
+        fly(log, s, rc, 50, fc::ArmState::Failsafe);
+        CHECK(disarm_reason(c.finish()) == 1);
+    }
+    {
+        Card c;
+        fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+        fc::State s;
+        fly(log, s, rc, 50, fc::ArmState::Armed, fc::ArmBlock::RunawayTakeoff);
+        CHECK(disarm_reason(c.finish()) == 6);
+    }
+}
+
+TEST_CASE("Flight log: with no log ready, arming logs nothing") {
+    std::vector<std::uint8_t> ring(8 * fw::kSector);
+    std::array<std::uint8_t, fw::kSector> meta{};
+    fw::LogFileWriter writer{ring, meta}; // never prepared: no card
+    fw::FlightLog log{writer, "0.1.0", "TBS-LUCID-H7"};
+    fc::State s;
+    const fc::RcInput rc;
+    s.arm_state = fc::ArmState::Armed;
+    log.step(step_of(s, rc), fc::Config{}, 0);
+    CHECK_FALSE(log.logging());
+    CHECK(writer.taken() == 0);
+}
+
+TEST_CASE("Flight log: frames that don't fit are left out and counted") {
+    // The card never finishes a write: the ring fills, and then frames are dropped.
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    test::SlowCard stalled{c.card, 1'000'000};
+    fc::State s;
+    const fc::RcInput rc;
+    const fc::Config cfg;
+    s.arm_state = fc::ArmState::Armed;
+    for (std::uint32_t i = 0; i < 2000; ++i) {
+        log.step(step_of(s, rc, i * 1000), cfg, i);
+        c.writer.poll(stalled, i);
+    }
+    CHECK(log.logging());
+    CHECK(log.dropped() > 0);
+    CHECK(c.writer.room() < proto::kBlackboxMaxFrame);
+}

@@ -9,10 +9,6 @@ namespace fw {
 
 namespace {
 
-// The same as the simulator's radio (sim/core/src/radio.cpp).
-constexpr float kStickDeadband = 0.03F;
-constexpr float kStickExpo = 0.7F;
-
 float unit_or(std::span<const std::uint16_t> channels, std::uint8_t index, float fallback) {
     if (index >= channels.size()) {
         return fallback;
@@ -34,16 +30,18 @@ fc::RcInput rc_from_channels(std::span<const std::uint16_t> channels_us, bool li
     const float yaw = unit_or(channels_us, map.yaw, 0.0F);
     const float throttle = unit_or(channels_us, map.throttle, -1.0F);
     const float arm = unit_or(channels_us, map.arm, -1.0F);
-    const float mode = unit_or(channels_us, map.mode, 0.0F);
+    const float mode = unit_or(channels_us, map.mode, -1.0F); // down: angle mode
 
+    // The sticks as they are, as Betaflight takes them (no deadband, by its defaults): their
+    // curve is the rates', in the flight controller (fc::RateConfig).
     fc::RcInput rc{};
-    rc.roll = fc::stick_to_command(roll, kStickDeadband, kStickExpo);
-    rc.pitch = fc::stick_to_command(pitch, kStickDeadband, kStickExpo);
-    rc.yaw = fc::stick_to_command(yaw, kStickDeadband, kStickExpo);
+    rc.roll = roll;
+    rc.pitch = pitch;
+    rc.yaw = yaw;
     rc.throttle = std::clamp((throttle + 1.0F) / 2.0F, 0.0F, 1.0F);
     rc.arm_switch = arm > 0.0F;
-    rc.mode = mode < -0.5F ? fc::Mode::Acro : fc::Mode::Angle;
-    rc.rth_switch = mode > 0.5F;
+    rc.mode = fc::mode_from_switch(mode);
+    rc.rth_switch = fc::rth_from_switch(mode);
     rc.link_ok = link_ok;
     return rc;
 }

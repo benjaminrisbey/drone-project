@@ -17,6 +17,7 @@ add_executable(
   test_quaternion.cpp
   test_rate_controller.cpp
   test_rc.cpp
+  test_runaway.cpp
   test_sticks.cpp
   test_vec3.cpp
   test_version.cpp

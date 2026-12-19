@@ -1,7 +1,9 @@
 #include "fc/flight_controller.hpp"
 
+#include "fc/math.hpp"
 #include "fc/mixer.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fc {
@@ -12,24 +14,38 @@ bool finite(Vec3 v) noexcept {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
+// The least an armed motor is given whatever the idle: above 0, so DShot's lowest throttle, 48,
+// rather than 0, "stop".
+constexpr float kLowestRunning = 1e-4F;
+
 } // namespace
 
 FlightController::FlightController() noexcept : FlightController(Config{}) {}
 
 FlightController::FlightController(const Config& cfg) noexcept
     : cfg_(cfg), calibrator_(cfg.calibration), estimator_(cfg.attitude),
-      gyro_filter_(cfg.gyro_cutoff_hz, cfg.loop_dt), rates_(cfg.rates), arming_(cfg.arming) {}
+      gyro_filter_(cfg.gyro_cutoff_hz, cfg.loop_dt), rates_(cfg.rates), arming_(cfg.arming),
+      runaway_(cfg.runaway) {}
 
 MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, float dt) noexcept {
     state_.imu_fault = !finite(imu.gyro_dps) || !finite(imu.accel_g);
-    if (state_.imu_fault) {
-        update_arming(rc, dt);
-        stop_motors();
-        return state_.motors;
+    if (!state_.imu_fault) {
+        last_good_ = imu;
+        has_good_ = true;
+        fault_s_ = 0.0F;
+    } else {
+        fault_s_ = std::min(fault_s_ + dt, 1e6F); // held well short of where adding stops
+        if (!has_good_ || fault_s_ > cfg_.sensor_hold_s) {
+            update_arming(rc, dt);
+            stop_motors();
+            return state_.motors;
+        }
     }
-    const Vec3 gyro_dps = update_gyro(imu);
+    // A bad sample, inside the hold: the last good one stands in for it.
+    const ImuSample& sample = state_.imu_fault ? last_good_ : imu;
+    const Vec3 gyro_dps = update_gyro(sample, !state_.imu_fault);
     update_arming(rc, dt);
-    update_estimate(gyro_dps, imu.accel_g, dt);
+    update_estimate(gyro_dps, sample.accel_g, dt);
     update_loops(rc, dt);
     return state_.motors;
 }
@@ -39,9 +55,12 @@ MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, f
 //
 // The calibration goes on, a still second at a time, whenever the quad is disarmed: the first
 // second to pass may have the end of a push in it, and the bias moves as the board warms. Armed
-// or in failsafe the bias is kept, so nothing the quad does in the air can be taken for one.
-Vec3 FlightController::update_gyro(const ImuSample& imu) noexcept {
-    if (state_.arm_state == ArmState::Disarmed) {
+// or in failsafe the bias is kept, so nothing the quad does in the air can be taken for one. Only
+// a `fresh` sample counts towards it, not one standing in for a bad one.
+Vec3 FlightController::update_gyro(const ImuSample& imu, bool fresh) noexcept {
+    if (state_.arm_state != ArmState::Disarmed) {
+        calibrator_.drop_readings(); // none from before a flight is paired with one after it
+    } else if (fresh) {
         const bool was_done = calibrator_.done();
         calibrator_.add(imu.gyro_dps);
         if (!was_done && calibrator_.done()) {
@@ -49,23 +68,27 @@ Vec3 FlightController::update_gyro(const ImuSample& imu) noexcept {
             // even on a slope.
             estimator_.reset(from_euler(tilt_from_accel(imu.accel_g)));
         }
-    } else {
-        calibrator_.drop_readings(); // none from before a flight is paired with one after it
     }
     state_.calibrated = calibrator_.done();
     state_.gyro_bias_dps = calibrator_.bias_dps();
     const Vec3 gyro_dps = imu.gyro_dps - state_.gyro_bias_dps;
+    state_.gyro_raw_dps = gyro_dps;
     state_.gyro_dps = gyro_filter_.apply(gyro_dps);
+    state_.accel_g = imu.accel_g;
     return gyro_dps;
 }
 
 void FlightController::update_arming(const RcInput& rc, float dt) noexcept {
-    state_.arm_state = arming_.update(rc, state_.calibrated, dt);
+    // The tilt from the last step's estimate: arming refuses a quad far from level.
+    const float tilt_deg = rad_to_deg(tilt_rad(state_.attitude));
+    const ArmState before = state_.arm_state;
+    state_.arm_state =
+        arming_.update(rc, state_.calibrated, dt, tilt_deg, /*sensor_ok=*/!state_.imu_fault);
+    if (before == ArmState::Disarmed && state_.arm_state == ArmState::Armed) {
+        runaway_.on_arm();
+    }
     state_.arm_block = arming_.blocked_by();
     state_.failsafe_s = arming_.failsafe_time_s();
-    if (rc.link_ok) {
-        last_good_throttle_ = rc.throttle;
-    }
     // Raised from the first time the throttle leaves the bottom, armed, until the next disarm.
     // In failsafe the sticks aren't trusted, so it stays as it was.
     if (state_.arm_state == ArmState::Disarmed) {
@@ -85,46 +108,78 @@ void FlightController::update_estimate(Vec3 gyro_dps, Vec3 accel_g, float dt) no
 }
 
 void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
-    // What to fly: the sticks, or in failsafe (when they can't be trusted) level in angle mode on
-    // the last good throttle.
+    // What to fly: the sticks, or in failsafe (when they can't be trusted) level in angle mode
+    // with the throttle down, as Betaflight's first stage of failsafe does. Flying on, it could
+    // climb at full throttle for as long as failsafe lasts.
     if (state_.arm_state == ArmState::Failsafe) {
         state_.mode = Mode::Angle;
         state_.command = AttitudeCommand{};
-        state_.command.throttle = last_good_throttle_;
     } else {
         state_.mode = rc.mode;
-        state_.command = attitude_command_from_rc(rc, cfg_.angle, cfg_.rates.max_rate_dps.z);
+        state_.command = attitude_command_from_rc(rc, cfg_.angle, cfg_.rates);
     }
     if (state_.arm_state == ArmState::Disarmed) {
+        past_takeoff_throttle_ = false;
         stop_motors();
         return;
     }
+    const float throttle = state_.command.throttle;
+    if (throttle >= cfg_.angle.takeoff_throttle) {
+        past_takeoff_throttle_ = true; // until it disarms
+    }
 
     // Angle mode's loop sets the rates from the estimate; in acro the sticks set them.
-    state_.rate_setpoint_dps =
-        state_.mode == Mode::Angle
-            ? angle_rate_setpoint_dps(state_.command, to_euler(state_.attitude), cfg_.angle)
-            : rate_setpoint_dps(rc, cfg_.rates.max_rate_dps);
-    const float throttle = state_.command.throttle;
+    if (state_.mode == Mode::Angle) {
+        Vec3 setpoint =
+            angle_rate_setpoint_dps(state_.command, to_euler(state_.attitude), cfg_.angle);
+        // Until the throttle has first reached the take-off throttle, only a share of the
+        // levelling: see AngleConfig::takeoff_throttle.
+        const float share = past_takeoff_throttle_
+                                ? 1.0F
+                                : std::clamp(throttle / cfg_.angle.takeoff_throttle, 0.0F, 1.0F);
+        setpoint.x *= share;
+        setpoint.y *= share;
+        state_.rate_setpoint_dps = setpoint;
+    } else {
+        state_.rate_setpoint_dps = rate_setpoint_dps(rc, cfg_.rates);
+    }
+    // `!(a > b)` is also true for a NaN idle, which the mixer would take as 0.
+    const float idle = !(cfg_.motor_idle > kLowestRunning) ? kLowestRunning : cfg_.motor_idle;
     if (!state_.throttle_raised) {
         // Still on the ground: every motor at the idle (or the throttle, if that is higher),
         // whatever the gyro reads, and the rate loop kept fresh for the take-off.
         rates_.reset();
         state_.pid = {};
-        state_.motors = mix({.throttle = throttle,
-                             .roll = 0.0F,
-                             .pitch = 0.0F,
-                             .yaw = 0.0F,
-                             .idle = cfg_.motor_idle});
+        state_.motors =
+            mix({.throttle = throttle, .roll = 0.0F, .pitch = 0.0F, .yaw = 0.0F, .idle = idle});
         return;
+    }
+    // Before take-off, the I terms are cleared with the throttle down, not just held, as
+    // Betaflight's are until its air mode starts (fc/core.c). Armed on the ground with the
+    // throttle part way up, they grow with nothing to put right: the quad can't move. Brought
+    // back down, the throttle then lets go of what they gathered, and the take-off starts clean.
+    if (!past_takeoff_throttle_ && throttle < cfg_.rates.i_throttle_min) {
+        rates_.clear_i();
     }
     const Vec3 demand = rates_.update(state_.rate_setpoint_dps, state_.gyro_dps, throttle, dt);
     state_.pid = rates_.terms();
-    state_.motors = mix({.throttle = throttle,
-                         .roll = demand.x,
-                         .pitch = demand.y,
-                         .yaw = demand.z,
-                         .idle = cfg_.motor_idle});
+    // Runaway takeoff prevention, on this step's push. The sticks only count while they can be
+    // trusted: not in failsafe.
+    const Vec3 sticks = state_.arm_state == ArmState::Armed
+                            ? Vec3{.x = rc.roll, .y = rc.pitch, .z = rc.yaw}
+                            : Vec3{};
+    if (runaway_.update(state_.pid, state_.gyro_dps, throttle, sticks, dt)) {
+        arming_.disarm_runaway();
+        state_.arm_state = ArmState::Disarmed;
+        state_.arm_block = arming_.blocked_by();
+        state_.failsafe_s = 0.0F;
+        state_.throttle_raised = false;
+        past_takeoff_throttle_ = false;
+        stop_motors();
+        return;
+    }
+    state_.motors = mix(
+        {.throttle = throttle, .roll = demand.x, .pitch = demand.y, .yaw = demand.z, .idle = idle});
 }
 
 // Motors off, and the rate loop reset, so nothing from before carries into the next flight.

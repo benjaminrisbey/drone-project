@@ -12,7 +12,13 @@ constexpr std::uint8_t kMinLength = 2; // the type and the CRC
 
 } // namespace
 
-bool CrsfParser::push(std::uint8_t byte) noexcept {
+bool CrsfParser::push(std::uint8_t byte, std::uint32_t now_us) noexcept {
+    // A pause in the middle of a frame: a byte of it was lost. Drop what there is, and take this
+    // byte afresh, since it is most likely the next frame's address.
+    if (count_ > 0 && now_us - last_us_ > kCrsfMaxPauseUs) {
+        count_ = 0;
+    }
+    last_us_ = now_us;
     if (count_ == 0) {
         // Wait for the address that starts a frame; anything else is junk between frames.
         if (byte == kCrsfAddressFlightController) {
@@ -24,7 +30,7 @@ bool CrsfParser::push(std::uint8_t byte) noexcept {
         if (byte < kMinLength || byte > kCrsfMaxFrame - 2) {
             // Not a frame after all. This byte might be the next frame's address.
             count_ = 0;
-            return push(byte);
+            return push(byte, now_us);
         }
         buffer_[count_++] = byte;
         return false;
@@ -81,6 +87,28 @@ bool crsf_unpack_link_stats(std::span<const std::uint8_t> payload, CrsfLinkStats
     stats.uplink_snr_db = static_cast<std::int8_t>(payload[3]);
     stats.rf_mode = payload[5];
     return true;
+}
+
+std::size_t crsf_pack_battery(const CrsfBattery& battery, std::span<std::uint8_t> out) noexcept {
+    if (out.size() < kCrsfBatteryFrameSize) {
+        return 0;
+    }
+    const auto byte = [](std::uint32_t value, unsigned shift) {
+        return static_cast<std::uint8_t>((value >> shift) & 0xFFU);
+    };
+    out[0] = kCrsfAddressFlightController;
+    out[1] = static_cast<std::uint8_t>(kCrsfBatteryFrameSize - 2); // the type, payload and CRC
+    out[2] = kCrsfTypeBatterySensor;
+    out[3] = byte(battery.decivolts, 8);
+    out[4] = byte(battery.decivolts, 0);
+    out[5] = byte(battery.deciamps, 8);
+    out[6] = byte(battery.deciamps, 0);
+    out[7] = byte(battery.mah_drawn, 16);
+    out[8] = byte(battery.mah_drawn, 8);
+    out[9] = byte(battery.mah_drawn, 0);
+    out[10] = battery.remaining_percent;
+    out[11] = crc8_dvb_s2(out.subspan(2, kCrsfBatteryFrameSize - 3));
+    return kCrsfBatteryFrameSize;
 }
 
 } // namespace proto

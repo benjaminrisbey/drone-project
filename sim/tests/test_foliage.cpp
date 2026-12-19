@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <fc/quaternion.hpp>
+#include <fc/rate_controller.hpp>
 #include <fc/types.hpp>
 #include <fc/vec3.hpp>
 
@@ -93,7 +94,12 @@ struct Crossing {
 // 10 m north, which acts as `params` say. Flown until it passes north_m, or for 4 s.
 Crossing fly_north(const sim::Surfaces& surfaces, float north_m,
                    const sim::FoliageParams& params = {}) {
-    constexpr float kPitch = 0.3F;
+    // Angle mode reads the stick through the rates: 0.3 of the full lean is the stick that asks
+    // for 0.3 of the full-stick rate.
+    constexpr float kLean = 0.3F;
+    const fc::RateConfig rates;
+    const float stick = flight_test::stick_for_rate(
+        kLean * rates.max_rate_dps.y, rates.center_dps.y, rates.max_rate_dps.y, rates.expo.y);
     sim::SimState s;
     s.surfaces = &surfaces;
     s.foliage = sim::Foliage(params);
@@ -101,10 +107,10 @@ Crossing fly_north(const sim::Surfaces& surfaces, float north_m,
     sim::QuadState& q = s.quad.state();
     q.position_m.x = 0.0F;
     q.velocity_mps = {.x = 6.0F, .y = 0.0F, .z = 0.0F};
-    rc.pitch = kPitch;
+    rc.pitch = stick;
     Crossing c;
     // Pitch forward is nose down.
-    const float asked_pitch_rad = -kPitch * fc::deg_to_rad(55.0F);
+    const float asked_pitch_rad = -kLean * fc::deg_to_rad(55.0F);
     for (int i = 0; i < 4000 && q.position_m.x < north_m; ++i) {
         c.hard_hits += sim::step(s, rc, kDt) ? 1 : 0;
         if (q.position_m.x >= 10.0F) {

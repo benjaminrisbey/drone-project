@@ -52,6 +52,11 @@ void Pid::reset() noexcept {
     terms_ = PidTerms{};
 }
 
+void Pid::clear_i() noexcept {
+    integral_ = 0.0F;
+    terms_.i = 0.0F;
+}
+
 const PidTerms& Pid::terms() const noexcept {
     return terms_;
 }

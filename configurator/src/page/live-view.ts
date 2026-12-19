@@ -11,6 +11,7 @@ export function liveRows(live: Live): [label: string, text: string][] {
     ['Radio link', live.radioLinkUp ? 'up' : 'down'],
     ['Mode', live.angleMode ? 'angle' : 'acro'],
     ['Sensors', live.sensorFault ? 'fault' : 'ok'],
+    ['Flight log', live.logging ? 'writing' : 'not writing'],
     ['Roll, pitch, yaw', `${axes(live.attitudeDeg)} deg`],
     ['Gyro', `${axes(live.gyroDps)} deg/s`],
     ['Rate target', `${axes(live.rateTargetDps)} deg/s`],

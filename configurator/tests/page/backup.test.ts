@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { backupText, readBackup } from '../../src/page/backup.ts'
 import type { Hello, Setting } from '../../src/link/messages.ts'
 import { PretendFlightController } from '../../src/link/pretend.ts'
+import tune from '../../../firmware/bsp/lucid_h7/betaflight-tune.txt?raw'
 
 const HELLO: Hello = {
   listVersion: 1,
@@ -94,6 +95,21 @@ describe('readBackup', () => {
     for (const setting of settings) {
       const text = backup.values.get(setting.name)
       expect(Math.fround(Number(text))).toBe(setting.value)
+    }
+  })
+})
+
+describe('the Lucid H7’s Betaflight tune', () => {
+  // firmware/bsp/lucid_h7/betaflight-tune.txt, which the page restores like a backup. The
+  // firmware's tests check its numbers; these check the page reads all of it.
+  it('reads every line, and names only settings the flight controller has', () => {
+    const backup = readBackup(tune)
+    expect(backup.unreadable).toEqual([])
+    expect(backup.values.size).toBe(26)
+    const names = new PretendFlightController().settings.map((s) => s.name)
+    for (const [name, value] of backup.values) {
+      expect(names).toContain(name)
+      expect(Number.isFinite(Number(value))).toBe(true)
     }
   })
 })

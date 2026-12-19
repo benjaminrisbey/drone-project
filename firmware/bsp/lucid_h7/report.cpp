@@ -8,7 +8,7 @@ namespace {
 
 // The page as the computer reads it: a marker, the text's length, then the text, four characters
 // to a word, the first in the word's lowest byte (so in memory they are in order).
-constexpr std::size_t kWords = 4096 / sizeof(std::uint32_t);
+constexpr std::size_t kWords = 8192 / sizeof(std::uint32_t); // REPORT in the linker script
 constexpr std::size_t kMarkerAt = 0;
 constexpr std::size_t kLengthAt = 1;
 constexpr std::size_t kTextAt = 2;

@@ -15,10 +15,22 @@
 namespace proto {
 
 inline constexpr std::uint8_t kCrsfAddressFlightController = 0xC8;
+inline constexpr std::uint8_t kCrsfTypeBatterySensor = 0x08;
 inline constexpr std::uint8_t kCrsfTypeLinkStatistics = 0x14;
 inline constexpr std::uint8_t kCrsfTypeRcChannels = 0x16;
 inline constexpr std::size_t kCrsfMaxFrame = 64; // address + length + up to 62 more
 inline constexpr std::size_t kCrsfChannelCount = 16;
+
+// The longest pause allowed inside a frame. The receiver sends a frame's bytes back to back, 24 us
+// apart, so a longer pause in the middle of one means a byte of it was lost. Without this check
+// the parser would finish that frame with the next frame's first byte as its CRC. That passes one
+// time in 256, and then every channel after the lost byte is read 8 bits out. Between frames
+// there are at least 1.38 ms at ExpressLRS's 500 Hz (a channels frame takes 0.62 ms of the 2), so
+// a lost byte is caught at that rate and below, as Betaflight's check catches it. At 1000 Hz the
+// pause between frames is shorter than this, and the check can't tell frames apart. The firmware
+// times each byte when the loop collects it, not when it arrives, so the limit leaves room for
+// the loop's slowest pass as well.
+inline constexpr std::uint32_t kCrsfMaxPauseUs = 500;
 
 struct CrsfFrame {
     std::uint8_t type{};
@@ -29,9 +41,10 @@ struct CrsfFrame {
 // between frames.
 class CrsfParser {
 public:
-    // Takes the next byte. Returns true when it completes a frame with a good CRC, which `frame()`
-    // then holds until the next call.
-    bool push(std::uint8_t byte) noexcept;
+    // Takes the next byte, which came at `now_us` (microseconds, from a count that may wrap at
+    // 2^32). Returns true when it completes a frame with a good CRC, which `frame()` then holds
+    // until the next call. A frame whose bytes pause for more than kCrsfMaxPauseUs is dropped.
+    bool push(std::uint8_t byte, std::uint32_t now_us) noexcept;
 
     [[nodiscard]] const CrsfFrame& frame() const noexcept {
         return frame_;
@@ -45,6 +58,7 @@ public:
 private:
     std::array<std::uint8_t, kCrsfMaxFrame> buffer_{};
     std::size_t count_{};
+    std::uint32_t last_us_{}; // when the last byte came
     CrsfFrame frame_{};
     std::uint32_t crc_errors_{};
 };
@@ -70,5 +84,23 @@ struct CrsfLinkStats {
 };
 
 bool crsf_unpack_link_stats(std::span<const std::uint8_t> payload, CrsfLinkStats& stats) noexcept;
+
+// Telemetry the other way: the battery sensor frame, which the flight controller sends to the
+// receiver and the receiver passes on to the radio. EdgeTX shows it as the sensors "RxBt",
+// "Curr", "Capa" and "Bat%". The numbers as Betaflight sends them (telemetry/crsf.c,
+// crsfFrameBatterySensor).
+struct CrsfBattery {
+    std::uint16_t decivolts{}; // the pack's voltage, in tenths of a volt
+    std::uint16_t deciamps{};  // the current drawn, in tenths of an amp
+    std::uint32_t mah_drawn{}; // only its low 24 bits are sent
+    std::uint8_t remaining_percent{};
+};
+
+inline constexpr std::size_t kCrsfBatteryFrameSize = 12; // address, length, type, 8 bytes, CRC
+
+// Writes `battery` into `out` as a whole frame, its numbers big-endian, starting with 0xC8 as
+// Betaflight's frames to the receiver do. Returns its size, kCrsfBatteryFrameSize, or 0 if `out`
+// is too short.
+std::size_t crsf_pack_battery(const CrsfBattery& battery, std::span<std::uint8_t> out) noexcept;
 
 } // namespace proto

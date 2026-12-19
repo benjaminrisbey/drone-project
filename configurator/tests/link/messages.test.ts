@@ -39,8 +39,8 @@ import { exampleData, examplePacket } from '../helpers/packets.ts'
 
 // What the example packets in firmware/tests/settings_link/packets.txt carry.
 const HELLO_FIELDS: Hello = {
-  listVersion: 1,
-  settingCount: 27,
+  listVersion: 2,
+  settingCount: 35,
   firmwareVersion: '0.1.0',
   board: 'TBS-LUCID-H7',
 }
@@ -63,6 +63,7 @@ const LIVE_FIELDS: Live = {
   angleMode: true,
   sensorFault: false,
   unsaved: false,
+  logging: false,
   attitudeDeg: { roll: 1.5, pitch: -2, yaw: 90 },
   gyroDps: { roll: 12.3, pitch: -4.5, yaw: 0.7 },
   rateTargetDps: { roll: 10, pitch: -5, yaw: 0 },
@@ -81,6 +82,7 @@ const LIVE_ARMED_FIELDS: Live = {
   angleMode: false,
   sensorFault: true,
   unsaved: true,
+  logging: false,
   attitudeDeg: { roll: -45, pitch: 30.5, yaw: -179.9 },
   gyroDps: { roll: 250, pitch: -120.5, yaw: 5 },
   rateTargetDps: { roll: 300, pitch: -100, yaw: 0 },
@@ -99,6 +101,7 @@ const LIVE_FAILSAFE_FIELDS: Live = {
   angleMode: true,
   sensorFault: false,
   unsaved: false,
+  logging: false,
   attitudeDeg: { roll: 0, pitch: 0, yaw: 0 },
   gyroDps: { roll: 0, pitch: 0, yaw: 0 },
   rateTargetDps: { roll: 0, pitch: 0, yaw: 0 },
@@ -273,13 +276,15 @@ describe('live data', () => {
       angleMode: false,
       sensorFault: false,
       unsaved: false,
+      logging: false,
     }
     expect(withFlags(0b0000)).toMatchObject(noFlags)
     expect(withFlags(0b0001)).toMatchObject({ ...noFlags, radioLinkUp: true })
     expect(withFlags(0b0010)).toMatchObject({ ...noFlags, angleMode: true })
     expect(withFlags(0b0100)).toMatchObject({ ...noFlags, sensorFault: true })
     expect(withFlags(0b1000)).toMatchObject({ ...noFlags, unsaved: true })
-    expect(encodeLive(withFlags(0b1111))[flagAt]).toBe(0b1111)
+    expect(withFlags(0b10000)).toMatchObject({ ...noFlags, logging: true })
+    expect(encodeLive(withFlags(0b11111))[flagAt]).toBe(0b11111)
   })
 
   // The numbers on the wiki's "The settings link" page.
@@ -302,6 +307,9 @@ describe('live data', () => {
     [4, 'throttle up'],
     [5, 'ARM switch not turned off first'],
     [6, 'a tool is talking'],
+    [7, 'tilted'],
+    [8, 'sensor fault'],
+    [9, 'runaway takeoff'],
   ])(
     'reads reason %i not to arm as "%s", and writes it back',
     (number, reason) => {
@@ -325,7 +333,7 @@ describe('live data', () => {
 
   it('throws for a reason not to arm it does not know', () => {
     const data = exampleData('live reply').slice()
-    data[5] = 7
+    data[5] = 10
     expect(() => parseLive(data)).toThrow(RangeError)
   })
 })

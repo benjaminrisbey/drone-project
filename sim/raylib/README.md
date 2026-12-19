@@ -38,8 +38,9 @@ To fly:
 
 - **Arm:** ARM switch off, then on, with the throttle down. The text says what's stopping it if it
   won't.
-- **MODE switch:** acro (the sticks set rotation rates) or angle (the sticks set a tilt, and the
-  quad levels itself when you let go).
+- **MODE switch:** down is angle (the sticks set a tilt, and the quad levels itself when you let
+  go); the middle and up are acro (the sticks set rotation rates). The same as Betaflight is set
+  up on the real quad.
 - **Losing the radio link** levels the quad for a second, then stops the motors: `flight_core`'s
   failsafe.
 
@@ -73,7 +74,7 @@ is. Down the left, by type:
 
 And at the bottom middle, the sticks, as the FPV simulators show them. The left box is the throttle
 (up and down) and yaw (side to side), the right box pitch and roll, as on a mode 2 radio. Each dot
-is where the stick is, before the deadband and expo the controller's input gets.
+is where the stick is, before the controller's rates curve.
 
 ## The level
 

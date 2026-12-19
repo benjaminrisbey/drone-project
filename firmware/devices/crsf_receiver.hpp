@@ -25,8 +25,12 @@ public:
         return watchdog_.link_ok(now_ms);
     }
 
-    // The last channels received, in microseconds (all 1500 until the first frame).
+    // The last channels received, in microseconds; none until the first frame, which
+    // fw::rc_from_channels reads as throttle down, ARM off and angle mode.
     [[nodiscard]] std::span<const std::uint16_t> channels_us() const noexcept {
+        if (rc_frames_ == 0) {
+            return {};
+        }
         return channels_us_;
     }
 
@@ -44,9 +48,7 @@ private:
     hal::Uart& uart_;
     proto::CrsfParser parser_;
     fw::LinkWatchdog watchdog_;
-    std::array<std::uint16_t, proto::kCrsfChannelCount> channels_us_{
-        1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500,
-        1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500};
+    std::array<std::uint16_t, proto::kCrsfChannelCount> channels_us_{};
     proto::CrsfLinkStats stats_{};
     std::uint32_t rc_frames_{};
 };

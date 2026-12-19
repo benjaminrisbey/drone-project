@@ -29,7 +29,7 @@ struct FChannels {
     float Throttle = -1.0F; // -1 is throttle down
     float Yaw = 0.0F;
     float Arm = -1.0F;  // -1 off, +1 on
-    float Mode = -1.0F; // -1 acro, 0 angle, +1 angle and return to home
+    float Mode = -1.0F; // -1 angle, 0 acro, +1 acro and return to home (fc::mode_from_switch)
 };
 
 const FRadioAxisLayout* UsbBoxer() {
@@ -160,13 +160,14 @@ bool FUsbAndBluetoothFlyTheSameTest::RunTest(const FString& Parameters) {
     FChannels OnThePad;
     FChannels ArmedAcro;
     ArmedAcro.Arm = 1.0F;
+    ArmedAcro.Mode = 0.0F;
     FChannels Flying;
     Flying.Roll = 0.5F;
     Flying.Pitch = -0.25F;
     Flying.Throttle = 0.2F;
     Flying.Yaw = 0.1F;
     Flying.Arm = 1.0F;
-    Flying.Mode = 0.0F;
+    Flying.Mode = -1.0F;
     FChannels Full;
     Full.Roll = 1.0F;
     Full.Pitch = 1.0F;
@@ -187,8 +188,12 @@ bool FUsbAndBluetoothFlyTheSameTest::RunTest(const FString& Parameters) {
     // What the channels mean, to be sure the input is right and not only the same.
     const fc::RcInput Pad =
         SticksFrom(kBluetoothVendor, kBluetoothProduct, AxesFor(OnThePad, *Bluetooth));
-    TestTrue(TEXT("On the pad: throttle down, ARM off, acro"),
-             Pad.throttle == 0.0F && !Pad.arm_switch && Pad.mode == fc::Mode::Acro);
+    TestTrue(TEXT("On the pad: throttle down, ARM off, MODE down: angle mode"),
+             Pad.throttle == 0.0F && !Pad.arm_switch && Pad.mode == fc::Mode::Angle);
+    const fc::RcInput Armed =
+        SticksFrom(kBluetoothVendor, kBluetoothProduct, AxesFor(ArmedAcro, *Bluetooth));
+    TestTrue(TEXT("Armed, MODE in the middle: acro"),
+             Armed.arm_switch && Armed.mode == fc::Mode::Acro && !Armed.rth_switch);
     const fc::RcInput Fly =
         SticksFrom(kBluetoothVendor, kBluetoothProduct, AxesFor(Flying, *Bluetooth));
     TestTrue(TEXT("Flying: rolling right, pitching back, 60 % throttle, ARM on, angle mode"),
@@ -346,7 +351,7 @@ bool FSdlJoysticksTest::RunTest(const FString& Parameters) {
     Channels.Throttle = 0.2F;
     Channels.Yaw = 0.1F;
     Channels.Arm = 1.0F;
-    Channels.Mode = -1.0F;
+    Channels.Mode = 0.0F;
     const fc::RcInput Expected =
         FDroneSimulation::SticksFromAxes(AxesFor(Channels, *Usb), sim::AxisLayout{});
     {

@@ -9,6 +9,7 @@
 - [ ] Unit tests (`ctest --preset host-debug`)
 - [ ] The settings page's tests (`npm test` in `configurator/`)
 - [ ] The settings link, page against firmware (`scripts/check-settings-link.sh`)
+- [ ] The flight log, decoded by Betaflight's decoder (`scripts/check-flight-log.sh`)
 - [ ] Simulator
 - [ ] Bench, props off
 - [ ] Rig

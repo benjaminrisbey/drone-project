@@ -55,16 +55,17 @@ again, and an ARM switch left on must be
 
 `rc_input_from_axes()` (`radio.hpp`) turns a joystick's axes, each -1 to +1 and positive as for
 the [sticks](../flight-controller/1-conventions.md#sticks), into `fc::RcInput`. Throttle too
-runs -1 (down) to +1, coming out 0 to 1. Roll, pitch and yaw get the simulator's
-[deadband and expo](../flight-controller/2-using-it.md#the-callers-jobs), 0.03 and 0.7, which
-with the default 670° a second at full stick turn about 200° a second per unit of stick near the
-centre, like the FPV simulators' default rates. Both windows share them, as constants in
-`radio.cpp`: change the stick feel there. ARM is on above 0; MODE flies
-[acro](../flight-controller/index.md#the-two-modes) below -0.5, angle mode otherwise, and above
-+0.5 also sets `rth_switch`, which nothing uses yet.
+runs -1 (down) to +1, coming out 0 to 1. Roll, pitch and yaw go on as they are, as the firmware
+passes the real radio's: their feel is [the rates](../flight-controller/3-settings.md#the-rates)
+in the flight controller, Betaflight's defaults (70° a second per unit of stick at the centre,
+670 at full stick). Change the stick feel there. ARM is on above 0. MODE flies angle mode at -0.6 and
+below, so with the switch down, and [acro](../flight-controller/index.md#the-two-modes) in the
+middle and up, as Betaflight is set up on the real quad. Above +0.5 it also sets `rth_switch`,
+which nothing uses yet. The firmware reads its MODE channel through the same function,
+`fc::mode_from_switch()`, so the simulator and the quad can't disagree.
 
 `AxisLayout` says which axis is which. A missing axis reads 0, the centre: half throttle (so the
-quad won't arm), ARM off, angle mode.
+quad won't arm) and ARM off. A missing MODE reads down instead: angle mode.
 
 **`rc_input_from_axes()` always sets `link_ok` true:** it can't tell whether a radio is there.
 With none, the caller must send false, as both windows do: the quad then won't arm, and in

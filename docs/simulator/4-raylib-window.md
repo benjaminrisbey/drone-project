@@ -65,5 +65,5 @@ away, press R.
 | Another radio | `input/joystick.cpp`: a mapping line in `kBoxerMapping` with the radio's GUID, its axes in the Boxer's order since `kLayout` is shared ([README](https://github.com/benjaminrisbey/drone-project/blob/main/sim/raylib/README.md#the-radio)) |
 | Another level | `scene/test_level.cpp` places the hoops, `kGateBoxes` in `test_level.hpp` shapes them. For [a map of your own](2-what-it-hits.md#a-map-of-your-own), make its triangles in `main.cpp`; the HUD will still call a hit on it "a hoop" (`hud/numbers.cpp`) |
 | The camera | Fixed in `scene/scene.cpp`, with no setting: tilted up 25°, an 80° vertical field of view, the lens 6 cm ahead of the quad's middle |
-| The stick feel | The deadband and expo in `sim/core/src/radio.cpp`, shared with Unreal ([the radio](3-using-it.md#the-radio)) |
+| The stick feel | The rates, `rates.center_dps`, `rates.max_rate_dps` and `rates.expo` in `fc::Config` ([the rates](../flight-controller/3-settings.md#the-rates)), shared with Unreal and the quad |
 | Other controller settings | A default in `fc::Config` ([changing them](../flight-controller/3-settings.md#changing-them)), though `loop_dt` is always 1 ms here. For this window alone, add `runner.set_config()` after `set_surfaces()` in `main.cpp`; it takes [only some of them](3-using-it.md#the-map-and-the-settings) |

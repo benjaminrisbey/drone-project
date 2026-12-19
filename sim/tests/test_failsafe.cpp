@@ -65,24 +65,27 @@ TEST_CASE("failsafe: without the radio link the motors never start", "[failsafe]
 
 // Catch2's checks count as branches for clang-tidy's complexity measure, and this test has many.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-TEST_CASE("failsafe: losing the link levels the quad on the last throttle, then stops the motors",
+TEST_CASE("failsafe: losing the link levels the quad with the throttle down, then stops the motors",
           "[failsafe]") {
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 50.0F);
     rc.roll = 0.3F;
+    rc.throttle = 1.0F;            // full throttle as the link goes: it mustn't fly on at that
     flight_test::run(s, rc, 0.2F); // tilted, in acro
     REQUIRE(tilt_deg(s) > 10.0F);
 
     // The link drops; whatever the receiver last said is ignored.
     rc.link_ok = false;
-    rc.throttle = 1.0F;
     rc.roll = -1.0F;
+    const float down_mps_at_loss = s.quad.state().velocity_mps.z;
     flight_test::run(s, rc, 0.8F);
     CHECK(s.controller.state().arm_state == fc::ArmState::Failsafe);
     CHECK(s.controller.state().mode == fc::Mode::Angle);
-    CHECK(tilt_deg(s) < 3.0F); // levelled itself
-    CHECK(s.controller.state().command.throttle ==
-          flight_test::hover_throttle(s)); // the last good throttle
+    CHECK(tilt_deg(s) < 3.0F);                            // levelled itself
+    CHECK(s.controller.state().command.throttle == 0.0F); // as Betaflight's first stage
+    // Not flying on at full throttle, which would still be speeding it up: in 0.8 s it has slowed
+    // by most of the 7.8 m/s gravity alone would take off it (6.7 here; z is down).
+    CHECK(s.quad.state().velocity_mps.z - down_mps_at_loss > 5.0F);
     CHECK_FALSE(s.quad.state().on_ground);
 
     int stopped_after_ms = -1;

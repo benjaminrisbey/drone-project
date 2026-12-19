@@ -15,17 +15,19 @@ headers in `include/proto/`.
 ```mermaid
 flowchart LR
     radio["Radio"] -->|"ExpressLRS, 2.4 GHz"| receiver["Receiver"]
-    receiver -->|"CRSF, 420 000 baud"| fc["Flight controller"]
+    receiver <-->|"CRSF, 420 000 baud"| fc["Flight controller"]
     fc -->|"DShot600, a wire for each motor"| esc["ESC"]
+    fc -->|"Blackbox, a file a flight"| card["microSD card"]
     esc --> motors["4 motors"]
     page["Settings page"] <-->|"MSP, over USB"| fc
 ```
 
 | Protocol | Between | Carries | Whose it is |
 |---|---|---|---|
-| [CRSF](1-crsf.md) | Receiver → flight controller | The radio's 16 channels, and how good the link is | TBS's, from their Crossfire radios. ExpressLRS uses it too |
+| [CRSF](1-crsf.md) | Receiver ↔ flight controller | The radio's 16 channels and how good the link is; back to the radio, the battery | TBS's, from their Crossfire radios. ExpressLRS uses it too |
 | [DShot](2-dshot.md) | Flight controller → ESC | Each motor's throttle, every step | Every FPV ESC reads it |
-| [MSP](3-msp.md) | Settings page ↔ flight controller | Settings, live readings, the fault report and the motor test | The packets Betaflight and INAV use, with messages of our own |
+| [MSP](3-msp.md) | Settings page ↔ flight controller | Settings, live readings, the fault report, the motor test and the flight logs | The packets Betaflight and INAV use, with messages of our own |
+| [Blackbox](4-blackbox.md) | Flight controller → microSD card | The flight log: every control step from arming to disarming | Betaflight's, which Blackbox Explorer opens |
 
 The receiver and the ESC fix CRSF and DShot, so our code follows them to the bit. MSP is the one
 we partly define: the packets are the ones Betaflight uses, and the messages in them are ours,
@@ -35,9 +37,10 @@ listed on [The settings link](../firmware/3-settings-link.md).
 
 | Header | What it holds |
 |---|---|
-| `crsf.hpp` | `CrsfParser`, which finds the receiver's frames in its bytes, and the functions that unpack their channels and link statistics |
+| `crsf.hpp` | `CrsfParser`, which finds the receiver's frames in its bytes, and the functions that unpack their channels and link statistics, and pack the battery telemetry |
 | `dshot.hpp` | `dshot_throttle()` and `dshot_frame()`, which make a motor's frame, and the timer counts and pulse widths that send it |
 | `msp.hpp` | `msp_encode()`, which writes a packet, and `MspParser`, which finds packets in bytes |
+| `blackbox.hpp` | `BlackboxHeader`, which writes a flight log's header lines, and `BlackboxEncoder`, which writes its frames |
 | `crc.hpp` | The checksums: CRC-8/DVB-S2, which CRSF and MSP share, and CRC-32, which guards the settings in flash |
 | `bytes.hpp` | `ByteWriter` and `ByteReader`: numbers into and out of a message's data, and text into it. The settings' record in flash uses them too |
 | `ring_buffer.hpp` | `RingBuffer`, the queue between a serial port's interrupt handler and the loop |
@@ -49,7 +52,8 @@ A serial port hands over bytes, not frames. Listening can start halfway through 
 can be lost, and noise can look like anything. So both parsers work the same way:
 
 - **One byte at a time.** `push(byte)` returns true when the byte completes a good frame, so a
-  frame can arrive in any number of pieces.
+  frame can arrive in any number of pieces. CRSF's takes the time too, `push(byte, now_us)`, to
+  notice a frame that lost a byte ([why](1-crsf.md#worth-knowing)).
 - **They find the start themselves.** Bytes before a frame's start are skipped, and so is a
   frame with a wrong checksum or a size that can't be right.
 - **The frame points into the parser.** `frame()` and `packet()` hold the last good one only
@@ -62,7 +66,7 @@ The receiver's driver, `firmware/devices/crsf_receiver.cpp`, is the whole patter
 ```cpp
 std::uint8_t byte = 0;
 while (uart_.read(byte)) {
-    if (!parser_.push(byte)) {
+    if (!parser_.push(byte, hal::micros())) {
         continue;
     }
     const proto::CrsfFrame& frame = parser_.frame();
@@ -95,6 +99,10 @@ while (uart_.read(byte)) {
   armed on the firmware's "stop" frames ([how](../firmware/5-lucid-h7.md#with-a-battery)).
 - **MSP:** the unit tests, the settings page's tests on the same example packets, and the
   settings page talking to the Lucid H7 over its own USB socket.
+- **Blackbox:** the unit tests; a simulated flight decoded by Betaflight's `blackbox_decode`
+  (`scripts/check-flight-log.sh`); and logs from the Lucid H7 on the bench, downloaded over USB
+  and decoded the same way, every frame read
+  ([how](../firmware/5-lucid-h7.md#the-flight-log-runaway-and-beacon)).
 
 ## Changing it
 
@@ -125,8 +133,9 @@ other test, as CI does.
 
 ## The pages
 
-- **[CRSF, from the receiver](1-crsf.md):** the frames, the channels, and when the link counts
-  as lost.
+- **[CRSF, to and from the receiver](1-crsf.md):** the frames, the channels, when the link
+  counts as lost, and the battery telemetry.
 - **[DShot, to the ESC](2-dshot.md):** a frame, its pulses, four motors at once, and why an
   armed motor never gets a 0.
 - **[MSP, with the settings page](3-msp.md):** writing and reading the packets.
+- **[Blackbox, onto the card](4-blackbox.md):** Betaflight's log format, as ours writes it.

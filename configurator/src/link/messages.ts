@@ -14,8 +14,11 @@ export const RESET = 0x5013
 export const MOTORS = 0x5020
 export const DIRECTION = 0x5021
 
-/** The version of the message list this code speaks. */
-export const LIST_VERSION = 1
+/**
+ * The version of the message list this code speaks. 2: LIVE's reason not to arm can be "tilted",
+ * "sensor fault" or "runaway takeoff".
+ */
+export const LIST_VERSION = 2
 
 export interface Hello {
   listVersion: number
@@ -52,6 +55,9 @@ const ARM_BLOCKS = [
   'throttle up',
   'ARM switch not turned off first',
   'a tool is talking',
+  'tilted',
+  'sensor fault',
+  'runaway takeoff',
 ] as const
 
 export interface Axes {
@@ -70,6 +76,8 @@ export interface Live {
   sensorFault: boolean
   /** It holds settings it hasn't saved. */
   unsaved: boolean
+  /** A flight log is being written to the microSD card. */
+  logging: boolean
   attitudeDeg: Axes
   gyroDps: Axes
   rateTargetDps: Axes
@@ -115,6 +123,7 @@ const RADIO_LINK_UP = 1
 const ANGLE_MODE = 2
 const SENSOR_FAULT = 4
 const UNSAVED = 8
+const LOGGING = 16
 
 export function encodeHello(hello: Hello): Uint8Array {
   return new ByteWriter()
@@ -187,7 +196,8 @@ export function encodeLive(live: Live): Uint8Array {
       (live.radioLinkUp ? RADIO_LINK_UP : 0) |
         (live.angleMode ? ANGLE_MODE : 0) |
         (live.sensorFault ? SENSOR_FAULT : 0) |
-        (live.unsaved ? UNSAVED : 0),
+        (live.unsaved ? UNSAVED : 0) |
+        (live.logging ? LOGGING : 0),
     )
   for (const axes of [live.attitudeDeg, live.gyroDps, live.rateTargetDps]) {
     writer.i16(tenths(axes.roll)).i16(tenths(axes.pitch)).i16(tenths(axes.yaw))
@@ -232,6 +242,7 @@ export function parseLive(data: Uint8Array): Live {
     angleMode: (flags & ANGLE_MODE) !== 0,
     sensorFault: (flags & SENSOR_FAULT) !== 0,
     unsaved: (flags & UNSAVED) !== 0,
+    logging: (flags & LOGGING) !== 0,
     attitudeDeg,
     gyroDps,
     rateTargetDps,

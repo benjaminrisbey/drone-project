@@ -13,7 +13,7 @@
 
 namespace fw {
 
-// Why it won't arm, as the link numbers it: fc::ArmBlock's values, plus one of the firmware's own.
+// Why it won't arm, as the link numbers it: fc::ArmBlock's reasons, plus one of the firmware's own.
 enum class LiveArmBlock : std::uint8_t {
     None = 0,
     NoLink = 1,
@@ -22,7 +22,13 @@ enum class LiveArmBlock : std::uint8_t {
     ThrottleHigh = 4,
     SwitchNotCycled = 5,
     ToolTalking = 6, // a request came over the settings link in the last 2 s
+    Tilted = 7,
+    SensorFault = 8,
+    RunawayTakeoff = 9, // disarmed by runaway takeoff prevention: switch ARM off
 };
+
+// fc::ArmBlock's reason as the link numbers it.
+[[nodiscard]] LiveArmBlock live_arm_block(fc::ArmBlock block) noexcept;
 
 inline constexpr std::size_t kLiveMaxChannels = 16;
 
@@ -34,6 +40,7 @@ struct LiveData {
     bool angle_mode{};
     bool sensor_fault{};
     bool unsaved{};
+    bool logging{};          // a flight log is being written
     fc::Vec3 attitude_deg{}; // roll, pitch, yaw
     fc::Vec3 gyro_dps{};
     fc::Vec3 rate_target_dps{};

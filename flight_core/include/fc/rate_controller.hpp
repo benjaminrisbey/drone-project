@@ -11,10 +11,14 @@
 namespace fc {
 
 struct RateConfig {
-    // Full stick asks for this many degrees per second (roll, pitch, yaw): Betaflight's and the FPV
-    // simulators' usual 670. With the radio's expo (0.7) the centre of the stick asks for about
-    // 200 per second per unit of stick, so small corrections stay gentle.
+    // The sticks' rates, as Betaflight's "Actual" rates (fc::actual_rate_dps), each roll, pitch,
+    // yaw: full stick asks for max_rate_dps, the centre of the stick for center_dps per unit of
+    // stick, and expo pushes the rise between them out towards the ends. Betaflight's defaults:
+    // 670, 70 and 0, so a quarter stick asks for 55 deg/s and half for 185. Angle mode reads the
+    // sticks through the same curve, as Betaflight's does.
     Vec3 max_rate_dps{.x = 670.0F, .y = 670.0F, .z = 670.0F};
+    Vec3 center_dps{.x = 70.0F, .y = 70.0F, .z = 70.0F};
+    Vec3 expo{};
 
     // Degrees per second of error in, mixer demand out. Tuned on the simulated 5-inch quad
     // against the step-response test (sim/tests/test_acro_loop.cpp), and then against two things
@@ -65,13 +69,18 @@ struct RateConfig {
                  .d_cutoff_hz = 50.0F};
 
     // Below this throttle the I terms hold still. Sitting on the ground the quad can't turn, so a
-    // stick held over would wind them up and the quad would flip on take-off.
+    // stick held over would wind them up and the quad would flip on take-off. Before take-off
+    // they are cleared instead (FlightController: until the throttle first reaches
+    // angle.takeoff_throttle), as Betaflight's airmode does.
     float i_throttle_min{0.05F};
 };
 
 // Acro mode's setpoint: each stick's demand (fc::stick_demand, so pitch forward is nose down)
-// times the axis's maximum rate. Degrees per second, body axes.
-[[nodiscard]] Vec3 rate_setpoint_dps(const RcInput& rc, Vec3 max_rate_dps) noexcept;
+// through the axis's rates curve. Degrees per second, body axes.
+[[nodiscard]] Vec3 rate_setpoint_dps(const RcInput& rc, const RateConfig& cfg) noexcept;
+
+// The rate full stick asks for on each axis: max_rate_dps, or center_dps if that is higher.
+[[nodiscard]] Vec3 full_stick_rate_dps(const RateConfig& cfg) noexcept;
 
 class RateController {
 public:
@@ -85,6 +94,9 @@ public:
 
     // Forgets the I terms and the last measurements. Called while the motors are off.
     void reset() noexcept;
+
+    // Forgets the I terms alone, keeping what D needs.
+    void clear_i() noexcept;
 
     // Changes the gains and limits in flight, keeping the I terms (held within the new limits).
     void set_config(const RateConfig& cfg) noexcept;

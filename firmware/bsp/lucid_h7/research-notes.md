@@ -358,7 +358,10 @@ interrupting"); `board::init()` does too, when it finds the USB clock already on
 our board, 16 December 2026: the table's two words are `0x240044A8` (the loader's stack, in the
 AXI SRAM) and `0x1FF09AC1`; the loader reads RAM back over DFU as well as flash
 (`dfu-util -a 0 -s 0x2001F000:4096:force -U file`); it leaves the top 4 KB of DTCM, the
-report's page, untouched; and `dfu-util`'s "leave" starts the program at `0x08000000`.
+report's page, untouched; and `dfu-util`'s "leave" starts the program at `0x08000000`. On
+18 December 2026 the page grew to the top 8 KB, from `0x2001E000`, and the loader left all of
+that untouched too: a self-test report of over 4 KB, which starts in the new half, came back
+whole.
 
 **Writes of less than a word, and restarts.** Every RAM on this chip has an error-correcting
 code per word (32 bits; 64 in the AXI SRAM), and a write of less than a word is held inside the

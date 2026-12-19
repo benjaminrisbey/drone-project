@@ -27,14 +27,28 @@ After start-up, `main()` goes round one loop for ever:
 1. **The receiver.** Take the bytes that have arrived, find the
    [CRSF](../protocols/1-crsf.md) frames in them and keep the newest channels. No good frame for
    250 ms means the radio link is lost.
-2. **The battery.** Keep its voltage up to date: the live data reports it.
-3. **The settings page.** Take its bytes. When they complete a request, answer it.
-4. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks, run
+2. **The battery.** Keep its voltage up to date: the live data reports it. Just after a frame of
+   channels, at most ten times a second, send it back through the receiver for the radio
+   ([telemetry](../protocols/1-crsf.md#telemetry)).
+3. **The flight log.** Move its writing to the microSD card on, without waiting for the card
+   ([the flight log](#the-flight-log)).
+4. **The settings page.** Take its bytes. When they complete a request, answer it.
+5. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks, run
    `FlightController::update`, and send the motor commands as one
-   [DShot](../protocols/2-dshot.md) frame.
+   [DShot](../protocols/2-dshot.md) frame. Armed, add the step to the flight log, in memory.
 
 The IMU sets the pace. It raises its data-ready pin for every sample, and that interrupt notes
 the time and sets a flag for the loop.
+
+If the IMU stops raising it, the millisecond tick takes over: three ticks without a sample, and
+the tick starts the steps itself, with no reading. So the steps never stop with the IMU. The
+controller treats each as a sensor fault: it flies on the last good reading for 20 ms, then
+stops the motors, and the ARM switch and failsafe keep working. The IMU takes over again with
+its next sample.
+
+Each step feeds the chip's **watchdog**. If no step runs for 250 ms, the watchdog restarts the
+chip, which comes back disarmed with the motors stopped. A save feeds it while it waits for the
+flash. A watchdog restart leaves no record for the settings page yet.
 
 Interrupt handlers only move bytes and set flags. Each serial port's handler puts received bytes
 in a queue and sends queued bytes, so the loop never waits for a serial port. Everything else
@@ -52,17 +66,18 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    handler's record is taken from RAM, for the settings page to ask about.
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
    a firmware with a different list of settings, the defaults are used.
-6. **Serial ports,** then **the battery,** then **the IMU:** its identity is checked and it is set
-   up for 1000 samples a second.
+6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
+   volume found, and the first log readied, a fifth of a second in all. Then **the IMU:** its
+   identity is checked and it is set up for 1000 samples a second.
 
 ## Where things are
 
 | Path | What's in it |
 |---|---|
 | `protocols/` | [The formats on the wires](../protocols/index.md), as plain C++: CRSF, MSP, DShot and their checksums, and what a USB serial port answers the computer |
-| `firmware/core/` | The firmware's logic that needs no hardware: the list of settings, the settings link, the settings as kept in flash, channels into sticks, IMU counts into units, the battery's readings into volts, the motor test's rules, the frames that set which way a motor turns, the record a crash leaves |
+| `firmware/core/` | The firmware's logic that needs no hardware: the list of settings, the settings link, the settings as kept in flash, channels into sticks, IMU counts into units, the battery's readings into volts and its cells and percentage for the radio, the motor test's rules, the frames that set which way a motor turns, when the motors beep to be found, the flight log and the FAT32 it is written with, the record a crash leaves |
 | `firmware/app/main.cpp` | The program: start-up and the loop |
-| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports (a UART, or USB), SPI, pin interrupts, the settings' flash, motor outputs, the ADC and the battery, the fault handler's record. Headers, and `spi_device.cpp`, which works the same on any chip |
+| `firmware/hal/` | What the program needs from any chip: pins, time, serial ports (a UART, or USB), SPI, pin interrupts, the settings' flash, motor outputs, the ADC and the battery, the microSD card, the fault handler's record. Headers, and `spi_device.cpp`, which works the same on any chip |
 | `firmware/chip/<family>/` | Those headers' code for one family of chips, written to the chip's registers, and its fault handler |
 | `firmware/devices/` | Drivers for chips on the board: the two IMUs, the receiver |
 | `firmware/bsp/<board>/` | One board: its pins (`board.hpp`), clock set-up, motor outputs, battery, linker script and self-test |
@@ -81,7 +96,7 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | Part | On the Lucid H7 |
 |---|---|
 | Clock and time | Proven: its first program runs at 400 MHz from the crystal and keeps time with a stopwatch, and its [self-test](5-lucid-h7.md#step-2-the-self-test-over-usb) checks the clock |
-| Serial ports | Proven inside the chip by the self-test. None is wired to anything yet |
+| Serial ports | Proven inside the chip by the self-test, and USART6 with the receiver |
 | Settings in flash | Proven: the self-test saves to the settings' sector, where a record came through a power cut, and the settings page saves over USB |
 | Fault handler | Proven: the self-test makes a fault on purpose and reads the record after the restart |
 | Settings link | Proven: the settings page reads, writes and saves its settings over the board's USB socket |
@@ -90,8 +105,14 @@ All of it builds and passes its unit tests, but only some has met the real part.
 | DShot | Proven on the pins by the self-test, and with the ESC powered: it arms on the "stop" frames, and turns the motors in the motor test |
 | IMU (ICM-42688) | Proven: both answer and read 1 g the right way round, the first one's data-ready pin interrupts, and its gyro agrees with its accelerometer when the drone is tilted by hand ([step 8](5-lucid-h7.md#step-8-the-bench-checks)) |
 | Battery | Proven: its voltage agrees with a multimeter to 0.05 V on a 6S pack |
-| Receiver | Proven in the drone, on USART6: [every control over its whole travel](5-lucid-h7.md#step-4-the-receiver). The CRSF code was proven with the same RP3 on the bench before the Lucid ([how far](../protocols/index.md#how-far-its-been-checked)) |
-| Arming and flight | Armed on the bench with no propellers: the motors turn at the idle ([how that went](5-lucid-h7.md#armed-with-no-propellers)). **It has never flown:** [the plan](5-lucid-h7.md) |
+| Receiver | Proven in the drone, on USART6: [every control over its whole travel](5-lucid-h7.md#step-4-the-receiver), and the link's loss and return ([with the receiver](5-lucid-h7.md#with-the-receiver)) |
+| Battery telemetry | Proven: with a 6S pack at 24.96 V the Boxer showed RxBt 25.0 V and Bat% 86 ([with the receiver](5-lucid-h7.md#with-the-receiver)) |
+| Arming and failsafe | Proven on the bench, propellers off: the motors at the idle until the throttle is raised ([armed with no propellers](5-lucid-h7.md#armed-with-no-propellers)), the arming checks, the motors' pushes, and failsafe ([with the receiver](5-lucid-h7.md#with-the-receiver)) |
+| Runaway takeoff prevention | Proven on the bench: full stick, the quad turned by hand, and it disarmed ([the flight log, runaway and beacon](5-lucid-h7.md#the-flight-log-runaway-and-beacon)) |
+| Lost-model finder | Proven: with the battery in and the radio off, the motors beeped, and stopped when it came back |
+| microSD card | Proven: a 32 GB SanDisk card starts, reads at about 10 MB/s, and holds the logs |
+| Flight log | Proven on the bench: two logs written, downloaded over USB at 260 kB/s, and every frame read by Betaflight's decoder |
+| Flight | **It has never flown:** [the plan](5-lucid-h7.md) |
 
 When something new first works on the bench, change this table.
 
@@ -102,7 +123,60 @@ When something new first works on the bench, change this table.
 | Slow blink, once a second | Disarmed |
 | On | Armed |
 | Fast flicker | Failsafe: the radio link is lost |
-| Two short blinks a second | No IMU answered at start-up |
+| Two short blinks a second | No IMU readings: none answered at start-up, or it has stopped |
+
+## The flight log
+
+From arming to disarming, every control step goes into a file on the microSD card, in
+Betaflight's log format ([Blackbox](../protocols/4-blackbox.md)), so Blackbox Explorer opens it:
+the sticks and the rates they asked for, the gyro before and after its filter, the
+accelerometer, the PID terms, the motors and the battery, a thousand times a second. A file a
+flight, named as Betaflight names its, `LOG00001.BFL` and up, in the card's top folder; at the
+end, why it disarmed.
+
+To get them off the card, disarmed, over the quad's USB:
+
+```bash
+python3 scripts/bench/settings_link.py /dev/ttyACM0 logs           # what is on the card
+python3 scripts/bench/settings_link.py /dev/ttyACM0 log 3 LOG3.BFL # copies log 3, ~260 kB/s
+```
+
+Then open the file in [Blackbox Explorer](https://blackbox.betaflight.com). The settings page
+shows "Flight log: writing" while one is being written.
+
+How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
+
+- **The card is FAT32,** as cards up to 32 GB come. A bigger one comes as exFAT, which this can't
+  use: format it FAT32 first.
+- **While disarmed, the next log is readied:** its name, an entry in the folder, a run of free
+  clusters in a row for its data, and copies of the sectors it will change. This waits for the
+  card, a few milliseconds, at start-up and after each log.
+- **While armed, nothing waits.** Each step's frame goes into 128 KiB of memory, three seconds of
+  log, and the loop sends it on to the card 32 KiB at a time, the card's own controller and DMA
+  moving the bytes. A card can stop to tidy itself for a quarter of a second now and then; the
+  memory covers that, and a frame that finds it full is left out and counted (the next is
+  written whole, so the log reads on).
+- **Every second the file's records are brought up to date:** its chain of clusters in both
+  FATs, then its size in the folder, always after the data. So a battery pulled in flight leaves
+  a log a second or so short, never a broken file system.
+- **A log ends when the quad disarms,** and the next is readied once it is on the card, a moment
+  later. A quad armed again within that moment flies without a log.
+
+## The lost-model finder
+
+The quad has no buzzer, so its motors beep instead, as Betaflight's DShot beacon does
+(`fw/beacon.hpp`). Disarmed with the radio link lost, every motor's ESC beeps about twice a
+second: after a crash, switch ARM off, then the radio, and follow the sound. Each beep is one
+frame of DShot's [beacon command](../protocols/2-dshot.md#commands) to all four motors, in place
+of that step's "stop", and the ESC needs the battery to play it.
+
+It waits 5 s after power-up, and 1.2 s after the motors last ran, and keeps quiet while a tool
+talks on the settings link, as Betaflight's does while its configurator is connected. So the
+settings page silences it at the desk, but a quad on the bench with a battery in and the radio
+off, and no settings page, beeps.
+
+Betaflight has two triggers for it, both off by default: the link lost, and a "beeper" switch on
+the radio. Ours has the first, always on.
 
 ## Worth knowing
 
@@ -113,6 +187,17 @@ When something new first works on the bench, change this table.
 - **Interrupts, most urgent first:** the IMU's data-ready pin (priority 1), the receiver's
   serial port (3), the millisecond tick (6) and the settings link's USB (7). The receiver's port
   is the fast one: its queue overflows if the bytes wait too long.
+- **The settings link takes at most 64 bytes a pass of the loop,** so a computer that never
+  stops sending can't hold up the steps. USB makes it wait for the rest.
+- **A USB bus reset can hold the loop up for a few milliseconds.** The USB interrupt waits for
+  the core to empty its queues and stop its endpoints, a millisecond at most each, as ST's
+  driver waits (longer, in fact). It only happens with a computer on the cable, never in the
+  air, and the steps go on afterwards with `dt` held to 4 ms.
+- **An SPI transfer that times out empties the bus's queues,** so a byte left over can't put
+  every later IMU reading out by one.
+- **The program is held to flash bank 1,** so that a save, which erases a sector of bank 2,
+  never stalls code that is running. The linker script says so, and a program that outgrows the
+  bank fails to link.
 - **Saving stops the loop for a second or two,** and DShot frames with it. The chip erases the
   other bank of its flash and goes on serving interrupts. The timers don't
   stop: a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and
@@ -159,10 +244,19 @@ purpose and checks the record. On the Lucid's chip the record has to be written 
 a time to be there after the restart: [its page](5-lucid-h7.md#what-the-first-runs-found) says
 why.
 
-Only the hard fault handler is ours. The other fault handlers aren't switched on, so every
-fault ends up there, but an interrupt with no handler of its own, or an NMI, still goes to ST's
-`Default_Handler`, which loops for ever with the timers running. Nothing in our code turns one
-on.
+The NMI handler and the other fault handlers (memory, bus, usage) run the same code. Those
+three aren't switched on, so every fault comes to the hard fault handler anyway. They and the
+NMI are there in case something does switch them on later. An NMI's record has CFSR and HFSR
+as they were, usually 0. An interrupt with no handler of its own still goes to ST's
+`Default_Handler`, which loops for ever with the timers running. It can't be replaced, because
+ST's start-up code doesn't make it weak. Nothing in our code turns on an interrupt that has no
+handler. Either way the watchdog restarts the chip within 250 ms.
+
+**A stack that runs out faults too,** rather than writing over the variables. On the Lucid the
+stack is at the bottom of RAM, so it runs out into addresses where nothing is. The fault
+handler then starts the stack again before it does anything else, and its record has a PC of 0
+and CFSR's stacking-error bit. If the CPU can't even save its registers to take the fault, it
+stops, and the watchdog restarts it.
 
 To find the line, give the address to `addr2line` with the build that was on the board:
 

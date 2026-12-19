@@ -106,6 +106,42 @@ TEST_CASE("arming: not while the gyro is calibrating", "[arming]") {
     CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
 }
 
+TEST_CASE("arming: not tilted further than max_tilt_deg, and a flip while tilted doesn't count",
+          "[arming]") {
+    fc::Arming a;
+    a.update(rc(false), true, kDt, 30.0F);
+    CHECK(a.blocked_by() == fc::ArmBlock::Tilted);
+    CHECK(a.update(rc(true), true, kDt, 30.0F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::Tilted);
+    // Set down level with ARM still on: that flip was blocked, so it must not arm by itself.
+    CHECK(a.update(rc(true), true, kDt, 3.0F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+    a.update(rc(false), true, kDt, 3.0F);
+    CHECK(a.update(rc(true), true, kDt, 3.0F) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: up to max_tilt_deg arms, and a tilt that isn't a number doesn't", "[arming]") {
+    const float limit = fc::ArmingConfig{}.max_tilt_deg;
+    fc::Arming at_limit;
+    at_limit.update(rc(false), true, kDt, limit);
+    CHECK(at_limit.update(rc(true), true, kDt, limit) == fc::ArmState::Armed);
+
+    fc::Arming unknown;
+    const float nan = std::nanf("");
+    unknown.update(rc(false), true, kDt, nan);
+    CHECK(unknown.update(rc(true), true, kDt, nan) == fc::ArmState::Disarmed);
+    CHECK(unknown.blocked_by() == fc::ArmBlock::Tilted);
+}
+
+TEST_CASE("arming: once armed, a tilt doesn't disarm", "[arming]") {
+    fc::Arming a = armed();
+    CHECK(a.update(rc(true, 0.5F), true, kDt, 120.0F) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: the tilt limit's default is Betaflight's small_angle, 25 degrees", "[arming]") {
+    CHECK(fc::ArmingConfig{}.max_tilt_deg == 25.0F);
+}
+
 TEST_CASE("arming: ARM off through the calibration counts as seen off", "[arming]") {
     fc::Arming a;
     hold(a, rc(false), 0.5F, false);
@@ -259,4 +295,48 @@ TEST_CASE("arming: every state and reason has a name", "[arming]") {
     CHECK(std::string(fc::to_string(fc::ArmBlock::None)).empty());
     CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::NoLink)).empty());
     CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::SwitchNotCycled)).empty());
+}
+
+TEST_CASE("arming: not during a sensor fault, and a flip during one doesn't count", "[arming]") {
+    fc::Arming a;
+    a.update(rc(false), true, kDt, 0.0F, false);
+    CHECK(a.blocked_by() == fc::ArmBlock::SensorFault);
+    CHECK(a.update(rc(true), true, kDt, 0.0F, false) == fc::ArmState::Disarmed);
+    CHECK(a.update(rc(true), true, kDt, 0.0F, true) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchNotCycled);
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true), true, kDt) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: once armed, a sensor fault doesn't disarm", "[arming]") {
+    fc::Arming a = armed();
+    CHECK(a.update(rc(true, 0.5F), true, kDt, 0.0F, false) == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: disarm_runaway disarms at once, and no arming until ARM is seen off",
+          "[arming]") {
+    fc::Arming a = armed();
+    a.disarm_runaway();
+    CHECK(a.state() == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::RunawayTakeoff);
+    CHECK(hold(a, rc(true), 1.0F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::RunawayTakeoff);
+    // Off without the link doesn't count: the switch can't be seen.
+    a.update(rc(false, 0.0F, false), true, kDt);
+    CHECK(a.blocked_by() == fc::ArmBlock::NoLink);
+    a.update(rc(true), true, kDt);
+    CHECK(a.blocked_by() == fc::ArmBlock::RunawayTakeoff);
+    a.update(rc(false), true, kDt);
+    CHECK(a.blocked_by() == fc::ArmBlock::SwitchOff);
+    a.update(rc(true), true, kDt);
+    CHECK(a.state() == fc::ArmState::Armed);
+}
+
+TEST_CASE("arming: disarm_runaway works in failsafe too", "[arming]") {
+    fc::Arming a = armed();
+    a.update(rc(true, 0.0F, false), true, kDt);
+    REQUIRE(a.state() == fc::ArmState::Failsafe);
+    a.disarm_runaway();
+    CHECK(a.state() == fc::ArmState::Disarmed);
+    CHECK(a.failsafe_time_s() == 0.0F);
 }

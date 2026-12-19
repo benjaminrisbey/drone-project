@@ -28,11 +28,11 @@ set(BOARD_DEFINES USE_PWR_LDO_SUPPLY)
 # bank 2. A file of our own, because the flash target passes this value to a single `-f`.
 set(BOARD_OPENOCD_CONFIG "${CMAKE_CURRENT_LIST_DIR}/openocd.cfg")
 
-# The chip family's drivers (firmware/chip/<BOARD_CHIP>/): the six every family has, and two
-# more, for the USB socket, which is this board's settings link, and for the converter that
-# measures its battery.
+# The chip family's drivers (firmware/chip/<BOARD_CHIP>/): the six every family has, and three
+# more, for the USB socket, which is this board's settings link, for the converter that
+# measures its battery, and for its microSD card, where the flight logs go.
 set(BOARD_CHIP stm32h7)
-set(BOARD_CHIP_EXTRAS adc usb)
+set(BOARD_CHIP_EXTRAS adc sdmmc usb)
 set(BOARD_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/battery.cpp" "${CMAKE_CURRENT_LIST_DIR}/board.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/motors.cpp" "${CMAKE_CURRENT_LIST_DIR}/report.cpp"

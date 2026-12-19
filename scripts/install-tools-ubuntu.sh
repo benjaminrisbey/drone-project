@@ -7,7 +7,8 @@
 #
 # Groups:
 #   base   git, curl, Python, pipx, clang-format, pre-commit (always installed)
-#   cpp       C++ compiler, CMake, Ninja, clang-tidy, and what raylib needs to build the simulator
+#   cpp       C++ compiler, CMake, Ninja, clang-tidy, what raylib needs to build the simulator,
+#             and dosfstools (mkfs.fat, fsck.fat) for scripts/check-flight-log.sh
 #   firmware  the Arm compiler (Arm's own release, the one Nix uses), CMake, Ninja, and OpenOCD
 #             and gdb-multiarch to flash and debug the board; dfu-util to flash the Lucid H7
 #             through its USB socket
@@ -85,7 +86,7 @@ export PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin
 
 apt_packages=(git ca-certificates curl xz-utils pipx python3)
 if wants cpp; then
-    apt_packages+=(build-essential cmake ninja-build pkg-config gdb)
+    apt_packages+=(build-essential cmake ninja-build pkg-config gdb dosfstools)
     # raylib, which CMake downloads and builds for the simulator, draws with OpenGL in an X11 or
     # Wayland window.
     apt_packages+=(libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev

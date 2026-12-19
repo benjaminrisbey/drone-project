@@ -61,7 +61,9 @@ there: add it to see the same. The other options are `DRONE_BUILD_SIM` and `DRON
 (both on) and `DRONE_SANITIZERS`, which `host-asan` turns on.
 
 `scripts/check-settings-link.sh` runs the settings page's code against the firmware's, with no
-board ([how](docs/firmware/3-settings-link.md#testing-both-sides)).
+board ([how](docs/firmware/3-settings-link.md#testing-both-sides)). `scripts/check-flight-log.sh`
+logs a simulated flight onto a FAT32 image and decodes it with Betaflight's own decoder
+([the flight log](docs/firmware/index.md#the-flight-log)).
 
 To fly the simulator with your radio, see [`sim/raylib/README.md`](sim/raylib/README.md):
 

@@ -42,13 +42,14 @@ TEST_CASE("radio: the default layout reads the axes as the six-axis call takes t
 }
 
 TEST_CASE("radio: the Boxer gives the same input over USB and over Bluetooth", "[radio]") {
-    // Right roll, a little forward pitch, some left yaw, a third throttle, armed, acro.
+    // Right roll, a little forward pitch, some left yaw, a third throttle, armed, acro (MODE in
+    // the middle).
     const float roll = 0.6F;
     const float pitch = 0.2F;
     const float yaw = -0.3F;
     const float throttle = -0.33F;
     const float arm = 1.0F;
-    const float mode = -1.0F;
+    const float mode = 0.0F;
     const std::array<float, 6> usb{roll, pitch, throttle, yaw, arm, mode};
     const std::array<float, 6> bluetooth{roll, pitch, arm, throttle, yaw, mode};
 
@@ -67,8 +68,22 @@ TEST_CASE("radio: the Boxer gives the same input over USB and over Bluetooth", "
     CHECK(sim::rc_input_from_axes(bluetooth, kUsb).throttle == 1.0F);
 }
 
-TEST_CASE("radio: an axis the joystick doesn't have reads 0", "[radio]") {
-    // Four axes: no ARM or MODE switch, so not armed, and angle mode (the middle position).
+TEST_CASE("radio: the MODE switch flies angle mode down, and acro in the middle and up, as "
+          "Betaflight is set up on the real quad",
+          "[radio]") {
+    const auto mode_at = [](float position) {
+        return sim::rc_input_from_axes(0.0F, 0.0F, 0.0F, -1.0F, -1.0F, position);
+    };
+    CHECK(mode_at(-1.0F).mode == fc::Mode::Angle);
+    CHECK(mode_at(0.0F).mode == fc::Mode::Acro);
+    CHECK(mode_at(1.0F).mode == fc::Mode::Acro);
+    CHECK_FALSE(mode_at(-1.0F).rth_switch);
+    CHECK_FALSE(mode_at(0.0F).rth_switch);
+    CHECK(mode_at(1.0F).rth_switch);
+}
+
+TEST_CASE("radio: an axis the joystick doesn't have reads 0, but MODE reads down", "[radio]") {
+    // Four axes: no ARM or MODE switch, so not armed, and angle mode (MODE down).
     const std::vector<float> four{0.0F, 0.0F, -1.0F, 0.0F};
     const fc::RcInput rc = sim::rc_input_from_axes(four, kUsb);
     CHECK(rc.throttle == 0.0F);

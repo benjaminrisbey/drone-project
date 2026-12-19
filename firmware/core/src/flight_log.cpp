@@ -1,0 +1,190 @@
+#include "fw/flight_log.hpp"
+
+#include <proto/dshot.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace fw {
+
+namespace {
+
+// Betaflight's scales between its PID numbers and the mixer (flight/pid.h): for the header's
+// rollPID and the like, as firmware/bsp/lucid_h7/betaflight-tune.txt works them the other way.
+constexpr float kPtermScale = 0.032029F;
+constexpr float kItermScale = 0.244381F;
+constexpr float kDtermScale = 0.000529F;
+// What the version and the sign of the header's revision say: the firmware's, and that the
+// fields are Betaflight 4.5's, which is what Blackbox Explorer reads them as.
+constexpr std::string_view kAsBetaflight = " (as Betaflight 4.5.0) ";
+// Betaflight's "rates_type" for its Actual rates.
+constexpr std::int32_t kRatesActual = 3;
+
+std::int32_t whole(float v) noexcept {
+    return static_cast<std::int32_t>(std::lround(v));
+}
+
+// Ours to Betaflight's axes: x the same, y and z the other way.
+std::array<std::int32_t, 3> betaflight_axes(fc::Vec3 v, float scale) noexcept {
+    return {whole(v.x * scale), whole(-v.y * scale), whole(-v.z * scale)};
+}
+
+std::array<std::int32_t, 3> terms(const std::array<fc::PidTerms, 3>& pid,
+                                  float fc::PidTerms::* term) noexcept {
+    return betaflight_axes({.x = pid[0].*term, .y = pid[1].*term, .z = pid[2].*term}, 1000.0F);
+}
+
+bool same(const proto::BlackboxSlow& a, const proto::BlackboxSlow& b) noexcept {
+    return a.flight_mode_flags == b.flight_mode_flags && a.state_flags == b.state_flags &&
+           a.failsafe_phase == b.failsafe_phase && a.rx_signal_received == b.rx_signal_received &&
+           a.rx_flight_channels_valid == b.rx_flight_channels_valid;
+}
+
+} // namespace
+
+proto::BlackboxMain flight_log_frame(std::uint32_t iteration, const FlightLogStep& step) noexcept {
+    const fc::State& s = *step.state;
+    const fc::RcInput& rc = *step.rc;
+    proto::BlackboxMain m;
+    m.iteration = iteration;
+    m.time_us = step.time_us;
+    m.p = terms(s.pid, &fc::PidTerms::p);
+    m.i = terms(s.pid, &fc::PidTerms::i);
+    m.d = terms(s.pid, &fc::PidTerms::d);
+    m.rc_command = {whole(rc.roll * 500.0F), whole(rc.pitch * 500.0F), whole(-rc.yaw * 500.0F),
+                    whole(1000.0F + (rc.throttle * 1000.0F))};
+    const auto rates = betaflight_axes(s.rate_setpoint_dps, 1.0F);
+    m.setpoint = {rates[0], rates[1], rates[2], whole(s.command.throttle * 1000.0F)};
+    m.vbat_cv = (static_cast<std::int32_t>(step.battery_mv) + 5) / 10;
+    m.gyro = betaflight_axes(s.gyro_dps, 1.0F);
+    m.gyro_raw = betaflight_axes(s.gyro_raw_dps, 1.0F);
+    m.acc = betaflight_axes(s.accel_g, static_cast<float>(proto::kBlackboxAcc1G));
+    for (std::size_t i = 0; i < m.motor.size(); ++i) {
+        m.motor[i] = proto::dshot_throttle(step.motors[i]);
+    }
+    return m;
+}
+
+proto::BlackboxSlow flight_log_slow(const FlightLogStep& step) noexcept {
+    const fc::State& s = *step.state;
+    const bool failsafe = s.arm_state == fc::ArmState::Failsafe;
+    return {.flight_mode_flags = (s.mode == fc::Mode::Angle ? proto::kBlackboxAngleMode : 0U) |
+                                 (failsafe ? proto::kBlackboxFailsafeMode : 0U),
+            .failsafe_phase =
+                failsafe ? proto::kBlackboxFailsafeRxLossDetected : proto::kBlackboxFailsafeIdle,
+            .rx_signal_received = step.link_ok,
+            .rx_flight_channels_valid = step.link_ok};
+}
+
+void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
+                       std::string_view firmware_version, std::string_view board,
+                       std::uint16_t battery_mv) noexcept {
+    h.start();
+    h.line("Firmware type", "Cleanflight");
+    // "drone-project <version> (as Betaflight 4.5.0) <board>"
+    std::array<char, 96> revision{};
+    std::size_t n = 0;
+    for (const std::string_view part :
+         {std::string_view{"drone-project "}, firmware_version, kAsBetaflight, board}) {
+        for (const char c : part) {
+            if (n < revision.size()) {
+                revision[n++] = c;
+            }
+        }
+    }
+    h.line("Firmware revision", std::string_view{revision.data(), n});
+    h.line("Board information", board);
+    h.line("Log start datetime", "0000-01-01T00:00:00.000+00:00"); // no clock: no date
+    h.line("Craft name", "");
+    h.line("maxthrottle", 2000);
+    h.line_hex("gyro_scale", 0x3F800000U); // 1.0: gyroADC is in deg/s
+    h.line("motorOutput", {proto::kDshotThrottleMin, proto::kDshotThrottleMax});
+    h.line("acc_1G", proto::kBlackboxAcc1G);
+    h.line("vbatscale", 110);
+    h.line("vbatcellvoltage", {330, 350, 430});
+    h.line("vbatref", (static_cast<std::int32_t>(battery_mv) + 5) / 10);
+    h.line("looptime", whole(cfg.loop_dt * 1e6F));
+    h.line("gyro_sync_denom", 1);
+    h.line("pid_process_denom", 1);
+    const fc::RateConfig& r = cfg.rates;
+    h.line("rates_type", kRatesActual);
+    h.line("rc_rates", {whole(r.center_dps.x / 10.0F), whole(r.center_dps.y / 10.0F),
+                        whole(r.center_dps.z / 10.0F)});
+    h.line("rc_expo",
+           {whole(r.expo.x * 100.0F), whole(r.expo.y * 100.0F), whole(r.expo.z * 100.0F)});
+    h.line("rates", {whole(r.max_rate_dps.x / 10.0F), whole(r.max_rate_dps.y / 10.0F),
+                     whole(r.max_rate_dps.z / 10.0F)});
+    const auto pid = [&h](std::string_view name, const fc::PidGains& g) {
+        h.line(name, {whole(g.kp * 1000.0F / kPtermScale), whole(g.ki * 1000.0F / kItermScale),
+                      whole(g.kd * 1000.0F / kDtermScale)});
+    };
+    pid("rollPID", r.roll);
+    pid("pitchPID", r.pitch);
+    pid("yawPID", r.yaw);
+    h.line("gyro_lpf1_static_hz", whole(cfg.gyro_cutoff_hz));
+    h.line("dterm_lpf1_static_hz", whole(r.roll.d_cutoff_hz));
+    h.line("dshot_idle_value", whole(cfg.motor_idle * 10000.0F));
+    h.line("debug_mode", 0);
+}
+
+bool FlightLog::put(std::span<const std::uint8_t> bytes) noexcept {
+    if (bytes.empty() || writer_.room() < bytes.size()) {
+        return false;
+    }
+    writer_.append(bytes);
+    return true;
+}
+
+void FlightLog::step(const FlightLogStep& step, const fc::Config& cfg,
+                     std::uint32_t now_ms) noexcept {
+    const fc::ArmState state = step.state->arm_state;
+    const bool flying = state != fc::ArmState::Disarmed;
+
+    if (!logging_ && flying && last_state_ == fc::ArmState::Disarmed &&
+        writer_.state() == LogFileWriter::State::Ready) {
+        writer_.begin(now_ms);
+        logging_ = true;
+        iteration_ = 0;
+        dropped_ = 0;
+        encoder_.reset();
+        std::array<std::uint8_t, 3072> text{};
+        proto::BlackboxHeader h{text};
+        flight_log_header(h, cfg, firmware_version_, board_, step.battery_mv);
+        (void)put(std::span{text}.first(h.size()));
+        last_slow_ = flight_log_slow(step);
+        (void)put(std::span{frame_}.first(proto::BlackboxEncoder::slow(last_slow_, frame_)));
+    }
+
+    if (logging_ && flying) {
+        // A frame only if it surely fits: one encoded and then left out would leave the reader's
+        // history behind the encoder's. If not, the next one that fits starts afresh.
+        if (writer_.room() >= proto::kBlackboxMaxFrame) {
+            const std::size_t n = encoder_.main(flight_log_frame(iteration_, step), frame_);
+            (void)put(std::span{frame_}.first(n));
+        } else {
+            ++dropped_;
+            encoder_.reset();
+        }
+        ++iteration_;
+        const proto::BlackboxSlow slow = flight_log_slow(step);
+        if (!same(slow, last_slow_) &&
+            put(std::span{frame_}.first(proto::BlackboxEncoder::slow(slow, frame_)))) {
+            last_slow_ = slow;
+        }
+    } else if (logging_) {
+        // Disarmed: why, then the end of the log, and the file closed.
+        std::uint32_t reason = proto::kBlackboxDisarmSwitch;
+        if (step.state->arm_block == fc::ArmBlock::RunawayTakeoff) {
+            reason = proto::kBlackboxDisarmRunawayTakeoff;
+        } else if (last_state_ == fc::ArmState::Failsafe) {
+            reason = proto::kBlackboxDisarmFailsafe;
+        }
+        (void)put(std::span{frame_}.first(proto::BlackboxEncoder::disarm_event(reason, frame_)));
+        (void)put(std::span{frame_}.first(proto::BlackboxEncoder::end_event(frame_)));
+        writer_.end();
+        logging_ = false;
+    }
+    last_state_ = state;
+}
+
+} // namespace fw

@@ -6,6 +6,7 @@
 // same example packets the settings page's tests use (firmware/tests/settings_link/packets.txt).
 #pragma once
 
+#include "fw/fat32.hpp"
 #include "fw/fault_report.hpp"
 #include "fw/live_data.hpp"
 
@@ -21,7 +22,9 @@
 
 namespace fw {
 
-inline constexpr std::uint8_t kSettingsListVersion = 1;
+// 2: LIVE's "why it won't arm" can be 7, tilted, 8, a sensor fault, or 9, disarmed by runaway
+// takeoff prevention.
+inline constexpr std::uint8_t kSettingsListVersion = 2;
 
 inline constexpr std::uint16_t kMsgHello = 0x5000;
 inline constexpr std::uint16_t kMsgLive = 0x5001;
@@ -33,6 +36,12 @@ inline constexpr std::uint16_t kMsgReset = 0x5013;
 inline constexpr std::uint16_t kMsgMotors = 0x5020;
 inline constexpr std::uint16_t kMsgDirection = 0x5021;
 inline constexpr std::uint16_t kMsgLoader = 0x5030;
+inline constexpr std::uint16_t kMsgLogs = 0x5040;
+inline constexpr std::uint16_t kMsgLogRead = 0x5041;
+
+// LOGS lists at most this many logs a reply, and LOG_READ sends at most this many bytes.
+inline constexpr std::size_t kLogsPerReply = 12;
+inline constexpr std::size_t kLogReadBytes = 120;
 
 // What the settings link needs from the rest of the firmware.
 class SettingsHost {
@@ -69,6 +78,15 @@ public:
     // first. Returns false, having done nothing, on a board with no such loader. Only asked
     // while changes_allowed().
     virtual bool restart_into_loader() = 0;
+
+    // LOGS: the flight logs on the card (fw/fat32.hpp), from the `first`th in the card's order,
+    // as many as fit in `out`; returns how many there are in all. Nothing if there is no card,
+    // or it can't be read now: while armed, or while a log is being written.
+    virtual std::optional<std::size_t> logs(std::size_t first, std::span<LogFile> out) = 0;
+    // LOG_READ: log `number`'s bytes from `offset` into `out`; returns how many (0 from its end
+    // on). Nothing if there is no such log, or the card can't be read now.
+    virtual std::optional<std::size_t> read_log(std::uint32_t number, std::uint32_t offset,
+                                                std::span<std::uint8_t> out) = 0;
 
 protected:
     // Not virtual, and not public: a host is never deleted through a SettingsHost*, and a virtual
@@ -112,6 +130,8 @@ private:
     bool motors(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool direction(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool loader() noexcept;
+    bool logs(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
+    bool log_read(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
 
     SettingsHost& host_;
     std::string_view firmware_version_;

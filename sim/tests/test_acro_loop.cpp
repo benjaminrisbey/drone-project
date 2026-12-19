@@ -126,13 +126,17 @@ fc::Vec3 climb_late(const sim::QuadParams& params, int late_steps, float throttl
 StepResponse late_step_response(int axis, float target_dps, int late_steps) {
     flight_test::LateFlight flight(sim::QuadParams{}, late_steps);
     fc::RcInput rc = flight.take_off();
-    const fc::Vec3 max = fc::RateConfig{}.max_rate_dps;
+    const fc::RateConfig rates;
     if (axis == 0) {
-        rc.roll = target_dps / max.x;
+        rc.roll = flight_test::stick_for_rate(target_dps, rates.center_dps.x, rates.max_rate_dps.x,
+                                              rates.expo.x);
     } else if (axis == 1) {
-        rc.pitch = -target_dps / max.y; // pulling back asks for nose up, + pitch rate
+        // Pulling back asks for nose up, + pitch rate.
+        rc.pitch = -flight_test::stick_for_rate(target_dps, rates.center_dps.y,
+                                                rates.max_rate_dps.y, rates.expo.y);
     } else {
-        rc.yaw = target_dps / max.z;
+        rc.yaw = flight_test::stick_for_rate(target_dps, rates.center_dps.z, rates.max_rate_dps.z,
+                                             rates.expo.z);
     }
     const float sign = target_dps > 0.0F ? 1.0F : -1.0F;
     const float size = std::fabs(target_dps);
@@ -313,11 +317,9 @@ TEST_CASE("acro: the view reports the setpoint the sticks ask for", "[acro]") {
     rc.roll = 0.5F;
     rc.pitch = 0.25F;
     sim::step(s, rc, flight_test::kDt);
-    const fc::Vec3 max = fc::RateConfig{}.max_rate_dps;
-    CHECK_THAT(s.controller.state().rate_setpoint_dps.x,
-               WithinAbs(0.5 * static_cast<double>(max.x), 1e-3));
-    CHECK_THAT(s.controller.state().rate_setpoint_dps.y,
-               WithinAbs(-0.25 * static_cast<double>(max.y), 1e-3));
+    // Betaflight's default rates: half stick 185 deg/s, a quarter 55 (forward: nose down).
+    CHECK_THAT(s.controller.state().rate_setpoint_dps.x, WithinAbs(185.0, 1e-3));
+    CHECK_THAT(s.controller.state().rate_setpoint_dps.y, WithinAbs(-55.0, 1e-3));
 }
 
 TEST_CASE("acro: ARM off stops the motors on the very next step and resets the loop", "[acro]") {
@@ -392,19 +394,15 @@ TEST_CASE("acro: back on the ground at low throttle, the I terms hold still", "[
 }
 
 TEST_CASE("acro: full stick asks for 670 dps, and the middle of the stick stays gentle", "[acro]") {
-    // Through the radio's decoding, like the FPV simulators' default rates: the stick past its
-    // 0.03 deadband, bent by expo 0.7, times the full-stick rate. A quarter stick is
-    // (0.25 - 0.03) / 0.97 = 0.2268 past the deadband, 0.3 x 0.2268 + 0.7 x 0.2268^3 = 0.0762 after
-    // the expo: only 51 dps.
-    const fc::Vec3 max_dps = fc::RateConfig{}.max_rate_dps;
-    const auto roll_dps = [&max_dps](float axis) {
-        const fc::RcInput rc = sim::rc_input_from_axes(axis, 0.0F, 0.0F, -1.0F, -1.0F, -1.0F);
-        return static_cast<double>(fc::rate_setpoint_dps(rc, max_dps).x);
+    // From the radio's axis to the setpoint, as on the quad: the stick as it is, through
+    // Betaflight's default rates, 70 x + 600 x |x|. A quarter stick asks for only 55 dps.
+    const fc::RateConfig rates;
+    const auto roll_dps = [&rates](float axis) {
+        const fc::RcInput rc = sim::rc_input_from_axes(axis, 0.0F, 0.0F, -1.0F, -1.0F, 0.0F);
+        return static_cast<double>(fc::rate_setpoint_dps(rc, rates).x);
     };
     CHECK_THAT(roll_dps(1.0F), WithinAbs(670.0, 1e-3));
     CHECK_THAT(roll_dps(-1.0F), WithinAbs(-670.0, 1e-3));
-    const double past_deadband = (0.25 - 0.03) / 0.97;
-    const double shaped =
-        (0.3 * past_deadband) + (0.7 * past_deadband * past_deadband * past_deadband);
-    CHECK_THAT(roll_dps(0.25F), WithinAbs(670.0 * shaped, 0.01));
+    CHECK_THAT(roll_dps(0.25F), WithinAbs(55.0, 1e-3));
+    CHECK_THAT(roll_dps(0.01F), WithinAbs(0.76, 1e-4)); // no deadband: it answers at once
 }
