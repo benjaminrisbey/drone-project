@@ -155,7 +155,8 @@ export class PretendFlightController implements Transport {
         case SAVE:
           // The firmware saves nothing while it is sending a direction change.
           if (this.state !== 'disarmed' || this.directionChange) return null
-          // The firmware ends the motor test first: the program stops while the flash is erased.
+          // The firmware ends the motor test first. (It stores the settings over a second or
+          // two and answers when it has; this pretend one stores them at once.)
           this.endMotorTest()
           this.stored = this.settings.map((setting) => setting.value)
           return NO_DATA

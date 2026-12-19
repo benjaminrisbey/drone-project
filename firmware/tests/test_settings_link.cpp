@@ -32,12 +32,30 @@ public:
         ++applied;
     }
     bool save(const fc::Config& c) override {
-        if (!save_works) {
+        ++save_requests;
+        if (!save_starts) {
             return false;
         }
-        stored = c;
-        ++saves;
+        storing = c;
+        save_under_way = true;
         return true;
+    }
+    // A save ends, well or badly, once the test has let it: until then it is busy.
+    fw::SaveState save_state() override {
+        if (!save_under_way) {
+            return fw::SaveState::Idle;
+        }
+        if (save_steps_left > 0) {
+            --save_steps_left;
+            return fw::SaveState::Busy;
+        }
+        save_under_way = false;
+        if (!save_works) {
+            return fw::SaveState::Failed;
+        }
+        stored = storing;
+        ++saves;
+        return fw::SaveState::Stored;
     }
     [[nodiscard]] fw::LiveData live() const override {
         return sample;
@@ -92,8 +110,13 @@ public:
 
     bool disarmed{true};
     bool has_loader{true};
+    bool save_starts{true};
     bool save_works{true};
+    bool save_under_way{false};
+    int save_steps_left{0}; // how many times save_state() says Busy first
+    int save_requests{};
     fc::Config cfg{};
+    fc::Config storing{};
     fc::Config stored{};
     fw::LiveData sample{};
     std::optional<fw::FaultReport> fault_report;
@@ -110,7 +133,15 @@ public:
     int loader_requests{};
 };
 
-// Sends a packet's bytes; returns the answer, or nothing.
+// One pass of the loop with no byte from the port: the answer it gives, or nothing.
+std::vector<std::uint8_t> poll(fw::SettingsLink& link) {
+    std::array<std::uint8_t, proto::kMspMaxPacket> out{};
+    const auto size = link.poll(out);
+    return {out.begin(), out.begin() + static_cast<std::ptrdiff_t>(size)};
+}
+
+// Sends a packet's bytes, then goes round the loop once more, as the firmware does; returns the
+// answer, or nothing.
 std::vector<std::uint8_t> send(fw::SettingsLink& link, const std::vector<std::uint8_t>& request) {
     std::array<std::uint8_t, proto::kMspMaxPacket> out{};
     std::vector<std::uint8_t> answer;
@@ -120,7 +151,7 @@ std::vector<std::uint8_t> send(fw::SettingsLink& link, const std::vector<std::ui
             answer.assign(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(size));
         }
     }
-    return answer;
+    return answer.empty() ? poll(link) : answer;
 }
 
 struct Fixture {
@@ -207,6 +238,98 @@ TEST_CASE("SAVE is refused if storing fails, and the settings stay unsaved") {
     REQUIRE(answer.size() == 9);
     CHECK(answer[2] == '!');
     CHECK(f.link.unsaved());
+}
+
+TEST_CASE("SAVE is refused if storing can't start, and the settings stay unsaved") {
+    Fixture f;
+    (void)send(f.link, test::packet("set request"));
+    f.host.save_starts = false;
+    const auto answer = send(f.link, test::packet("save request"));
+    REQUIRE(answer.size() == 9);
+    CHECK(answer[2] == '!');
+    CHECK(f.link.unsaved());
+    CHECK_FALSE(f.link.saving());
+}
+
+TEST_CASE("SAVE's answer waits for the save to end, however many passes that takes") {
+    Fixture f;
+    (void)send(f.link, test::packet("set request"));
+    f.host.save_steps_left = 3;
+    CHECK(send(f.link, test::packet("save request")).empty()); // the first pass: busy
+    CHECK(f.link.saving());
+    CHECK(f.link.unsaved()); // not stored yet
+    CHECK(poll(f.link).empty());
+    CHECK(poll(f.link).empty());
+    CHECK(poll(f.link) == test::packet("save reply"));
+    CHECK_FALSE(f.link.saving());
+    CHECK_FALSE(f.link.unsaved());
+    CHECK(f.host.saves == 1);
+    CHECK(poll(f.link).empty()); // the answer is given once
+}
+
+TEST_CASE("While a save is under way, what reads is answered and what changes is refused") {
+    Fixture f;
+    f.host.save_steps_left = 100;
+    CHECK(send(f.link, test::packet("save request")).empty());
+
+    CHECK(send(f.link, test::packet("hello request")) == test::packet("hello reply"));
+    CHECK(send(f.link, test::packet("setting request")) == test::packet("setting reply"));
+    CHECK(send(f.link, test::packet("set request")) == test::packet("set refusal"));
+    CHECK(send(f.link, test::packet("motors request")) == test::packet("motors refusal"));
+    CHECK(send(f.link, test::packet("direction request")) == test::packet("direction refusal"));
+    CHECK(send(f.link, test::packet("loader request")) == test::packet("loader refusal"));
+    const auto reset = send(f.link, test::packet("reset request"));
+    REQUIRE(reset.size() == 9);
+    CHECK(reset[2] == '!');
+    CHECK(f.host.loader_requests == 0);
+    CHECK(f.host.motor_requests == 0);
+}
+
+TEST_CASE("A second SAVE while one is under way is refused, and starts nothing") {
+    Fixture f;
+    f.host.save_steps_left = 1; // busy for the pass SAVE came in
+    CHECK(send(f.link, test::packet("save request")).empty());
+    const auto second = send(f.link, test::packet("save request"));
+    REQUIRE(second.size() == 9);
+    CHECK(second[2] == '!');
+    CHECK(f.host.save_requests == 1);
+    // The first still ends, and is answered.
+    CHECK(poll(f.link) == test::packet("save reply"));
+    CHECK(f.host.saves == 1);
+}
+
+TEST_CASE("A save that ends badly is refused then, and a new one can be started") {
+    Fixture f;
+    (void)send(f.link, test::packet("set request"));
+    f.host.save_steps_left = 1;
+    f.host.save_works = false;
+    CHECK(send(f.link, test::packet("save request")).empty());
+    const auto answer = poll(f.link);
+    REQUIRE(answer.size() == 9);
+    CHECK(answer[2] == '!');
+    CHECK(f.link.unsaved());
+
+    f.host.save_works = true;
+    CHECK(send(f.link, test::packet("save request")) == test::packet("save reply"));
+    CHECK_FALSE(f.link.unsaved());
+}
+
+TEST_CASE("What is stored is what was in use when SAVE came") {
+    Fixture f;
+    (void)send(f.link, test::packet("set request")); // setting 3 to 60
+    f.host.save_steps_left = 1;                      // busy for the pass SAVE came in
+    CHECK(send(f.link, test::packet("save request")).empty());
+    CHECK(send(f.link, test::packet("set request")) == test::packet("set refusal"));
+    CHECK(poll(f.link) == test::packet("save reply"));
+    CHECK(f.host.stored.angle.max_tilt_deg == 60.0F);
+    CHECK_FALSE(f.link.unsaved());
+}
+
+TEST_CASE("With no save under way, a pass of the loop asks the host nothing and says nothing") {
+    Fixture f;
+    f.host.save_under_way = true; // a host that would answer, if asked
+    CHECK(poll(f.link).empty());
+    CHECK(f.host.save_under_way);
 }
 
 TEST_CASE("RESET puts every setting back at its default, in memory only") {

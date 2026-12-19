@@ -91,8 +91,17 @@ public:
     void apply(const fc::Config& c) override {
         cfg = c;
     }
+    // No flash here: a save that starts has ended by the next time the link asks.
     bool save(const fc::Config& /*c*/) override {
-        return save_works;
+        save_under_way = true;
+        return true;
+    }
+    fw::SaveState save_state() override {
+        if (!save_under_way) {
+            return fw::SaveState::Idle;
+        }
+        save_under_way = false;
+        return save_works ? fw::SaveState::Stored : fw::SaveState::Failed;
     }
 
     [[nodiscard]] fw::LiveData live() const override {
@@ -151,6 +160,7 @@ public:
     fc::Config cfg{};
     fc::ArmState state{fc::ArmState::Disarmed};
     bool save_works{true};
+    bool save_under_way{false};
     int live_example{0};
     std::optional<fw::FaultReport> fault_report;
     fw::StartUp started;
@@ -198,7 +208,10 @@ int main(int argc, char** argv) {
     std::array<std::uint8_t, proto::kMspMaxPacket> answer{};
     std::uint8_t byte = 0;
     while (std::fread(&byte, 1, 1, stdin) == 1) {
-        const std::size_t size = link.on_byte(byte, answer);
+        std::size_t size = link.on_byte(byte, answer);
+        if (size == 0) {
+            size = link.poll(answer); // the rest of the loop's pass: a save's answer
+        }
         if (size > 0) {
             std::fwrite(answer.data(), 1, size, stdout);
             std::fflush(stdout);

@@ -52,6 +52,9 @@ Every message is one packet of MSP version 2:
   over a restart only after SAVE.
 - **Nothing changes unless disarmed.** SET, SAVE, RESET, MOTORS, DIRECTION and LOADER are
   refused while armed or in failsafe.
+- **Nothing changes during a save.** SAVE's reply comes when the settings are stored, a second
+  or two later. Until then those six are refused, and the firmware won't arm. Everything that
+  only reads (HELLO, LIVE, SETTING and the rest) is answered as usual.
 - **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
   whatever the page does, and after that only once the ARM switch has been off.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats

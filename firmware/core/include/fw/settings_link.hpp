@@ -50,6 +50,14 @@ inline constexpr std::size_t kLogReadBytes = 120;
 static_assert(2 + 1 + (kLogsPerReply * 8) <= proto::kMspMaxData);
 static_assert(4 + kLogReadBytes <= proto::kMspMaxData);
 
+// How a save is going, as the host tells it.
+enum class SaveState : std::uint8_t {
+    Idle,   // none is under way
+    Busy,   // one is
+    Stored, // it ended well
+    Failed, // it ended badly: what is kept over a restart may be nothing at all
+};
+
 // What the settings link needs from the rest of the firmware.
 class SettingsHost {
 public:
@@ -59,14 +67,19 @@ public:
     SettingsHost& operator=(SettingsHost&&) = delete;
 
     // SET, SAVE, RESET, MOTORS, DIRECTION and LOADER are refused unless this is true: disarmed,
-    // and not in failsafe.
+    // and not in failsafe. The link refuses them by itself while a save is under way.
     [[nodiscard]] virtual bool changes_allowed() const = 0;
     // The settings in use.
     [[nodiscard]] virtual const fc::Config& config() const = 0;
     // Use these settings from now on.
     virtual void apply(const fc::Config& cfg) = 0;
-    // Keep these settings over a restart. Returns false if storing them failed.
+    // Start keeping these settings over a restart: storing them takes a second or two, and
+    // nothing waits for it. Returns false if it couldn't be started. Only asked while
+    // changes_allowed(), and with no save under way.
     virtual bool save(const fc::Config& cfg) = 0;
+    // Moves the save on, and says how it is going. Stored and Failed are each given once. The
+    // link asks from poll(), so as often as that is called.
+    virtual SaveState save_state() = 0;
     // A sample of live data. `unsaved` is filled in by the link itself.
     [[nodiscard]] virtual LiveData live() const = 0;
     // What the fault handler wrote down before the restart that began this run, if the run before
@@ -116,8 +129,19 @@ public:
     // proto::kMspMaxPacket bytes.
     std::size_t on_byte(std::uint8_t byte, std::span<std::uint8_t> out) noexcept;
 
-    // Answers one request (a packet that isn't a request gets no answer: returns 0).
+    // Answers one request (a packet that isn't a request gets no answer: returns 0). So does
+    // a SAVE that was started: its answer comes from poll(), when the save has ended.
     std::size_t handle(const proto::MspPacket& request, std::span<std::uint8_t> out) noexcept;
+
+    // Call it every time round the loop. It moves a save on, and when the save has ended it
+    // writes SAVE's answer into `out` and returns its size; otherwise it returns 0.
+    std::size_t poll(std::span<std::uint8_t> out) noexcept;
+
+    // True from a SAVE that started until its answer has been given. Every change is refused
+    // meanwhile, a second SAVE too.
+    [[nodiscard]] bool saving() const noexcept {
+        return saving_;
+    }
 
     // True if the settings in use differ from the saved ones.
     [[nodiscard]] bool unsaved() const noexcept;
@@ -135,18 +159,22 @@ private:
     bool start_up(proto::ByteWriter& reply) const noexcept;
     bool setting(proto::ByteReader& request, proto::ByteWriter& reply) const noexcept;
     bool set(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
-    bool save() noexcept;
+    bool start_save() noexcept;
     bool reset() noexcept;
     bool motors(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool direction(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool loader() noexcept;
     bool logs(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool log_read(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
+    // The host's changes_allowed(), and no save under way.
+    [[nodiscard]] bool changes_allowed() const noexcept;
 
     SettingsHost& host_;
     std::string_view firmware_version_;
     std::string_view board_name_;
     fc::Config saved_;
+    bool saving_{false};
+    fc::Config being_saved_{}; // what the save under way is storing
     proto::MspParser parser_;
     std::uint32_t requests_{};
 };

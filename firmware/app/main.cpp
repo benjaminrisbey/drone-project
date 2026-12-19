@@ -125,6 +125,10 @@ std::array<float, 4> g_motor_commands{};
 // What the fault handler wrote down before the restart that began this run, if any.
 std::optional<fw::FaultReport> g_last_fault;
 fw::StartUp g_start_up; // which parts didn't start, and how the saved settings loaded
+// A save under way (Host::save): the record the flash's driver is storing, which must stay as it
+// is until the save ends, and whether there is one.
+std::array<std::uint8_t, fw::kSettingsRecordSize> g_settings_record{};
+bool g_saving = false;
 
 // The flight log's buffers, where the card's DMA reaches (the linker script's .dma_buffers): the
 // log's bytes on their way to the card, 128 KiB, three seconds of them, for the card's pauses;
@@ -312,20 +316,40 @@ public:
         g_controller.set_config(cfg);
     }
 
+    // Starts the save: the flash's driver takes it from here a step at a time (save_state),
+    // and the loop goes on round, sending the motors their frames, through the second or two
+    // the erase takes.
     bool save(const fc::Config& cfg) override {
-        std::array<std::uint8_t, fw::kSettingsRecordSize> record{};
-        const std::size_t size = fw::encode_settings(cfg, record);
-        // Not while a motor's ESC is being told which way to turn: the erase would cut that run
-        // of frames short, and could leave the ESC turning the new way without having stored it.
+        // One thing at a time: not while a motor's ESC is being told which way to turn.
         if (g_motor_direction.busy()) {
             return false;
         }
-        // Only ever disarmed (changes_allowed), so the flight controller's outputs are stopped.
-        // The motor test's may not be: end it, and send "stop" now, before the CPU stalls for the
-        // erase. The ESC then sees no frames for a second or two and keeps the motors stopped.
+        const std::size_t size = fw::encode_settings(cfg, g_settings_record);
+        if (size == 0 || !hal::settings_flash_begin(std::span{g_settings_record}.first(size))) {
+            return false;
+        }
+        // Only ever disarmed (changes_allowed). A save has always ended the motor test, and
+        // the settings page counts on it.
         g_motor_test.stop();
-        send_stop();
-        return size > 0 && hal::settings_flash_write(std::span{record}.first(size));
+        g_saving = true;
+        return true;
+    }
+
+    fw::SaveState save_state() override {
+        switch (hal::settings_flash_step()) {
+        case hal::FlashSave::Busy:
+            return fw::SaveState::Busy;
+        case hal::FlashSave::Stored:
+            g_saving = false;
+            return fw::SaveState::Stored;
+        case hal::FlashSave::Failed:
+            g_saving = false;
+            return fw::SaveState::Failed;
+        case hal::FlashSave::Idle:
+            break;
+        }
+        g_saving = false;
+        return fw::SaveState::Idle;
     }
 
     [[nodiscard]] fw::LiveData live() const override {
@@ -478,8 +502,9 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     g_link_ok = g_receiver.link_ok(now_ms);
     fc::RcInput rc = fw::rc_from_channels(g_receiver.channels_us(), g_link_ok);
     // A motor's direction being sent counts as the tool still talking: it outlasts the 2 s hold,
-    // and arming would cut it short, perhaps with the ESC turning the new way unsaved.
-    const bool talking = tool_talking(now_ms) || g_motor_direction.busy();
+    // and arming would cut it short, perhaps with the ESC turning the new way unsaved. So does a
+    // save, which can outlast the hold too: no arming until the settings are stored.
+    const bool talking = tool_talking(now_ms) || g_motor_direction.busy() || g_saving;
     if (talking) {
         g_arm_hold = true;
     } else if (g_arm_hold && !rc.arm_switch) {
@@ -669,6 +694,11 @@ int main() {
                     leave_for_the_loader();
                 }
             }
+        }
+
+        // A save under way is moved on a step; when it has ended, this is SAVE's answer.
+        if (const std::size_t size = link.poll(reply); size > 0) {
+            (void)g_settings_port.write(std::span{reply}.first(size));
         }
 
         if (g_sample_due) {

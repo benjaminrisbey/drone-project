@@ -10,7 +10,10 @@
 //     of bank 2. Only bank 2 is ever unlocked here, so nothing in this file can erase or write
 //     the program. The option bytes have a third lock and key, which this file never touches.
 //   - Bank 2 is erased and written while the CPU goes on running from bank 1. Interrupts are
-//     served through a save.
+//     served through a save. So a save is a row of small steps, none of which waits: start the
+//     erase, see whether it is over, write a flash word, see whether that is over (FlashSave
+//     below). The firmware's loop takes one each time round, and goes on with its other work
+//     through the second or two the erase takes.
 //   - It is written 256 bits at a time, a "flash word" of 32 bytes, and each flash word keeps an
 //     error-correcting code of its own. A flash word can be written once after an erase: a
 //     second write leaves bits and code that no longer match.
@@ -28,6 +31,8 @@
 // (board.cpp) leaves the loader without one; and ST's loaders feed it anyway (AN2606).
 
 #include "hal/system.hpp"
+
+#include "hal/time.hpp"
 
 #include <algorithm>
 #include <array>
@@ -120,26 +125,11 @@ bool settings_are_a_bank2_sector() noexcept {
            settings_size() == FLASH_SECTOR_SIZE;
 }
 
-// Waits for bank 2 to finish what it was given: nothing waiting (QW, the flag to go by on
+// Whether bank 2 has finished what it was given: nothing waiting (QW, the flag to go by on
 // revision V of the chip, where BSY can come and go during a write: ST's AN5312), nothing
-// running, and nothing left in the buffer a flash word is collected in. An erase takes 1.1 s,
-// 2.2 s at most (the data sheet, DS12110, table 140); this gives up after some tens of seconds,
-// counted in tries because it must work with no timer running. It feeds the watchdog as it
-// waits, whose timeout is far shorter than an erase.
+// running, and nothing left in the buffer a flash word is collected in.
 bool bank2_idle() noexcept {
-    constexpr std::uint32_t kTries = 2'000'000'000U;
-    for (std::uint32_t i = 0; i < kTries; ++i) {
-        if ((FLASH->SR2 & (FLASH_SR_BSY | FLASH_SR_QW | FLASH_SR_WBNE)) == 0) {
-            return true;
-        }
-        hal::watchdog_feed();
-    }
-    return false;
-}
-
-// Idle, and with none of the errors an erase or a write can end in.
-bool bank2_done() noexcept {
-    return bank2_idle() && (FLASH->SR2 & kWriteErrors) == 0;
+    return (FLASH->SR2 & (FLASH_SR_BSY | FLASH_SR_QW | FLASH_SR_WBNE)) == 0;
 }
 
 // Reads the flash word at `address` into `out`, and returns false if the flash refused any of
@@ -191,18 +181,6 @@ bool settings_readable() noexcept {
     return true;
 }
 
-// True if every flash word of the settings' sector reads as erased flash does: all ones.
-bool settings_erased() noexcept {
-    FlashWord word{};
-    const std::uintptr_t start = settings_start();
-    for (std::size_t offset = 0; offset < settings_size(); offset += kFlashWordBytes) {
-        if (!read_flash_word(start + offset, word) || word != kErasedFlashWord) {
-            return false;
-        }
-    }
-    return true;
-}
-
 // The flash word that starts `offset` bytes into `bytes`, as it is to be written: low byte
 // first, and 0xFF, as erased flash reads, wherever `bytes` has run out.
 FlashWord flash_word_of(std::span<const std::uint8_t> bytes, std::size_t offset) noexcept {
@@ -213,6 +191,164 @@ FlashWord flash_word_of(std::span<const std::uint8_t> bytes, std::size_t offset)
         word[b / 4U] |= static_cast<std::uint32_t>(bytes[offset + b]) << shift;
     }
     return word;
+}
+
+// A save under way: where it has got to, and what it is storing.
+//
+//   Starting        waiting for the flash to finish anything it was doing, then starting the
+//                   erase
+//   Erasing         waiting for the erase: 1.1 s, 2.2 s at most (the data sheet, DS12110, table
+//                   140)
+//   CheckingErased  reading the sector: every flash word must be all ones before it is written
+//   Writing         writing the next flash word, or finishing if there are no more
+//   WritingWord     waiting for that flash word
+//   CheckingWritten reading the sector back: what was written, and erased flash after it
+enum class Stage : std::uint8_t {
+    Idle,
+    Starting,
+    Erasing,
+    CheckingErased,
+    Writing,
+    WritingWord,
+    CheckingWritten,
+};
+
+struct Save {
+    Stage stage{Stage::Idle};
+    std::span<const std::uint8_t> bytes;
+    std::size_t offset{};     // how far through the sector the stage has got
+    std::uint32_t since_ms{}; // when the wait it is in began
+};
+Save g_save;
+
+// How long each wait may last before the save is given up. The erase's is twice the data
+// sheet's longest; a flash word takes a fraction of a millisecond.
+constexpr std::uint32_t kEraseMostMs = 5000;
+constexpr std::uint32_t kWordMostMs = 100;
+// Flash words read in one step of a check: 4096 of them take 3 ms (11 in the debug build), so
+// this many take a tenth of a millisecond or so.
+constexpr std::size_t kWordsAStep = 128;
+
+std::uint32_t settings_sector() noexcept {
+    return static_cast<std::uint32_t>((settings_start() - FLASH_BANK2_BASE) / FLASH_SECTOR_SIZE);
+}
+
+// Ends the save: the flash is told to do nothing more and is locked again, whatever happened.
+hal::FlashSave end_save(bool ok) noexcept {
+    FLASH->CR2 &= ~(FLASH_CR_SER | FLASH_CR_SNB | FLASH_CR_PG);
+    FLASH->CR2 |= FLASH_CR_LOCK;
+    g_save = Save{};
+    return ok ? hal::FlashSave::Stored : hal::FlashSave::Failed;
+}
+
+// One step of a check: reads the next kWordsAStep flash words, each of which must be what
+// `expected` says. True if they all were; `g_save.offset` moves past them.
+template <typename Expected> bool check_step(Expected expected) noexcept {
+    FlashWord found{};
+    const std::uintptr_t start = settings_start();
+    for (std::size_t i = 0; i < kWordsAStep && g_save.offset < settings_size(); ++i) {
+        if (!read_flash_word(start + g_save.offset, found) || found != expected(g_save.offset)) {
+            return false;
+        }
+        g_save.offset += kFlashWordBytes;
+    }
+    return true;
+}
+
+// The stages' steps. Each returns Busy to be called again, or how the save ended.
+hal::FlashSave step_starting(std::uint32_t now_ms) noexcept {
+    if (!bank2_idle()) {
+        return now_ms - g_save.since_ms > kEraseMostMs ? end_save(false) : hal::FlashSave::Busy;
+    }
+    // Clear the flags an earlier failed write (or a debugger) left behind: only this save's own
+    // errors may stop it, and two of them would block it.
+    FLASH->CCR2 = kClearAllFlags;
+    // Erase the sector (RM0433, 4.3.10): say which, then start. The register is written whole,
+    // so that nothing else is set in it: not the bit that erases the whole bank, and not the
+    // one that writes a flash word that is only part filled. PSIZE is how many bits are written
+    // at once, here 32, as ST's own driver, Betaflight and ArduPilot all have it.
+    FLASH->CR2 = FLASH_CR_SER | FLASH_CR_PSIZE_1 | (settings_sector() << FLASH_CR_SNB_Pos);
+    FLASH->CR2 |= FLASH_CR_START;
+    g_save.stage = Stage::Erasing;
+    g_save.since_ms = now_ms;
+    return hal::FlashSave::Busy;
+}
+
+hal::FlashSave step_erasing(std::uint32_t now_ms) noexcept {
+    if (!bank2_idle()) {
+        return now_ms - g_save.since_ms > kEraseMostMs ? end_save(false) : hal::FlashSave::Busy;
+    }
+    if ((FLASH->SR2 & kWriteErrors) != 0) {
+        return end_save(false);
+    }
+    FLASH->CR2 &= ~(FLASH_CR_SER | FLASH_CR_SNB);
+    g_save.stage = Stage::CheckingErased;
+    g_save.offset = 0;
+    return hal::FlashSave::Busy;
+}
+
+// Erased, by the flash's own account. Now by ours: a flash word that isn't all ones must not be
+// written, because writing one twice is what leaves bits and code that don't match.
+hal::FlashSave step_checking_erased() noexcept {
+    if (!check_step([](std::size_t) { return kErasedFlashWord; })) {
+        return end_save(false);
+    }
+    if (g_save.offset >= settings_size()) {
+        FLASH->CR2 |= FLASH_CR_PG;
+        g_save.stage = Stage::Writing;
+        g_save.offset = 0;
+    }
+    return hal::FlashSave::Busy;
+}
+
+// A flash word at a time (RM0433, 4.3.9): eight 32-bit writes to the eight addresses in a row,
+// and the flash writes the word when it has the eighth.
+hal::FlashSave step_writing(std::uint32_t now_ms) noexcept {
+    if (g_save.offset >= g_save.bytes.size()) {
+        FLASH->CR2 &= ~FLASH_CR_PG;
+        FLASH->CR2 |= FLASH_CR_LOCK;
+        // If the data cache is ever turned on, it may hold the sector as it was.
+        if ((SCB->CCR & SCB_CCR_DC_Msk) != 0) {
+            SCB_InvalidateDCache_by_Addr(const_cast<std::uint8_t*>(__settings_start),
+                                         static_cast<std::int32_t>(settings_size()));
+        }
+        g_save.stage = Stage::CheckingWritten;
+        g_save.offset = 0;
+        return hal::FlashSave::Busy;
+    }
+    const FlashWord word = flash_word_of(g_save.bytes, g_save.offset);
+    auto* to = reinterpret_cast<volatile std::uint32_t*>(settings_start() + g_save.offset);
+    __ISB();
+    __DSB();
+    for (std::size_t i = 0; i < word.size(); ++i) {
+        to[i] = word[i];
+    }
+    __ISB();
+    __DSB();
+    g_save.stage = Stage::WritingWord;
+    g_save.since_ms = now_ms;
+    return hal::FlashSave::Busy;
+}
+
+hal::FlashSave step_writing_word(std::uint32_t now_ms) noexcept {
+    if (!bank2_idle()) {
+        return now_ms - g_save.since_ms > kWordMostMs ? end_save(false) : hal::FlashSave::Busy;
+    }
+    if ((FLASH->SR2 & kWriteErrors) != 0) {
+        return end_save(false);
+    }
+    g_save.offset += kFlashWordBytes;
+    g_save.stage = Stage::Writing;
+    return hal::FlashSave::Busy;
+}
+
+// Read it all back: what was written, and that every other flash word reads as erased.
+hal::FlashSave step_checking_written() noexcept {
+    const auto bytes = g_save.bytes;
+    if (!check_step([bytes](std::size_t offset) { return flash_word_of(bytes, offset); })) {
+        return end_save(false);
+    }
+    return g_save.offset >= settings_size() ? end_save(true) : hal::FlashSave::Busy;
 }
 
 } // namespace
@@ -278,13 +414,11 @@ std::span<const std::uint8_t> settings_flash() noexcept {
     return {__settings_start, settings_size()};
 }
 
-bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept {
-    if (!settings_are_a_bank2_sector() || bytes.size() > settings_size()) {
+bool settings_flash_begin(std::span<const std::uint8_t> bytes) noexcept {
+    if (g_save.stage != Stage::Idle || !settings_are_a_bank2_sector() ||
+        bytes.size() > settings_size()) {
         return false;
     }
-    const std::uintptr_t start = settings_start();
-    const auto sector = static_cast<std::uint32_t>((start - FLASH_BANK2_BASE) / FLASH_SECTOR_SIZE);
-
     // Bank 2's lock, and only bank 2's. The two keys go in with nothing between them: any other
     // write to the bank's registers there, or a key given to a bank already unlocked, is a bus
     // error and leaves the bank locked until the next reset (RM0433, 4.5.1).
@@ -296,60 +430,46 @@ bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept {
     if ((FLASH->CR2 & FLASH_CR_LOCK) != 0) {
         return false;
     }
+    g_save = Save{.stage = Stage::Starting, .bytes = bytes, .offset = 0, .since_ms = millis()};
+    return true;
+}
 
-    // Wait for anything the flash is still doing, then clear the flags an earlier failed write
-    // (or a debugger) left behind: only this write's own errors may stop it, and two of them
-    // would block it.
-    bool ok = bank2_idle();
-    FLASH->CCR2 = kClearAllFlags;
-
-    // Erase the sector (RM0433, 4.3.10): say which, then start. The register is written whole,
-    // so that nothing else is set in it: not the bit that erases the whole bank, and not the
-    // one that writes a flash word that is only part filled. PSIZE is how many bits are written
-    // at once, here 32, as ST's own driver, Betaflight and ArduPilot all have it.
-    if (ok) {
-        FLASH->CR2 = FLASH_CR_SER | FLASH_CR_PSIZE_1 | (sector << FLASH_CR_SNB_Pos);
-        FLASH->CR2 |= FLASH_CR_START;
-        ok = bank2_done();
-        FLASH->CR2 &= ~(FLASH_CR_SER | FLASH_CR_SNB);
+FlashSave settings_flash_step() noexcept {
+    const std::uint32_t now_ms = millis();
+    switch (g_save.stage) {
+    case Stage::Idle:
+        return FlashSave::Idle;
+    case Stage::Starting:
+        return step_starting(now_ms);
+    case Stage::Erasing:
+        return step_erasing(now_ms);
+    case Stage::CheckingErased:
+        return step_checking_erased();
+    case Stage::Writing:
+        return step_writing(now_ms);
+    case Stage::WritingWord:
+        return step_writing_word(now_ms);
+    case Stage::CheckingWritten:
+        return step_checking_written();
     }
+    return end_save(false);
+}
 
-    // Erased, by its own account. Now by ours: a flash word that isn't all ones must not be
-    // written, because writing one twice is what leaves bits and code that don't match.
-    ok = ok && settings_erased();
-
-    // Write it a flash word at a time (RM0433, 4.3.9): eight 32-bit writes to the eight
-    // addresses in a row, and the flash writes the word when it has the eighth.
-    if (ok) {
-        FLASH->CR2 |= FLASH_CR_PG;
-        for (std::size_t offset = 0; ok && offset < bytes.size(); offset += kFlashWordBytes) {
-            const FlashWord word = flash_word_of(bytes, offset);
-            auto* to = reinterpret_cast<volatile std::uint32_t*>(start + offset);
-            __ISB();
-            __DSB();
-            for (std::size_t i = 0; i < word.size(); ++i) {
-                to[i] = word[i];
-            }
-            __ISB();
-            __DSB();
-            ok = bank2_done();
+bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept {
+    if (!settings_flash_begin(bytes)) {
+        return false;
+    }
+    // Counted in tries as well as timed, so that it ends even with no timer running: some
+    // tens of seconds at the most.
+    constexpr std::uint32_t kTries = 2'000'000'000U;
+    for (std::uint32_t i = 0; i < kTries; ++i) {
+        const FlashSave state = settings_flash_step();
+        if (state != FlashSave::Busy) {
+            return state == FlashSave::Stored;
         }
-        FLASH->CR2 &= ~FLASH_CR_PG;
     }
-    FLASH->CR2 |= FLASH_CR_LOCK;
-
-    // If the data cache is ever turned on, it may hold the sector as it was.
-    if ((SCB->CCR & SCB_CCR_DC_Msk) != 0) {
-        SCB_InvalidateDCache_by_Addr(const_cast<std::uint8_t*>(__settings_start),
-                                     static_cast<std::int32_t>(settings_size()));
-    }
-
-    // Read it all back: what was written, and that every other flash word reads as erased.
-    FlashWord found{};
-    for (std::size_t offset = 0; ok && offset < settings_size(); offset += kFlashWordBytes) {
-        ok = read_flash_word(start + offset, found) && found == flash_word_of(bytes, offset);
-    }
-    return ok;
+    (void)end_save(false);
+    return false;
 }
 
 void watchdog_start(std::uint32_t timeout_ms) noexcept {

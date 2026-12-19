@@ -66,7 +66,9 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
         ok = set(in, reply);
         break;
     case kMsgSave:
-        ok = save();
+        if (start_save()) {
+            return 0; // poll() answers, when the save has ended
+        }
         break;
     case kMsgReset:
         ok = reset();
@@ -153,7 +155,7 @@ bool SettingsLink::setting(proto::ByteReader& request, proto::ByteWriter& reply)
 bool SettingsLink::set(proto::ByteReader& request, proto::ByteWriter& reply) noexcept {
     const std::uint16_t index = request.u16();
     const float value = request.f32();
-    if (!request.ok() || !host_.changes_allowed()) {
+    if (!request.ok() || !changes_allowed()) {
         return false;
     }
     fc::Config cfg = host_.config();
@@ -167,19 +169,39 @@ bool SettingsLink::set(proto::ByteReader& request, proto::ByteWriter& reply) noe
     return true;
 }
 
-bool SettingsLink::save() noexcept {
-    if (!host_.changes_allowed()) {
+bool SettingsLink::changes_allowed() const noexcept {
+    return !saving_ && host_.changes_allowed();
+}
+
+bool SettingsLink::start_save() noexcept {
+    if (!changes_allowed() || !host_.save(host_.config())) {
         return false;
     }
-    if (!host_.save(host_.config())) {
-        return false;
-    }
-    saved_ = host_.config();
+    saving_ = true;
+    being_saved_ = host_.config();
     return true;
 }
 
+std::size_t SettingsLink::poll(std::span<std::uint8_t> out) noexcept {
+    if (!saving_) {
+        return 0;
+    }
+    const SaveState state = host_.save_state();
+    if (state == SaveState::Busy) {
+        return 0;
+    }
+    saving_ = false;
+    // Anything but Stored is a refusal, Idle too: a host with no save to tell of lost it.
+    const bool stored = state == SaveState::Stored;
+    if (stored) {
+        saved_ = being_saved_;
+    }
+    return proto::msp_encode(stored ? proto::MspDirection::Reply : proto::MspDirection::Refusal,
+                             kMsgSave, {}, out);
+}
+
 bool SettingsLink::reset() noexcept {
-    if (!host_.changes_allowed()) {
+    if (!changes_allowed()) {
         return false;
     }
     fc::Config cfg = host_.config();
@@ -196,7 +218,7 @@ bool SettingsLink::motors(proto::ByteReader& request, proto::ByteWriter& reply) 
     for (float& value : values) {
         value = static_cast<float>(request.u16()) / kTenthsOfPercent;
     }
-    if (!request.ok() || !host_.changes_allowed()) {
+    if (!request.ok() || !changes_allowed()) {
         return false;
     }
     for (const float used : host_.test_motors(values)) {
@@ -210,7 +232,7 @@ bool SettingsLink::motors(proto::ByteReader& request, proto::ByteWriter& reply) 
 bool SettingsLink::direction(proto::ByteReader& request, proto::ByteWriter& reply) noexcept {
     const std::uint8_t motor = request.u8();
     const std::uint8_t way = request.u8();
-    if (!request.ok() || motor >= MotorDirection::kMotors || way > 1 || !host_.changes_allowed()) {
+    if (!request.ok() || motor >= MotorDirection::kMotors || way > 1 || !changes_allowed()) {
         return false;
     }
     if (!host_.set_motor_direction(motor, way == 1)) {
@@ -222,7 +244,7 @@ bool SettingsLink::direction(proto::ByteReader& request, proto::ByteWriter& repl
 }
 
 bool SettingsLink::loader() noexcept {
-    return host_.changes_allowed() && host_.restart_into_loader();
+    return changes_allowed() && host_.restart_into_loader();
 }
 
 // LOGS: u16 the first wanted. Reply: u16 how many there are in all, u8 how many follow, then

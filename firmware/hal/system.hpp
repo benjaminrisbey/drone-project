@@ -18,9 +18,26 @@ bool exti_enable(Pin pin, bool rising, EdgeCallback callback, std::uint8_t prior
 // save cut short by a power cut can leave. The next write mends that.
 [[nodiscard]] std::span<const std::uint8_t> settings_flash() noexcept;
 
-// Erases the settings' sector and writes `bytes` at its start. Takes one to two seconds: only
-// while the motors are stopped. Returns false if the flash reported an error or `bytes` don't
-// read back. It feeds the watchdog while it waits for the flash.
+// Storing settings: the sector is erased, `bytes` are written at its start, and all of it is
+// read back. That takes one to two seconds, nearly all of it the erase, and the chip goes on
+// running the program meanwhile. So it is done in steps, none of which waits for the flash:
+// begin it, then step it, each time round the loop, until it says how it ended.
+enum class FlashSave : std::uint8_t {
+    Idle,   // no save is under way
+    Busy,   // one is: step it again
+    Stored, // it ended well: the sector holds `bytes` and nothing else
+    Failed, // the flash reported an error, took too long, or didn't read back as written
+};
+// Starts a save. `bytes` must stay as they are until it ends: they are read from as it goes.
+// Returns false, having changed nothing, if a save is already under way, `bytes` are more than
+// the sector holds, or the flash wouldn't unlock.
+[[nodiscard]] bool settings_flash_begin(std::span<const std::uint8_t> bytes) noexcept;
+// Moves the save on by one step, a tenth of a millisecond or so at the most. Stored and Failed
+// are each given once: after either, no save is under way.
+[[nodiscard]] FlashSave settings_flash_step() noexcept;
+
+// A whole save, waiting for it: one to two seconds with nothing else done, and no watchdog fed.
+// For the self-test, which runs no loop. Returns true if it was stored.
 bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept;
 
 // The chip's own watchdog, which runs from a clock of its own: once started it restarts the

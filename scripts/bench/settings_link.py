@@ -4,10 +4,13 @@ browser (docs/firmware/3-settings-link.md).
 
     settings_link.py PORT hello             who's there: versions, how many settings, the board
     settings_link.py PORT live              one sample of live data
+    settings_link.py PORT startup           which parts of the board didn't start, and what
+                                            became of the saved settings
     settings_link.py PORT list              every setting: value, limits, default
     settings_link.py PORT get N             setting number N
     settings_link.py PORT set N VALUE       change setting N, in memory
-    settings_link.py PORT save              store the settings in flash
+    settings_link.py PORT save              store the settings in flash (save_check.py, beside
+                                            this file, checks the loop runs on through it)
     settings_link.py PORT reset             every setting back to its default, in memory
     settings_link.py PORT loader            restart the board into its USB loader, for a new program
     settings_link.py PORT direction N WAY   tell motor N's ESC (1 to 4) which way to turn, and to
@@ -35,6 +38,7 @@ import termios
 import time
 
 HELLO, LIVE, SETTING, SET, SAVE, RESET = 0x5000, 0x5001, 0x5010, 0x5011, 0x5012, 0x5013
+STARTUP = 0x5003
 DIRECTION = 0x5021
 LOADER = 0x5030
 LOGS, LOG_READ = 0x5040, 0x5041
@@ -43,7 +47,11 @@ LOGS, LOG_READ = 0x5040, 0x5041
 STATES = ["disarmed", "armed", "failsafe"]
 BLOCKS = ["nothing", "no radio link", "gyro calibrating", "ARM switch off", "throttle up",
           "ARM switch not turned off first", "a tool is talking", "tilted",
-          "sensor fault", "runaway takeoff"]
+          "sensor fault", "runaway takeoff", "a part didn't start"]
+# STARTUP's parts, in the order of its bits, and what became of the saved settings.
+PARTS = ["motor outputs", "settings port", "receiver's port", "battery measurement", "IMU's bus",
+         "IMU", "IMU's data-ready pin"]
+SAVED_SETTINGS = ["loaded", "nothing saved", "for another settings list", "damaged"]
 FLAGS = ["link up", "angle mode", "sensor fault", "unsaved", "logging"]
 
 
@@ -139,6 +147,17 @@ def hello(fd):
     return count
 
 
+def startup(fd):
+    direction, d, ms = ask(fd, STARTUP)
+    if direction != ">":
+        print(f"STARTUP {direction} refused: a firmware from before list version 3?")
+        return
+    bits, saved = struct.unpack_from("<HB", d, 0)
+    failed = [part for bit, part in enumerate(PARTS) if bits & (1 << bit)]
+    print(f"STARTUP {direction} didn't start: {', '.join(failed) or 'nothing'} (0x{bits:04X}); "
+          f"saved settings: {SAVED_SETTINGS[saved]}  [{ms:.1f} ms]")
+
+
 def live(fd, quiet=False):
     direction, d, ms = ask(fd, LIVE)
     t, state, block, flags = struct.unpack_from("<IBBB", d, 0)
@@ -199,6 +218,8 @@ def main():
     fd = open_port(port)
     if command == "hello":
         hello(fd)
+    elif command == "startup":
+        startup(fd)
     elif command == "live":
         live(fd)
     elif command == "list":
