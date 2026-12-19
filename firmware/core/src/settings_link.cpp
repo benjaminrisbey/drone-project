@@ -56,6 +56,9 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
     case kMsgFault:
         ok = fault(reply);
         break;
+    case kMsgStartUp:
+        ok = start_up(reply);
+        break;
     case kMsgSetting:
         ok = setting(in, reply);
         break;
@@ -120,6 +123,14 @@ bool SettingsLink::fault(proto::ByteWriter& reply) const noexcept {
                                       registers.hfsr, registers.mmfar, registers.bfar}) {
         reply.u32(value);
     }
+    return true;
+}
+
+// The parts that didn't start, a bit each, and what became of the saved settings.
+bool SettingsLink::start_up(proto::ByteWriter& reply) const noexcept {
+    const StartUp report = host_.start_up();
+    reply.u16(report.failed());
+    reply.u8(static_cast<std::uint8_t>(report.saved_settings));
     return true;
 }
 

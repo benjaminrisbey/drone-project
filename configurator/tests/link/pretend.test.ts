@@ -90,7 +90,7 @@ const NONE_REVERSED = [false, false, false, false]
 describe('hello', () => {
   it('says which message list it speaks and how many settings it has', async () => {
     expect(parseHello(await link.ask(HELLO))).toEqual({
-      listVersion: 2,
+      listVersion: 3,
       settingCount: pretend.settings.length,
       firmwareVersion: '0.0.0',
       board: 'pretend flight controller',

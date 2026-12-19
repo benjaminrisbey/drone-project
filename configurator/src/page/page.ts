@@ -3,8 +3,10 @@
 import { backupText, readBackup } from './backup.ts'
 import { byId, make } from './dom.ts'
 import { describeFault } from './fault.ts'
+import { describeStartUp } from './start-up.ts'
 import {
   readFault,
+  readStartUp,
   readLive,
   readSettings,
   resetToDefaults,
@@ -20,6 +22,7 @@ import { showLive } from './live-view.ts'
 import {
   LIST_VERSION,
   type FaultReport,
+  type StartUp,
   type Hello,
   type Live,
   type Setting,
@@ -91,6 +94,7 @@ export function startPage(parts: PageParts): () => void {
   const restoreInput = byId('restore', HTMLInputElement)
   const liveList = byId('live', HTMLElement)
   const faultNotice = byId('fault', HTMLElement)
+  const startUpNotice = byId('startup', HTMLElement)
   const propsOff = byId('props-off', HTMLInputElement)
   const motorSliders = [1, 2, 3, 4].map((motor) =>
     byId(`motor-${motor}`, HTMLInputElement),
@@ -201,6 +205,8 @@ export function startPage(parts: PageParts): () => void {
       const hello = await sayHello(link)
       // It is about the run before this one, so it can't change while connected.
       const fault = await readFault(link)
+      // And this is about how this run began, so neither can it.
+      const startUp = await readStartUp(link)
       // Read before the settings, so that a restart while they are being read still shows
       // up as the clock going back.
       const live = await readLive(link)
@@ -210,6 +216,7 @@ export function startPage(parts: PageParts): () => void {
       armed = false
       status.textContent = `Connected to ${hello.board}, firmware ${hello.firmwareVersion}.`
       showFault(fault)
+      showStartUp(startUp)
       resetMotorTest()
       showReading(live)
       refresh()
@@ -230,6 +237,7 @@ export function startPage(parts: PageParts): () => void {
     // A direction change can't be followed to its end without the link.
     endDirectionWait()
     showFault(null)
+    showStartUp(null)
     // A motor still turning stops by itself within half a second, once no more requests come.
     resetMotorTest()
     refresh()
@@ -239,6 +247,12 @@ export function startPage(parts: PageParts): () => void {
   function showFault(fault: FaultReport | null): void {
     faultNotice.textContent = fault ? describeFault(fault) : ''
     faultNotice.hidden = fault === null
+  }
+
+  function showStartUp(startUp: StartUp | null): void {
+    const words = startUp ? describeStartUp(startUp) : null
+    startUpNotice.textContent = words ?? ''
+    startUpNotice.hidden = words === null
   }
 
   /**

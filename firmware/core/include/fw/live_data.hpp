@@ -13,7 +13,7 @@
 
 namespace fw {
 
-// Why it won't arm, as the link numbers it: fc::ArmBlock's reasons, plus one of the firmware's own.
+// Why it won't arm, as the link numbers it: fc::ArmBlock's reasons, plus two of the firmware's own.
 enum class LiveArmBlock : std::uint8_t {
     None = 0,
     NoLink = 1,
@@ -25,6 +25,8 @@ enum class LiveArmBlock : std::uint8_t {
     Tilted = 7,
     SensorFault = 8,
     RunawayTakeoff = 9, // disarmed by runaway takeoff prevention: switch ARM off
+    StartUpFault = 10,  // a part it can't fly without didn't start (fw/start_up.hpp): the
+                        // firmware's own too, and nothing but a restart ends it
 };
 
 // fc::ArmBlock's reason as the link numbers it.

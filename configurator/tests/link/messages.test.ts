@@ -9,6 +9,7 @@ import {
   encodeMotors,
   encodeSet,
   encodeSetting,
+  encodeStartUp,
   FAULT,
   HELLO,
   LIVE,
@@ -21,10 +22,13 @@ import {
   parseMotors,
   parseSet,
   parseSetting,
+  parseStartUp,
   RESET,
   SAVE,
   SET,
   SETTING,
+  START_UP_PARTS,
+  STARTUP,
   type Hello,
   type Live,
   type Setting,
@@ -35,11 +39,15 @@ import {
   NO_FAULT_FIELDS,
   UNDEFINED_INSTRUCTION_FIELDS,
 } from '../helpers/faults.ts'
+import {
+  START_UP_FAILURES_FIELDS,
+  STARTED_WELL_FIELDS,
+} from '../helpers/start-up.ts'
 import { exampleData, examplePacket } from '../helpers/packets.ts'
 
 // What the example packets in firmware/tests/settings_link/packets.txt carry.
 const HELLO_FIELDS: Hello = {
-  listVersion: 2,
+  listVersion: 3,
   settingCount: 35,
   firmwareVersion: '0.1.0',
   board: 'TBS-LUCID-H7',
@@ -184,6 +192,45 @@ describe('the example packets', () => {
   ])('%s: both ways', (name, fields) => {
     expect(parseFault(exampleData(name))).toEqual(fields)
     expect(encodeFault(fields)).toEqual(exampleData(name))
+  })
+
+  it('startup: a request with no data', () => {
+    expect(
+      encodePacket({ direction: '<', message: STARTUP, data: NO_DATA }),
+    ).toEqual(examplePacket('startup request'))
+  })
+
+  it.each([
+    ['startup reply', STARTED_WELL_FIELDS],
+    ['startup reply failures', START_UP_FAILURES_FIELDS],
+  ])('%s: both ways', (name, fields) => {
+    expect(parseStartUp(exampleData(name))).toEqual(fields)
+    expect(encodeStartUp(fields)).toEqual(exampleData(name))
+  })
+
+  it('startup: every part has a bit, in the firmware’s order', () => {
+    const all = parseStartUp(new Uint8Array([0x7f, 0x00, 0x03]))
+    expect(all.failed).toEqual([...START_UP_PARTS])
+    expect(all.savedSettings).toBe('damaged')
+    expect(parseStartUp(new Uint8Array([0x40, 0x00, 0x01]))).toEqual({
+      failed: ["IMU's data-ready pin"],
+      savedSettings: 'nothing saved',
+    })
+  })
+
+  it('startup: a part or a fate this page does not know is an error', () => {
+    expect(() => parseStartUp(new Uint8Array([0x80, 0x00, 0x00]))).toThrow(
+      RangeError,
+    )
+    expect(() => parseStartUp(new Uint8Array([0x00, 0x00, 0x04]))).toThrow(
+      RangeError,
+    )
+  })
+
+  it('live: the reason not to arm can be a part that did not start', () => {
+    const data = exampleData('live reply').slice()
+    data[5] = 10
+    expect(parseLive(data).armBlock).toBe("a part didn't start")
   })
 
   it.each([
@@ -333,7 +380,7 @@ describe('live data', () => {
 
   it('throws for a reason not to arm it does not know', () => {
     const data = exampleData('live reply').slice()
-    data[5] = 10
+    data[5] = 11
     expect(() => parseLive(data)).toThrow(RangeError)
   })
 })

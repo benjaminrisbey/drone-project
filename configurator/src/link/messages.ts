@@ -1,12 +1,13 @@
-// The nine messages of the settings link that the page sends: their numbers, and their data as
-// fields. The layouts are on the wiki's "The settings link" page. (The firmware knows a tenth,
-// LOADER, which is for the scripts that send it a new program.)
+// The ten messages of the settings link that the page sends: their numbers, and their data as
+// fields. The layouts are on the wiki's "The settings link" page. (The firmware knows more:
+// LOADER, which is for the scripts that send it a new program, and LOGS and LOG_READ.)
 
 import { ByteReader, ByteWriter } from './bytes.ts'
 
 export const HELLO = 0x5000
 export const LIVE = 0x5001
 export const FAULT = 0x5002
+export const STARTUP = 0x5003
 export const SETTING = 0x5010
 export const SET = 0x5011
 export const SAVE = 0x5012
@@ -16,9 +17,10 @@ export const DIRECTION = 0x5021
 
 /**
  * The version of the message list this code speaks. 2: LIVE's reason not to arm can be "tilted",
- * "sensor fault" or "runaway takeoff".
+ * "sensor fault" or "runaway takeoff". 3: STARTUP, and LIVE's reason not to arm can be "a part
+ * didn't start".
  */
-export const LIST_VERSION = 2
+export const LIST_VERSION = 3
 
 export interface Hello {
   listVersion: number
@@ -58,6 +60,7 @@ const ARM_BLOCKS = [
   'tilted',
   'sensor fault',
   'runaway takeoff',
+  "a part didn't start",
 ] as const
 
 export interface Axes {
@@ -104,6 +107,32 @@ export interface FaultReport {
   hfsr: number
   mmfar: number
   bfar: number
+}
+
+/** The parts of the board the firmware starts, in the order of STARTUP's bits. */
+export const START_UP_PARTS = [
+  'motor outputs',
+  'settings port',
+  "receiver's port",
+  'battery measurement',
+  "IMU's bus",
+  'IMU',
+  "IMU's data-ready pin",
+] as const
+
+const SAVED_SETTINGS = [
+  'loaded',
+  'nothing saved',
+  'for another settings list',
+  'damaged',
+] as const
+
+/** How the firmware's start went: what STARTUP's reply carries. */
+export interface StartUp {
+  /** The parts that didn't start, in START_UP_PARTS' order. */
+  failed: (typeof START_UP_PARTS)[number][]
+  /** What became of the settings kept in flash. Anything but "loaded" left it on the defaults. */
+  savedSettings: (typeof SAVED_SETTINGS)[number]
 }
 
 /**
@@ -278,6 +307,28 @@ export function parseFault(data: Uint8Array): FaultReport {
   const mmfar = reader.u32()
   const bfar = reader.u32()
   return { happened, pc, lr, xpsr, cfsr, hfsr, mmfar, bfar }
+}
+
+export function encodeStartUp(startUp: StartUp): Uint8Array {
+  let bits = 0
+  for (const part of startUp.failed) bits |= 1 << START_UP_PARTS.indexOf(part)
+  return new ByteWriter()
+    .u16(bits)
+    .u8(SAVED_SETTINGS.indexOf(startUp.savedSettings))
+    .done()
+}
+
+export function parseStartUp(data: Uint8Array): StartUp {
+  const reader = new ByteReader(data)
+  const bits = reader.u16()
+  const savedSettings = SAVED_SETTINGS[reader.u8()]
+  if (bits >> START_UP_PARTS.length !== 0 || savedSettings === undefined) {
+    throw new RangeError(
+      'the start-up report has a value this page does not know',
+    )
+  }
+  const failed = START_UP_PARTS.filter((_, bit) => (bits & (1 << bit)) !== 0)
+  return { failed, savedSettings }
 }
 
 /** MOTORS' request and its reply alike: motors 1 to 4, in percent. */

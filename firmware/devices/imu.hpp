@@ -3,6 +3,10 @@
 // up for +-2000 deg/s and +-16 g at 1 kHz with its data-ready pin pulsing once a sample, and reads
 // one sample in a single burst. Each also says what its counts are worth, as kGyroRange and
 // kAccelRange: the firmware turns counts into units with the driver's own numbers.
+//
+// And each says, as kHasRunOnAChip, whether it has ever been run on the chip it is for. A board
+// checks that as it compiles, so a driver that was only ever written can't be picked for a board
+// that flies without someone bench-testing it first and saying so there.
 #pragma once
 
 #include <fw/imu_convert.hpp>

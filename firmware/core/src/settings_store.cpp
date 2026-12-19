@@ -5,11 +5,15 @@
 #include <proto/bytes.hpp>
 #include <proto/crc.hpp>
 
+#include <algorithm>
+
 namespace fw {
 
 namespace {
 
+constexpr std::size_t kHeaderSize = 4 + 4 + 2;
 constexpr std::size_t kCrcSize = 4;
+static_assert(kHeaderSize + (4 * kSettingCount) + kCrcSize == kSettingsRecordSize);
 
 // A number that changes whenever a setting is added, removed, renamed or moved: a hash (FNV-1a)
 // of every setting's name, in order, with a 0 after each so "ab", "c" differs from "a", "bc".
@@ -52,28 +56,45 @@ std::size_t encode_settings(const fc::Config& cfg, std::span<std::uint8_t> out) 
     return w.ok() ? size : 0;
 }
 
-bool decode_settings(std::span<const std::uint8_t> record, fc::Config& cfg) noexcept {
-    const std::size_t size = settings_record_size();
+SettingsLoad load_settings(std::span<const std::uint8_t> record, fc::Config& cfg) noexcept {
+    const std::size_t size = kSettingsRecordSize;
     if (record.size() < size) {
-        return false;
+        return SettingsLoad::Damaged; // the flash couldn't be read, or isn't there
     }
-    record = record.first(size);
+    if (std::ranges::all_of(record.first(size), [](std::uint8_t byte) { return byte == 0xFF; })) {
+        return SettingsLoad::Nothing;
+    }
     proto::ByteReader r{record};
-    if (r.u32() != kSettingsMagic || r.u32() != layout_id() || r.u16() != setting_count()) {
-        return false;
+    if (r.u32() != kSettingsMagic) {
+        return SettingsLoad::Damaged;
     }
-    proto::ByteReader crc_reader{record.last(kCrcSize)};
-    if (crc_reader.u32() != proto::crc32(record.first(size - kCrcSize))) {
-        return false;
+    const std::uint32_t layout = r.u32();
+    const std::size_t count = r.u16();
+    // The record's own size, from its own count: its CRC is what tells a record for another
+    // settings list from one that is damaged.
+    const std::size_t its_size = kHeaderSize + (4 * count) + kCrcSize;
+    if (record.size() < its_size) {
+        return SettingsLoad::Damaged;
+    }
+    proto::ByteReader crc_reader{record.subspan(its_size - kCrcSize, kCrcSize)};
+    if (crc_reader.u32() != proto::crc32(record.first(its_size - kCrcSize))) {
+        return SettingsLoad::Damaged;
+    }
+    if (layout != layout_id() || count != kSettingCount) {
+        return SettingsLoad::OtherList;
     }
     fc::Config loaded = cfg;
-    for (std::size_t i = 0; i < setting_count(); ++i) {
+    for (std::size_t i = 0; i < kSettingCount; ++i) {
         if (!set_setting(loaded, i, r.f32())) {
-            return false; // NaN or infinity: not ours
+            return SettingsLoad::Damaged; // NaN or infinity: not ours
         }
     }
     cfg = loaded;
-    return true;
+    return SettingsLoad::Loaded;
+}
+
+bool decode_settings(std::span<const std::uint8_t> record, fc::Config& cfg) noexcept {
+    return load_settings(record, cfg) == SettingsLoad::Loaded;
 }
 
 } // namespace fw

@@ -6,12 +6,14 @@ import {
   DIRECTION,
   encodeDirection,
   encodeFault,
+  encodeStartUp,
   encodeHello,
   encodeLive,
   encodeMotors,
   encodeSet,
   encodeSetting,
   FAULT,
+  STARTUP,
   HELLO,
   LIST_VERSION,
   LIVE,
@@ -25,6 +27,7 @@ import {
   SET,
   SETTING,
   type FaultReport,
+  type StartUp,
   type Live,
   type MotorDirection,
   type SetValue,
@@ -56,6 +59,9 @@ export const NO_FAULT: FaultReport = {
   bfar: 0,
 }
 
+/** What STARTUP says when every part started and the saved settings were loaded. */
+export const STARTED_WELL: StartUp = { failed: [], savedSettings: 'loaded' }
+
 export class PretendFlightController implements Transport {
   /** Unless it is disarmed it refuses every change, as the firmware does. */
   state: Live['state'] = 'disarmed'
@@ -67,6 +73,8 @@ export class PretendFlightController implements Transport {
   stored: number[] = this.settings.map((setting) => setting.value)
   /** How its run before this one ended, as FAULT tells it. Set it to try the fault notice. */
   fault: FaultReport = NO_FAULT
+  /** How this run started, as STARTUP tells it. Set it to try the start-up notice. */
+  startUp: StartUp = STARTED_WELL
   /**
    * Whether each motor's pretend ESC turns its reversed way, motor 1 first. A direction change
    * tells the ESC at its end. The real firmware holds no such list: only the ESC knows.
@@ -136,6 +144,8 @@ export class PretendFlightController implements Transport {
           return encodeLive(this.nextLive())
         case FAULT:
           return encodeFault(this.fault)
+        case STARTUP:
+          return encodeStartUp(this.startUp)
         case SETTING: {
           const setting = this.settings[parseIndex(data)]
           return setting ? encodeSetting(setting) : null

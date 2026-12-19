@@ -81,6 +81,10 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 - **If the firmware crashed before this start, the page says so** as it connects: what went
   wrong, where in the program, and the command that names the line in the code
   ([Faults](../firmware/3-settings-link.md#faults)).
+- **If part of the flight controller didn't start, the page says so** as it connects: which
+  parts, and whether it will arm. It also says if the saved settings couldn't be used, because
+  they were damaged or were saved by a firmware with a different list of settings, so the
+  defaults are in use ([What didn't start](../firmware/3-settings-link.md#what-didnt-start)).
 
 ## The motor test
 
@@ -137,8 +141,8 @@ can turn it. Pressing one has the firmware tell that motor's ESC, and tell it to
 
 - **It has the firmware's settings and defaults, but made-up limits.** The real limits are
   whatever the firmware sends.
-- **It never arms, has no radio link and never reports a fault,** so the lock and the fault
-  notice can't be seen with it. Its live readings are a quad rocking gently on the bench.
+- **It never arms, has no radio link, never reports a fault and always starts well,** so the
+  lock, the fault notice and the start-up notice can't be seen with it. Its live readings are a quad rocking gently on the bench.
 - **It has no motors,** so a direction it is told changes nothing you can see.
 - **It keeps its settings over a disconnect,** as if it stayed powered, but not over reloading
   the page.
@@ -160,6 +164,7 @@ can turn it. Pressing one has the firmware tell that motor's ESC, and tell it to
 | `src/page/settings-form.ts`, `src/page/live-view.ts` | The settings' boxes, and the live readings |
 | `src/page/values.ts`, `src/page/backup.ts` | Values as text, and the backup file |
 | `src/page/fault.ts` | A fault report from the firmware, as a sentence |
+| `src/page/start-up.ts` | What didn't start, and what became of the saved settings, as sentences |
 | `src/page/dom.ts` | Small helpers for the page's elements |
 | `src/link/flight-controller.ts` | One function for each thing the page asks the flight controller |
 | `src/link/link.ts` | Asking one thing at a time, with the time limit and the second try |

@@ -96,6 +96,9 @@ inline constexpr hal::Pin kImuInt{hal::Port::B, 2};
 // Lucids were built with either of two IMU chips. Ours has two ICM-42688-Ps: both answer with
 // that chip's identity, 0x47 (the self-test's IMU lines).
 using ImuDriver = devices::Icm42688;
+static_assert(
+    ImuDriver::kHasRunOnAChip,
+    "this IMU driver has never run on its chip: bench-test it before a board flies on it");
 
 // The second IMU, unused for now. Its chip-select must still be held high.
 inline constexpr hal::SpiConfig kImu2Spi{.index = 4,

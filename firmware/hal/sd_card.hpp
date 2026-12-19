@@ -36,7 +36,8 @@ public:
     };
 
     // Powers the card up and sets it up for 4 bits at 25 MHz. False, leaving it off, if there
-    // is no card or it didn't answer as an SD card does.
+    // is no card or it didn't answer as an SD card does. It waits up to a second for the card,
+    // and feeds no watchdog: it is for start-up, before the watchdog is on.
     bool init(const SdCardConfig& cfg) noexcept;
 
     [[nodiscard]] bool ready() const noexcept;
