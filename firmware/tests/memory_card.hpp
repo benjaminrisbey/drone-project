@@ -25,7 +25,7 @@ public:
             const auto it = sectors.find(lba + static_cast<std::uint32_t>(i));
             const auto dst = out.subspan(i * fw::kSector, fw::kSector);
             if (it == sectors.end()) {
-                std::ranges::fill(dst, 0);
+                std::ranges::fill(dst, std::uint8_t{0});
             } else {
                 std::ranges::copy(it->second, dst.begin());
             }

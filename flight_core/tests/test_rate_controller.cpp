@@ -66,7 +66,7 @@ TEST_CASE("the default rates are Betaflight's: 70 at the centre, 670 at full sti
     // 70 x + 600 x |x|: a quarter stick 17.5 + 37.5, half 35 + 150.
     const fc::RateConfig defaults;
     fc::RcInput rc;
-    for (const auto [stick, dps] : {std::pair{0.25F, 55.0}, {0.5F, 185.0}, {1.0F, 670.0}}) {
+    for (const auto& [stick, dps] : {std::pair{0.25F, 55.0}, {0.5F, 185.0}, {1.0F, 670.0}}) {
         CAPTURE(stick);
         rc.roll = stick;
         rc.yaw = -stick;

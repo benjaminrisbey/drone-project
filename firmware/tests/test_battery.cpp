@@ -146,14 +146,14 @@ TEST_CASE("Battery gauge: a 6S pack is counted once its voltage has held for a s
 
 TEST_CASE("Battery gauge: cells are counted as Betaflight counts them, the voltage over 4.3 V "
           "plus one") {
-    for (const auto [mv, cells] : {std::pair{4200, 1},
-                                   {8400, 2},
-                                   {12600, 3},
-                                   {16800, 4},
-                                   {21000, 5},
-                                   {25200, 6},
-                                   {16000, 4},
-                                   {22200, 6}}) {
+    for (const auto& [mv, cells] : {std::pair{4200, 1},
+                                    {8400, 2},
+                                    {12600, 3},
+                                    {16800, 4},
+                                    {21000, 5},
+                                    {25200, 6},
+                                    {16000, 4},
+                                    {22200, 6}}) {
         CAPTURE(mv);
         fw::BatteryGauge gauge;
         hold(gauge, static_cast<std::uint16_t>(mv), 0, 1500);

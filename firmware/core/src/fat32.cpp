@@ -500,7 +500,7 @@ void LogFileWriter::build_fat(std::uint32_t fat_sector) noexcept {
     } else if (fat_sector == fat_sector_of(run_last)) {
         std::ranges::copy(fat_last_original_, meta_.begin());
     } else {
-        std::ranges::fill(meta_, 0); // inside the run: all free
+        std::ranges::fill(meta_, std::uint8_t{0}); // inside the run: all free
     }
     const std::uint32_t last = plan_.first_cluster + target_clusters_ - 1U;
     const std::uint32_t first_here =
@@ -516,7 +516,7 @@ void LogFileWriter::build_fat(std::uint32_t fat_sector) noexcept {
 void LogFileWriter::build_dir() noexcept {
     std::ranges::copy(dir_original_, meta_.begin());
     const auto e = meta_.subspan(static_cast<std::size_t>(plan_.dir_entry) * 32U, 32);
-    std::ranges::fill(e, 0);
+    std::ranges::fill(e, std::uint8_t{0});
     e[0] = 'L';
     e[1] = 'O';
     e[2] = 'G';
@@ -636,7 +636,7 @@ bool LogFileWriter::start_data(AsyncSectorDevice& dev, std::uint32_t now_ms) noe
     if (ending && waiting % kSector != 0 && !padded_) {
         const auto at = static_cast<std::size_t>(head_ % ring_.size());
         const std::size_t to = ((at / kSector) + 1U) * kSector;
-        std::ranges::fill(ring_.subspan(at, to - at), 0);
+        std::ranges::fill(ring_.subspan(at, to - at), std::uint8_t{0});
         padded_ = true;
     }
     const std::uint64_t sectors = ending ? (waiting + kSector - 1U) / kSector : waiting / kSector;
