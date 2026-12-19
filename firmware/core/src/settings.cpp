@@ -162,11 +162,12 @@ std::uint32_t setting_name_hash(std::size_t index) noexcept {
 }
 
 std::optional<std::size_t> setting_with_name_hash(std::uint32_t hash) noexcept {
-    const auto* const found = std::ranges::find(kNameHashes, hash);
-    if (found == kNameHashes.end()) {
-        return std::nullopt;
+    for (std::size_t i = 0; i < kNameHashes.size(); ++i) {
+        if (kNameHashes[i] == hash) {
+            return i;
+        }
     }
-    return static_cast<std::size_t>(found - kNameHashes.begin());
+    return std::nullopt;
 }
 
 bool same_settings(const fc::Config& a, const fc::Config& b) noexcept {
