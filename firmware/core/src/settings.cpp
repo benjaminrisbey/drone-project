@@ -8,24 +8,31 @@ namespace fw {
 
 namespace {
 
-// One row of the table: what the settings page is told about a setting, and a function that
-// finds the setting's number inside a Config.
+// One row of the table: what the settings page is told about a setting, and two functions that
+// find the setting's number inside a Config: one to change it, and one to read it from a Config
+// that mustn't change.
 struct Row {
     using Field = float& (*)(fc::Config&);
+    using Value = const float& (*)(const fc::Config&);
 
     constexpr Row(std::string_view name, std::string_view unit, float lowest, float highest,
-                  Field field_of) noexcept
-        : info{.name = name, .unit = unit, .lowest = lowest, .highest = highest}, field{field_of} {}
+                  Field field_of, Value value_of) noexcept
+        : info{.name = name, .unit = unit, .lowest = lowest, .highest = highest}, field{field_of},
+          value{value_of} {}
 
     SettingInfo info;
     Field field;
+    Value value;
 };
 
-// The function for one member of a Config, however deeply it is nested: FW_FIELD(rates.roll.kp)
-// is a function that returns `c.rates.roll.kp` by reference. (A lambda that captures nothing
+// The two functions for one member of a Config, however deeply it is nested, as a Row's last
+// two arguments: FW_FIELD(rates.roll.kp) is a function that returns `c.rates.roll.kp` by
+// reference, and one that does the same for a const Config. (A lambda that captures nothing
 // turns into a plain function pointer.) Returning `float&` means a member that isn't a float
 // doesn't compile, instead of being quietly converted.
-#define FW_FIELD(path) ([](fc::Config& c) -> float& { return c.path; })
+#define FW_FIELD(path)                                                                             \
+    ([](fc::Config& c) -> float& { return c.path; }),                                              \
+        ([](const fc::Config& c) -> const float& { return c.path; })
 
 // The order is the settings' numbers on the link. The limits are what the settings page lets a
 // pilot type: wide enough to tune with, narrow enough that a slip of the finger is refused.
@@ -78,12 +85,15 @@ constexpr std::array kRows{
 
 #undef FW_FIELD
 
+static_assert(kRows.size() == kSettingCount,
+              "kSettingCount (settings.hpp) must be the number of rows in this table");
+
 constexpr fc::Config kDefaults{};
 
 } // namespace
 
 std::size_t setting_count() noexcept {
-    return kRows.size();
+    return kSettingCount;
 }
 
 std::optional<SettingInfo> setting_info(std::size_t index) noexcept {
@@ -97,9 +107,7 @@ float setting_value(const fc::Config& cfg, std::size_t index) noexcept {
     if (index >= kRows.size()) {
         return 0.0F;
     }
-    // A row's function takes a Config it could change, so that set_setting can use it too. Here
-    // it is only read from, so handing it a const Config is safe.
-    return kRows[index].field(const_cast<fc::Config&>(cfg));
+    return kRows[index].value(cfg);
 }
 
 float setting_default(std::size_t index) noexcept {

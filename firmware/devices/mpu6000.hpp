@@ -26,6 +26,9 @@ public:
     }
 
     static constexpr std::uint8_t kWhoAmI = 0x68;
+    // The ranges init() sets (GYRO_CONFIG and ACCEL_CONFIG, bits 4:3).
+    static constexpr ImuRange kGyroRange{.select = 0b11, .counts_per_unit = 16.4F}; // +-2000 deg/s
+    static constexpr ImuRange kAccelRange{.select = 0b11, .counts_per_unit = 2048.0F}; // +-16 g
 
 private:
     hal::SpiDevice& spi_;

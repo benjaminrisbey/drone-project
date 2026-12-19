@@ -1,7 +1,8 @@
 // What the firmware needs from an IMU chip, whichever it is: the ICM-42688 on the breadboard
 // and on our Lucid, or the MPU6000 on other Lucids. Each driver checks the chip is there, sets it
 // up for +-2000 deg/s and +-16 g at 1 kHz with its data-ready pin pulsing once a sample, and reads
-// one sample in a single burst.
+// one sample in a single burst. Each also says what its counts are worth, as kGyroRange and
+// kAccelRange: the firmware turns counts into units with the driver's own numbers.
 #pragma once
 
 #include <fw/imu_convert.hpp>
@@ -10,6 +11,14 @@
 
 namespace devices {
 
+// A range the gyro or the accelerometer is set to: the bits that choose it in the chip's
+// register, and the counts the chip then gives for one unit (a degree a second, or a g). One
+// thing, so that the register can't be changed and the scale left behind.
+struct ImuRange {
+    std::uint8_t select{};
+    float counts_per_unit{};
+};
+
 class Imu {
 public:
     Imu(const Imu&) = delete;
@@ -17,7 +26,7 @@ public:
     Imu(Imu&&) = delete;
     Imu& operator=(Imu&&) = delete;
 
-    // Checks the chip's identity, resets it and sets it up. Returns false if it doesn't answer
+    // Resets the chip, checks its identity and sets it up. Returns false if it doesn't answer
     // with the identity it should (unplugged, miswired, or a different chip).
     virtual bool init() = 0;
 

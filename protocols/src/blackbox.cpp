@@ -85,9 +85,16 @@ constexpr std::array<std::string_view, 5> kSlow{"flightModeFlags", "stateFlags",
 constexpr std::uint8_t kEventDisarm = 15;
 constexpr std::uint8_t kEventLogEnd = 255;
 
-std::array<std::int32_t, BlackboxEncoder::kMainFields> flatten(const BlackboxMain& m) noexcept {
-    std::array<std::int32_t, BlackboxEncoder::kMainFields> v{};
-    std::size_t n = 0;
+// A main frame's fields as plain numbers, in kMain's order, and how many were filled in.
+struct Flat {
+    std::array<std::int32_t, BlackboxEncoder::kMainFields> values{};
+    std::size_t count{};
+};
+
+constexpr Flat flatten(const BlackboxMain& m) noexcept {
+    Flat flat;
+    auto& v = flat.values;
+    std::size_t& n = flat.count;
     v[n++] = static_cast<std::int32_t>(m.iteration);
     v[n++] = static_cast<std::int32_t>(m.time_us);
     for (const auto* group : {&m.p, &m.i, &m.d, &m.f}) {
@@ -109,8 +116,20 @@ std::array<std::int32_t, BlackboxEncoder::kMainFields> flatten(const BlackboxMai
     for (const std::int32_t x : m.motor) {
         v[n++] = x;
     }
-    return v;
+    return flat;
 }
+
+// BlackboxMain's fields are exactly the ones kMain names: one more or fewer, in either, and
+// this stops the build. (One too many would also write past the array, which a compiler
+// refuses while it works flatten() out here.)
+static_assert(flatten(BlackboxMain{}).count == BlackboxEncoder::kMainFields,
+              "BlackboxMain and kMain must list the same fields");
+// The longest number is 5 bytes: 32 bits, 7 to a byte. So the longest frame, a main frame with
+// every field at its longest, fits the room every encoder asks for, and Bytes needn't check.
+constexpr std::size_t kMostNumberBytes = 5;
+static_assert(1 + (BlackboxEncoder::kMainFields * kMostNumberBytes) <= kBlackboxMaxFrame,
+              "kBlackboxMaxFrame must hold a main frame of the longest numbers");
+static_assert(1 + (kSlow.size() * kMostNumberBytes) <= kBlackboxMaxFrame);
 
 // Bytes into a buffer known to be big enough (each encoder checks for kBlackboxMaxFrame first).
 class Bytes {
@@ -274,7 +293,7 @@ std::size_t BlackboxEncoder::main(const BlackboxMain& frame, std::span<std::uint
     if (out.size() < kBlackboxMaxFrame) {
         return 0;
     }
-    const auto values = flatten(frame);
+    const auto values = flatten(frame).values;
     Bytes b{out};
     if (count_ % kBlackboxIInterval == 0) {
         b.byte('I');

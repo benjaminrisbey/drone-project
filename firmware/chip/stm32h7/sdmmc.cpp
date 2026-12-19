@@ -13,7 +13,10 @@
 // CMD12 ends a CMD25; then the card goes on storing it, holding D0 low, which this controller
 // doesn't flag once the data has gone. So, as ST's FatFs glue does, CMD13 asks the card its state
 // until it is back in "transfer", ready for more. Each step is a check of the flags in poll(), so
-// nothing waits.
+// nothing waits for the card to take the data or to store it. What poll() and start_write() do
+// wait for is the card's answer to a command (CMD24 or 25, CMD12, CMD13): a few microseconds at
+// 25 MHz. The controller itself gives a command up after 64 clock periods (CTIMEOUT), 2.6 us;
+// kCommandTimeoutUs is only for a controller that has stopped answering.
 
 #include "hal/sd_card.hpp"
 

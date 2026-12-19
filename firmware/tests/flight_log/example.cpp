@@ -13,6 +13,7 @@
 #include <fw/flight_log.hpp>
 #include <sim/simulation.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -27,7 +28,7 @@ class ImageFile final : public fw::SectorDevice {
 public:
     explicit ImageFile(std::FILE* f) : f_{f} {}
 
-    bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
+    bool read(std::uint32_t lba, fw::SectorBuffer out) override {
         return std::fseek(f_, static_cast<long>(lba) * 512L, SEEK_SET) == 0 &&
                std::fread(out.data(), 1, out.size(), f_) == out.size();
     }
@@ -85,14 +86,14 @@ int main(int argc, char** argv) {
     ImageFile image{f};
     SlowImage slow{image};
 
-    std::vector<std::uint8_t> sector(fw::kSector);
+    std::array<std::uint8_t, fw::kSector> sector{};
     const auto fs = fw::fat32_mount(image, sector);
     if (!fs) {
         std::fputs("not a FAT32 volume\n", stderr);
         return 1;
     }
     std::vector<std::uint8_t> ring(256 * fw::kSector);
-    std::vector<std::uint8_t> meta(fw::kSector);
+    std::array<std::uint8_t, fw::kSector> meta{};
     fw::LogFileWriter writer{ring, meta};
     // After the logs already there, as the firmware goes on from the last.
     std::vector<fw::LogFile> logs(64);

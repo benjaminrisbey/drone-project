@@ -42,6 +42,10 @@ inline constexpr std::uint16_t kMsgLogRead = 0x5041;
 // LOGS lists at most this many logs a reply, and LOG_READ sends at most this many bytes.
 inline constexpr std::size_t kLogsPerReply = 12;
 inline constexpr std::size_t kLogReadBytes = 120;
+// Both replies must fit a packet: LOGS' count (u16), how many follow (u8) and eight bytes a log;
+// LOG_READ's place (u32) and its bytes.
+static_assert(2 + 1 + (kLogsPerReply * 8) <= proto::kMspMaxData);
+static_assert(4 + kLogReadBytes <= proto::kMspMaxData);
 
 // What the settings link needs from the rest of the firmware.
 class SettingsHost {

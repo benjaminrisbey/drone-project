@@ -53,12 +53,12 @@ bool fsinfo_sector(std::span<const std::uint8_t> b) noexcept {
 // Reads the FAT entry of `cluster`, reading its sector into `buffer` unless that already holds
 // it (`held_lba`, valid if `held`).
 std::optional<std::uint32_t> fat_entry(SectorDevice& dev, const Fat32& fs, std::uint32_t cluster,
-                                       std::span<std::uint8_t> buffer, std::uint32_t& held_lba,
+                                       SectorBuffer buffer, std::uint32_t& held_lba,
                                        bool& held) noexcept {
     const std::uint32_t lba = fs.fat_lba + (cluster / kEntriesPerFatSector);
     if (!held || held_lba != lba) {
         held = false;
-        if (!dev.read(lba, buffer.first(kSector))) {
+        if (!dev.read(lba, buffer)) {
             return std::nullopt;
         }
         held_lba = lba;
@@ -102,8 +102,7 @@ LogFile log_file(std::uint32_t number, std::span<const std::uint8_t> entry) noex
 // Walks the top folder's entries, calling `visit(entry)` for each until it returns false or the
 // folder ends. False if a sector couldn't be read, the chain is broken or the folder is too long.
 template <typename Visit>
-bool walk_root(SectorDevice& dev, const Fat32& fs, std::span<std::uint8_t> buffer,
-               Visit visit) noexcept {
+bool walk_root(SectorDevice& dev, const Fat32& fs, SectorBuffer buffer, Visit visit) noexcept {
     FolderWalk walk;
     walk.start(fs);
     for (;;) { // ended by the walk: kMostFolderSectors at most
@@ -127,35 +126,34 @@ bool walk_root(SectorDevice& dev, const Fat32& fs, std::span<std::uint8_t> buffe
 
 } // namespace
 
-std::optional<Fat32> fat32_mount(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
-    const auto b = buffer.first(kSector);
-    if (!dev.read(0, b)) {
+std::optional<Fat32> fat32_mount(SectorDevice& dev, SectorBuffer buffer) noexcept {
+    if (!dev.read(0, buffer)) {
         return std::nullopt;
     }
     std::uint32_t start = 0;
-    if (!fat32_boot_sector(b)) {
-        if (b[510] != 0x55 || b[511] != 0xAA) {
+    if (!fat32_boot_sector(buffer)) {
+        if (buffer[510] != 0x55 || buffer[511] != 0xAA) {
             return std::nullopt;
         }
         // A partition table: the first partition of a FAT32 type (0x0B, or 0x0C with LBA).
         for (std::size_t i = 0; i < 4 && start == 0; ++i) {
             const std::size_t at = 446 + (16 * i);
-            if (b[at + 4] == 0x0B || b[at + 4] == 0x0C) {
-                start = le32(b, at + 8);
+            if (buffer[at + 4] == 0x0B || buffer[at + 4] == 0x0C) {
+                start = le32(buffer, at + 8);
             }
         }
-        if (start == 0 || !dev.read(start, b) || !fat32_boot_sector(b)) {
+        if (start == 0 || !dev.read(start, buffer) || !fat32_boot_sector(buffer)) {
             return std::nullopt;
         }
     }
     Fat32 fs;
-    fs.sectors_per_cluster = b[13];
-    const std::uint32_t reserved = le16(b, 14);
-    fs.fat_count = b[16];
-    const std::uint32_t total = le16(b, 19) != 0 ? le16(b, 19) : le32(b, 32);
-    fs.fat_size = le32(b, 36);
-    fs.root_cluster = le32(b, 44);
-    const std::uint32_t fsinfo = le16(b, 48);
+    fs.sectors_per_cluster = buffer[13];
+    const std::uint32_t reserved = le16(buffer, 14);
+    fs.fat_count = buffer[16];
+    const std::uint32_t total = le16(buffer, 19) != 0 ? le16(buffer, 19) : le32(buffer, 32);
+    fs.fat_size = le32(buffer, 36);
+    fs.root_cluster = le32(buffer, 44);
+    const std::uint32_t fsinfo = le16(buffer, 48);
     fs.fat_lba = start + reserved;
     // In 64 bits: the sizes are the card's word for it, and two that don't fit 32 bits between
     // them must not come out as a small number that puts the data on top of the FAT.
@@ -172,10 +170,10 @@ std::optional<Fat32> fat32_mount(SectorDevice& dev, std::span<std::uint8_t> buff
         !valid_cluster(fs, fs.root_cluster)) {
         return std::nullopt;
     }
-    if (fsinfo != 0 && fsinfo != 0xFFFF && fsinfo < reserved && dev.read(start + fsinfo, b) &&
-        fsinfo_sector(b)) {
+    if (fsinfo != 0 && fsinfo != 0xFFFF && fsinfo < reserved && dev.read(start + fsinfo, buffer) &&
+        fsinfo_sector(buffer)) {
         fs.fsinfo_lba = start + fsinfo;
-        const std::uint32_t hint = le32(b, 492);
+        const std::uint32_t hint = le32(buffer, 492);
         if (valid_cluster(fs, hint)) {
             fs.next_free_hint = hint;
         }
@@ -184,7 +182,7 @@ std::optional<Fat32> fat32_mount(SectorDevice& dev, std::span<std::uint8_t> buff
 }
 
 std::optional<std::size_t> fat32_logs(SectorDevice& dev, const Fat32& fs, std::span<LogFile> out,
-                                      std::span<std::uint8_t> buffer, std::size_t skip) noexcept {
+                                      SectorBuffer buffer, std::size_t skip) noexcept {
     std::size_t count = 0;
     const bool ok = walk_root(dev, fs, buffer, [&](std::span<const std::uint8_t> e) {
         if (e[0] == 0x00) {
@@ -208,7 +206,7 @@ std::optional<std::size_t> fat32_logs(SectorDevice& dev, const Fat32& fs, std::s
 }
 
 std::optional<LogFile> fat32_find_log(SectorDevice& dev, const Fat32& fs, std::uint32_t number,
-                                      std::span<std::uint8_t> buffer) noexcept {
+                                      SectorBuffer buffer) noexcept {
     std::optional<LogFile> found;
     const bool ok = walk_root(dev, fs, buffer, [&](std::span<const std::uint8_t> e) {
         if (e[0] == 0x00) {
@@ -231,7 +229,7 @@ void FolderWalk::start(const Fat32& fs) noexcept {
     lba_ = 0;
 }
 
-FolderWalk::Step FolderWalk::next(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+FolderWalk::Step FolderWalk::next(SectorDevice& dev, SectorBuffer buffer) noexcept {
     if (sector_ < fs_.sectors_per_cluster) {
         // The folder's next sector. A chain that leads back into itself never ends by itself:
         // the limit on the folder's length ends it.
@@ -239,7 +237,7 @@ FolderWalk::Step FolderWalk::next(SectorDevice& dev, std::span<std::uint8_t> buf
             return Step::Failed;
         }
         lba_ = fs_.cluster_lba(cluster_) + sector_;
-        if (!dev.read(lba_, buffer.first(kSector))) {
+        if (!dev.read(lba_, buffer)) {
             return Step::Failed;
         }
         ++sector_;
@@ -271,9 +269,8 @@ void FileReader::open(const Fat32& fs, const LogFile& file) noexcept {
 }
 
 std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t offset,
-                                            std::span<std::uint8_t> out,
-                                            std::span<std::uint8_t> sector,
-                                            std::span<std::uint8_t> fat_buffer) noexcept {
+                                            std::span<std::uint8_t> out, SectorBuffer sector,
+                                            SectorBuffer fat_buffer) noexcept {
     if (offset >= file_.size) {
         return 0;
     }
@@ -310,7 +307,7 @@ std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t off
                                   ((pos % cluster_bytes) / static_cast<std::uint32_t>(kSector));
         if (!held_ || held_lba_ != lba) {
             held_ = false;
-            if (!dev.read(lba, sector.first(kSector))) {
+            if (!dev.read(lba, sector)) {
                 return std::nullopt;
             }
             held_lba_ = lba;
@@ -346,7 +343,7 @@ void LogPlanner::start(const Fat32& fs, std::uint32_t from_cluster) noexcept {
     state_ = State::Working;
 }
 
-LogPlanner::State LogPlanner::step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+LogPlanner::State LogPlanner::step(SectorDevice& dev, SectorBuffer buffer) noexcept {
     if (state_ == State::Working) {
         if (in_folder_) {
             folder_step(dev, buffer);
@@ -358,7 +355,7 @@ LogPlanner::State LogPlanner::step(SectorDevice& dev, std::span<std::uint8_t> bu
 }
 
 // The folder's first free entry, and the log number after the highest there.
-void LogPlanner::folder_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+void LogPlanner::folder_step(SectorDevice& dev, SectorBuffer buffer) noexcept {
     switch (walk_.next(dev, buffer)) {
     case FolderWalk::Step::Entries:
         for (std::uint32_t index = 0; index < kEntriesPerDirSector; ++index) {
@@ -421,7 +418,7 @@ bool LogPlanner::take(std::uint32_t cluster, std::uint32_t entry) noexcept {
 // A run of free clusters: the first at least kLeastRunClusters long, from `first_` to the last
 // cluster and then round from the first up to `first_`; or the longest seen. One sector of the
 // FAT a step.
-void LogPlanner::run_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+void LogPlanner::run_step(SectorDevice& dev, SectorBuffer buffer) noexcept {
     while (next_ >= end_) {
         // This round's clusters are all looked at. A run that is free up to the last cluster
         // will do; and after the second round, whatever was the longest.
@@ -435,7 +432,7 @@ void LogPlanner::run_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noe
         run_length_ = 0; // a run doesn't go on round from the last cluster to the first
     }
     const std::uint32_t fat_sector = next_ / kEntriesPerFatSector;
-    if (!dev.read(fs_.fat_lba + fat_sector, buffer.first(kSector))) {
+    if (!dev.read(fs_.fat_lba + fat_sector, buffer)) {
         state_ = State::Failed;
         return;
     }
@@ -463,8 +460,7 @@ void LogPlanner::run_done() noexcept {
 }
 
 std::optional<LogPlan> fat32_plan_log(SectorDevice& dev, const Fat32& fs,
-                                      std::uint32_t from_cluster,
-                                      std::span<std::uint8_t> buffer) noexcept {
+                                      std::uint32_t from_cluster, SectorBuffer buffer) noexcept {
     LogPlanner planner;
     planner.start(fs, from_cluster);
     while (planner.step(dev, buffer) == LogPlanner::State::Working) {
@@ -478,8 +474,8 @@ std::optional<LogPlan> fat32_plan_log(SectorDevice& dev, const Fat32& fs,
 
 // ---- LogFileWriter --------------------------------------------------------------------------
 
-LogFileWriter::LogFileWriter(std::span<std::uint8_t> ring, std::span<std::uint8_t> meta) noexcept
-    : ring_{ring.first(ring.size() - (ring.size() % kSector))}, meta_{meta.first(kSector)} {}
+LogFileWriter::LogFileWriter(std::span<std::uint8_t> ring, SectorBuffer meta) noexcept
+    : ring_{ring.first(ring.size() - (ring.size() % kSector))}, meta_{meta} {}
 
 void LogFileWriter::start_prepare(const Fat32& fs, const LogPlan& plan) noexcept {
     fs_ = fs;

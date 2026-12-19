@@ -5,7 +5,7 @@ namespace fw {
 fc::Vec3 to_body(const std::array<float, 3>& chip, const AxisMap& map) noexcept {
     std::array<float, 3> body{};
     for (std::size_t i = 0; i < 3; ++i) {
-        body[i] = chip[map.from[i] % 3] * static_cast<float>(map.sign[i]);
+        body[i] = chip[static_cast<std::size_t>(map.from[i])] * static_cast<float>(map.sign[i]);
     }
     return {.x = body[0], .y = body[1], .z = body[2]};
 }

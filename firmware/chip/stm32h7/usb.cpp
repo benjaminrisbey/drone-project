@@ -27,7 +27,11 @@
 // the endpoint go, and writes the bytes into that endpoint's queue. Both ways the bytes go
 // through a register four at a time, low byte first.
 //
-// Everything here after init() runs in the USB interrupt, or with interrupts off.
+// After init(), everything here that touches the USB controller's registers, or state the
+// interrupt changes, runs in the USB interrupt or with interrupts off. Two things the loop's side
+// (read, write, room) does without that: the two queues, which are made for one side to fill
+// and the other to empty, and a first look at `listening`, which listen() looks at again, with
+// interrupts off, before it does anything.
 
 #include "hal/usb_serial.hpp"
 
@@ -833,8 +837,22 @@ bool UsbSerial::init(const UsbSerialConfig& cfg) noexcept {
     return true;
 }
 
+namespace {
+
+// Whether the port can carry bytes, asked from the loop. The interrupt changes configured(), so
+// it is read with interrupts off, like everything else the two sides share.
+bool ready() noexcept {
+    if (!g.started) {
+        return false;
+    }
+    const CriticalSection lock;
+    return g.control->configured();
+}
+
+} // namespace
+
 std::size_t UsbSerial::write(std::span<const std::uint8_t> bytes) noexcept {
-    if (!g.started || !g.control->configured()) {
+    if (!ready()) {
         g.dropped = g.dropped + static_cast<std::uint32_t>(bytes.size());
         return 0;
     }
@@ -848,7 +866,7 @@ std::size_t UsbSerial::write(std::span<const std::uint8_t> bytes) noexcept {
 }
 
 std::size_t UsbSerial::room() const noexcept {
-    if (!g.started || !g.control->configured()) {
+    if (!ready()) {
         return 0;
     }
     return g.tx.capacity() - g.tx.size();

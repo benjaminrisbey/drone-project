@@ -3,10 +3,11 @@
 // link (docs/firmware/3-settings-link.md), so the page keeps no list of its own, and the flash
 // store saves the same list.
 //
-// Add a setting by adding a row to the table in settings.cpp. Its index is its place in the
-// table. The settings page goes by index only within one connection (its backups go by name), but
-// any change to the list makes the settings saved in flash unreadable to the new firmware
-// (settings_store.hpp), so it starts on the defaults: say so in the release notes.
+// Add a setting by adding a row to the table in settings.cpp, and one to kSettingCount below
+// (the build stops until the two agree). Its index is its place in the table. The settings page
+// goes by index only within one connection (its backups go by name), but any change to the list
+// makes the settings saved in flash unreadable to the new firmware (settings_store.hpp), so it
+// starts on the defaults: say so in the release notes.
 #pragma once
 
 #include <fc/flight_controller.hpp>
@@ -26,6 +27,11 @@ struct SettingInfo {
     float lowest{};
     float highest{};
 };
+
+// How many settings there are: the rows of the table in settings.cpp, which checks this against
+// itself as it compiles. Here so that what depends on it, such as the size of the record kept in
+// flash (settings_store.hpp), is known while compiling too.
+inline constexpr std::size_t kSettingCount = 35;
 
 [[nodiscard]] std::size_t setting_count() noexcept;
 

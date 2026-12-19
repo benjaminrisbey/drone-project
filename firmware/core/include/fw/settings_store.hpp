@@ -8,6 +8,8 @@
 // defaults. Values outside a setting's limits are moved inside them as they load.
 #pragma once
 
+#include "fw/settings.hpp"
+
 #include <fc/flight_controller.hpp>
 
 #include <cstddef>
@@ -18,7 +20,9 @@ namespace fw {
 
 inline constexpr std::uint32_t kSettingsMagic = 0x54535244; // "DRST" as little-endian bytes
 
-// The size of a record for the current settings list.
+// The size of a record for the current settings list: the magic, the layout and the count, a
+// value for each setting, and the CRC. A buffer of this size always takes a record.
+inline constexpr std::size_t kSettingsRecordSize = 4 + 4 + 2 + (4 * kSettingCount) + 4;
 [[nodiscard]] std::size_t settings_record_size() noexcept;
 
 // Writes the record for `cfg` into `out` and returns its size, or 0 if `out` is too small.

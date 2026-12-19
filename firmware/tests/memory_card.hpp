@@ -20,21 +20,18 @@ using Sector = std::array<std::uint8_t, fw::kSector>;
 // A card in memory: sectors never written read as zeros.
 class MemoryCard final : public fw::SectorDevice {
 public:
-    bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
+    bool read(std::uint32_t lba, fw::SectorBuffer out) override {
         if (reads_left == 0) {
             return false;
         }
         if (reads_left > 0) {
             --reads_left;
         }
-        for (std::size_t i = 0; i < out.size() / fw::kSector; ++i) {
-            const auto it = sectors.find(lba + static_cast<std::uint32_t>(i));
-            const auto dst = out.subspan(i * fw::kSector, fw::kSector);
-            if (it == sectors.end()) {
-                std::ranges::fill(dst, std::uint8_t{0});
-            } else {
-                std::ranges::copy(it->second, dst.begin());
-            }
+        const auto it = sectors.find(lba);
+        if (it == sectors.end()) {
+            std::ranges::fill(out, std::uint8_t{0});
+        } else {
+            std::ranges::copy(it->second, out.begin());
         }
         ++reads;
         return true;

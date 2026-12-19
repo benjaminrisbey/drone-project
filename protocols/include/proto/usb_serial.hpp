@@ -145,7 +145,6 @@ public:
     [[nodiscard]] static std::span<const std::uint8_t> configuration_descriptor() noexcept;
 
 private:
-    [[nodiscard]] Answer standard(const UsbSetup& setup) noexcept;
     [[nodiscard]] Answer about_device(const UsbSetup& setup) noexcept;
     [[nodiscard]] Answer about_interface(const UsbSetup& setup) noexcept;
     [[nodiscard]] Answer about_endpoint(const UsbSetup& setup) noexcept;

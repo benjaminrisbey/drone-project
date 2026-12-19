@@ -147,7 +147,7 @@ public:
         from_ms_ = hal::millis();
         allowed_ms_ = ms;
     }
-    bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
+    bool read(std::uint32_t lba, fw::SectorBuffer out) override {
         if (hal::millis() - from_ms_ >= allowed_ms_) {
             return false;
         }
@@ -312,7 +312,7 @@ public:
     }
 
     bool save(const fc::Config& cfg) override {
-        std::array<std::uint8_t, 256> record{};
+        std::array<std::uint8_t, fw::kSettingsRecordSize> record{};
         const std::size_t size = fw::encode_settings(cfg, record);
         // Not while a motor's ESC is being told which way to turn: the erase would cut that run
         // of frames short, and could leave the ESC turning the new way without having stored it.
@@ -453,8 +453,9 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     // The tick's samples aren't read: a stopped IMU's registers hold its last reading, or the
     // values of one that has reset, and the controller would fly on either.
     if (g_imu_ok && from_imu && g_imu.read(raw)) {
-        imu = fw::imu_sample(raw, fw::kGyroCountsPerDps2000, fw::kAccelCountsPerG16,
-                             board::kImuAxes, sample_us);
+        imu = fw::imu_sample(raw, board::ImuDriver::kGyroRange.counts_per_unit,
+                             board::ImuDriver::kAccelRange.counts_per_unit, board::kImuAxes,
+                             sample_us);
     } else {
         // No reading: a NaN makes the controller treat it as a sensor fault, motors off.
         imu.gyro_dps.x = std::numeric_limits<float>::quiet_NaN();

@@ -48,14 +48,19 @@ bool Mpu6000::init() {
     // Digital low-pass setting 1 (188 Hz) makes the gyro sample at 1 kHz; divider 0 keeps 1 kHz.
     (void)spi_.write_reg(kConfig, 0x01);
     (void)spi_.write_reg(kSmplrtDiv, 0x00);
-    (void)spi_.write_reg(kGyroConfig, 0x18);  // +-2000 deg/s
-    (void)spi_.write_reg(kAccelConfig, 0x18); // +-16 g
+    // The ranges the header says the counts are in: bits 4:3 of each register.
+    constexpr unsigned kRangeShift = 3;
+    constexpr auto kGyroBits = static_cast<std::uint8_t>(kGyroRange.select << kRangeShift);
+    constexpr auto kAccelBits = static_cast<std::uint8_t>(kAccelRange.select << kRangeShift);
+    (void)spi_.write_reg(kGyroConfig, kGyroBits);
+    (void)spi_.write_reg(kAccelConfig, kAccelBits);
     // INT: active high, push-pull, a 50 us pulse, cleared by any read.
     (void)spi_.write_reg(kIntPinCfg, 0x10);
     (void)spi_.write_reg(kIntEnable, 0x01); // data ready
     hal::delay_ms(15);
 
-    const bool ok = spi_.read_reg(kGyroConfig) == 0x18 && spi_.read_reg(kAccelConfig) == 0x18;
+    const bool ok =
+        spi_.read_reg(kGyroConfig) == kGyroBits && spi_.read_reg(kAccelConfig) == kAccelBits;
     spi_.set_max_hz(kReadHz);
     return ok;
 }

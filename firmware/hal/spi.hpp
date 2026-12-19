@@ -1,5 +1,6 @@
 // SPI: a bus driven by the chip, and a device on it with its own chip-select pin. Transfers wait
-// until done: an IMU read is 15 bytes, about 10 us at 12 MHz, shorter than handing it to DMA.
+// until done: an IMU read is 15 bytes, about 20 us at the 6.25 MHz the Lucid's IMU bus runs at,
+// shorter than handing it to DMA.
 #pragma once
 
 #include "hal/gpio.hpp"

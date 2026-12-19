@@ -441,10 +441,10 @@ ImuResult check_one_imu(hal::SpiBus& bus, const hal::SpiConfig& config, hal::Spi
             return {.found = true, .ok = false};
         }
         for (std::size_t axis = 0; axis < 3; ++axis) {
-            accel_g[axis] +=
-                static_cast<float>(raw.accel[axis]) / fw::kAccelCountsPerG16 / kSamples;
-            gyro_dps[axis] +=
-                static_cast<float>(raw.gyro[axis]) / fw::kGyroCountsPerDps2000 / kSamples;
+            accel_g[axis] += static_cast<float>(raw.accel[axis]) /
+                             board::ImuDriver::kAccelRange.counts_per_unit / kSamples;
+            gyro_dps[axis] += static_cast<float>(raw.gyro[axis]) /
+                              board::ImuDriver::kGyroRange.counts_per_unit / kSamples;
         }
     }
     const float g = std::sqrt((accel_g[0] * accel_g[0]) + (accel_g[1] * accel_g[1]) +
@@ -1239,7 +1239,7 @@ bool sector_is(std::span<const std::uint8_t> record) {
 // Saves `cfg` the way main.cpp's SAVE does, and checks that the sector then holds exactly its
 // record and that the record reads back as the same settings. `ms` is how long the save took.
 bool save_and_read_back(const fc::Config& cfg, std::uint32_t& ms, std::uint32_t& crc) {
-    std::array<std::uint8_t, 256> record{};
+    std::array<std::uint8_t, fw::kSettingsRecordSize> record{};
     const std::size_t size = fw::encode_settings(cfg, record);
     const std::uint32_t start = hal::micros();
     const bool written = size > 0 && hal::settings_flash_write(std::span{record}.first(size));
