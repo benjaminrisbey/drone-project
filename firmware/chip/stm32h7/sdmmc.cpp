@@ -40,6 +40,10 @@ constexpr std::uint32_t kStartUpMs = 1000;
 // for a block to be stored, 500 for a card over 32 GB.
 constexpr std::uint32_t kReadTimeoutMs = 100;
 constexpr std::uint32_t kWriteTimeoutMs = 1000;
+// A read at its slowest: its command, its data, and the command that stops it after an error,
+// each to its timeout, and a few milliseconds for the counts' steps.
+static_assert((2U * kCommandTimeoutUs / 1000U) + kReadTimeoutMs + 5U <= hal::SdCard::kMostReadMs,
+              "SdCard::kMostReadMs must cover read()'s timeouts");
 // How often CMD13 asks whether a write has been stored.
 constexpr std::uint32_t kStatusEveryUs = 200;
 

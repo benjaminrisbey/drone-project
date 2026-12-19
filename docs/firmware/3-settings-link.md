@@ -231,8 +231,9 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
 ## The flight logs
 
 LOGS and LOG_READ copy [the flight logs](index.md#the-flight-log) off the microSD card. Both are
-refused with no card, while armed, and while a log is still being written. LOGS lists them in the
-card's order, a dozen a reply; LOG_READ reads one from where it is asked to, 120 bytes a reply,
+refused with no card, while armed, and while a log is still being written, and when answering
+would take more reading than the loop allows in one pass (75 ms: a folder of many hundreds of
+files, or a card that has gone slow). LOGS lists them in the card's order, a dozen a reply; LOG_READ reads one from where it is asked to, 120 bytes a reply,
 and an empty reply says the log has ended. The firmware remembers where in the card it read last,
 so reading straight through costs the card one read for each 512 bytes: about 260 kB/s.
 

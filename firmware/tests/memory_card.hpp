@@ -21,6 +21,12 @@ using Sector = std::array<std::uint8_t, fw::kSector>;
 class MemoryCard final : public fw::SectorDevice {
 public:
     bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
+        if (reads_left == 0) {
+            return false;
+        }
+        if (reads_left > 0) {
+            --reads_left;
+        }
         for (std::size_t i = 0; i < out.size() / fw::kSector; ++i) {
             const auto it = sectors.find(lba + static_cast<std::uint32_t>(i));
             const auto dst = out.subspan(i * fw::kSector, fw::kSector);
@@ -33,7 +39,8 @@ public:
         ++reads;
         return true;
     }
-    bool write(std::uint32_t lba, std::span<const std::uint8_t> data) override {
+    // Not the firmware's: it writes only in the background (SlowCard, below, ends here).
+    bool write(std::uint32_t lba, std::span<const std::uint8_t> data) {
         for (std::size_t i = 0; i < data.size() / fw::kSector; ++i) {
             Sector& s = sectors[lba + static_cast<std::uint32_t>(i)];
             std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(i * fw::kSector), fw::kSector,
@@ -43,6 +50,7 @@ public:
     }
     std::map<std::uint32_t, Sector> sectors;
     int reads{};
+    int reads_left{-1}; // how many more reads it answers before it fails them; -1: all
 };
 
 // The same card written in the background: busy for `polls` polls, and the data taken only when

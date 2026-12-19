@@ -12,6 +12,8 @@ constexpr std::uint32_t kEndOfChain = 0x0FFFFFF8;  // and up: a file's last clus
 constexpr std::uint32_t kLastCluster = 0x0FFFFFFF; // what we write for one
 constexpr std::uint32_t kClusterMask = 0x0FFFFFFF; // the top four bits are reserved
 constexpr std::uint32_t kUnknown = 0xFFFFFFFF;     // FSInfo: not known
+// The most clusters a FAT32 volume has: entries from 0x0FFFFFF7 up mean something else.
+constexpr std::uint32_t kMostClusters = 0x0FFFFFF5;
 // The most FAT sectors a plan reads looking for free clusters: 128 Ki clusters.
 constexpr std::uint32_t kMostFatSectorsScanned = 1024;
 // No date: 1 January 1980, FAT's first day (day 1, month 1, year 0).
@@ -86,40 +88,41 @@ std::optional<std::uint32_t> log_number(std::span<const std::uint8_t> entry) noe
     return n;
 }
 
-// Walks the top folder's entries, calling `visit(lba, index, entry)` for each until it returns
-// false or the folder ends. False if a sector couldn't be read or the chain is broken.
+// A folder's entry that names a file: not deleted, not a long name's part, a folder or the label.
+bool names_a_file(std::span<const std::uint8_t> entry) noexcept {
+    return entry[0] != 0xE5 && entry[11] != 0x0F && (entry[11] & 0x18U) == 0;
+}
+
+LogFile log_file(std::uint32_t number, std::span<const std::uint8_t> entry) noexcept {
+    return {.number = number,
+            .first_cluster = (le16(entry, 20) << 16U) | le16(entry, 26),
+            .size = le32(entry, 28)};
+}
+
+// Walks the top folder's entries, calling `visit(entry)` for each until it returns false or the
+// folder ends. False if a sector couldn't be read, the chain is broken or the folder is too long.
 template <typename Visit>
 bool walk_root(SectorDevice& dev, const Fat32& fs, std::span<std::uint8_t> buffer,
                Visit visit) noexcept {
-    std::uint32_t cluster = fs.root_cluster;
-    for (std::uint32_t hops = 0; hops <= fs.clusters; ++hops) {
-        if (!valid_cluster(fs, cluster)) {
-            return false;
-        }
-        for (std::uint32_t s = 0; s < fs.sectors_per_cluster; ++s) {
-            const std::uint32_t lba = fs.cluster_lba(cluster) + s;
-            if (!dev.read(lba, buffer.first(kSector))) {
-                return false;
-            }
+    FolderWalk walk;
+    walk.start(fs);
+    for (;;) { // ended by the walk: kMostFolderSectors at most
+        switch (walk.next(dev, buffer)) {
+        case FolderWalk::Step::Entries:
             for (std::uint32_t e = 0; e < kEntriesPerDirSector; ++e) {
-                const auto entry = buffer.subspan(static_cast<std::size_t>(e) * 32U, 32);
-                if (!visit(lba, e, entry)) {
+                if (!visit(buffer.subspan(static_cast<std::size_t>(e) * 32U, 32))) {
                     return true;
                 }
             }
-        }
-        std::uint32_t held_lba = 0;
-        bool held = false;
-        const auto next = fat_entry(dev, fs, cluster, buffer, held_lba, held);
-        if (!next) {
+            break;
+        case FolderWalk::Step::Moved:
+            break;
+        case FolderWalk::Step::End:
+            return true;
+        case FolderWalk::Step::Failed:
             return false;
         }
-        if (*next >= kEndOfChain) {
-            return true;
-        }
-        cluster = *next;
     }
-    return false; // a loop
 }
 
 } // namespace
@@ -154,15 +157,17 @@ std::optional<Fat32> fat32_mount(SectorDevice& dev, std::span<std::uint8_t> buff
     fs.root_cluster = le32(b, 44);
     const std::uint32_t fsinfo = le16(b, 48);
     fs.fat_lba = start + reserved;
-    const std::uint32_t meta = reserved + (fs.fat_count * fs.fat_size);
-    if (total <= meta) {
+    // In 64 bits: the sizes are the card's word for it, and two that don't fit 32 bits between
+    // them must not come out as a small number that puts the data on top of the FAT.
+    const std::uint64_t meta = reserved + (std::uint64_t{fs.fat_count} * fs.fat_size);
+    if (total <= meta || start + std::uint64_t{total} > 0xFFFFFFFFULL) {
         return std::nullopt;
     }
-    fs.data_lba = start + meta;
-    fs.clusters = (total - meta) / fs.sectors_per_cluster;
-    // FAT32 by the count of clusters, as the specification decides it; a FAT big enough for
-    // them; and a top folder among them.
-    if (fs.clusters < 65525 ||
+    fs.data_lba = start + static_cast<std::uint32_t>(meta);
+    fs.clusters = (total - static_cast<std::uint32_t>(meta)) / fs.sectors_per_cluster;
+    // FAT32 by the count of clusters, as the specification decides it, and no more than a FAT's
+    // entries can number; a FAT big enough for them; and a top folder among them.
+    if (fs.clusters < 65525 || fs.clusters > kMostClusters ||
         static_cast<std::uint64_t>(fs.fat_size) * kEntriesPerFatSector < fs.clusters + 2ULL ||
         !valid_cluster(fs, fs.root_cluster)) {
         return std::nullopt;
@@ -181,29 +186,79 @@ std::optional<Fat32> fat32_mount(SectorDevice& dev, std::span<std::uint8_t> buff
 std::optional<std::size_t> fat32_logs(SectorDevice& dev, const Fat32& fs, std::span<LogFile> out,
                                       std::span<std::uint8_t> buffer, std::size_t skip) noexcept {
     std::size_t count = 0;
-    const bool ok = walk_root(
-        dev, fs, buffer, [&](std::uint32_t, std::uint32_t, std::span<const std::uint8_t> e) {
-            if (e[0] == 0x00) {
-                return false; // the folder's end
-            }
-            // Not deleted, not a long name's part, a folder or the label.
-            if (e[0] == 0xE5 || (e[11] & 0x18U) != 0 || e[11] == 0x0F) {
-                return true;
-            }
-            if (const auto n = log_number(e)) {
-                if (count >= skip && count - skip < out.size()) {
-                    out[count - skip] = {.number = *n,
-                                         .first_cluster = (le16(e, 20) << 16U) | le16(e, 26),
-                                         .size = le32(e, 28)};
-                }
-                ++count;
-            }
+    const bool ok = walk_root(dev, fs, buffer, [&](std::span<const std::uint8_t> e) {
+        if (e[0] == 0x00) {
+            return false; // the folder's end
+        }
+        if (!names_a_file(e)) {
             return true;
-        });
+        }
+        if (const auto n = log_number(e)) {
+            if (count >= skip && count - skip < out.size()) {
+                out[count - skip] = log_file(*n, e);
+            }
+            ++count;
+        }
+        return true;
+    });
     if (!ok) {
         return std::nullopt;
     }
     return count;
+}
+
+std::optional<LogFile> fat32_find_log(SectorDevice& dev, const Fat32& fs, std::uint32_t number,
+                                      std::span<std::uint8_t> buffer) noexcept {
+    std::optional<LogFile> found;
+    const bool ok = walk_root(dev, fs, buffer, [&](std::span<const std::uint8_t> e) {
+        if (e[0] == 0x00) {
+            return false; // the folder's end
+        }
+        if (names_a_file(e) && log_number(e) == number) {
+            found = log_file(number, e);
+            return false;
+        }
+        return true;
+    });
+    return ok ? found : std::nullopt;
+}
+
+void FolderWalk::start(const Fat32& fs) noexcept {
+    fs_ = fs;
+    cluster_ = fs.root_cluster;
+    sector_ = 0;
+    sectors_read_ = 0;
+    lba_ = 0;
+}
+
+FolderWalk::Step FolderWalk::next(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+    if (sector_ < fs_.sectors_per_cluster) {
+        // The folder's next sector. A chain that leads back into itself never ends by itself:
+        // the limit on the folder's length ends it.
+        if (!valid_cluster(fs_, cluster_) || sectors_read_ >= kMostFolderSectors) {
+            return Step::Failed;
+        }
+        lba_ = fs_.cluster_lba(cluster_) + sector_;
+        if (!dev.read(lba_, buffer.first(kSector))) {
+            return Step::Failed;
+        }
+        ++sector_;
+        ++sectors_read_;
+        return Step::Entries;
+    }
+    // The cluster is read: where the FAT says the folder goes on.
+    std::uint32_t held_lba = 0;
+    bool held = false;
+    const auto next_cluster = fat_entry(dev, fs_, cluster_, buffer, held_lba, held);
+    if (!next_cluster) {
+        return Step::Failed;
+    }
+    if (*next_cluster >= kEndOfChain) {
+        return Step::End;
+    }
+    cluster_ = *next_cluster;
+    sector_ = 0;
+    return Step::Moved;
 }
 
 void FileReader::open(const Fat32& fs, const LogFile& file) noexcept {
@@ -228,11 +283,19 @@ std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t off
     while (copied < n) {
         const std::uint32_t pos = offset + static_cast<std::uint32_t>(copied);
         const std::uint32_t want = pos / cluster_bytes;
+        // No file has more clusters than its volume: a size that says so is the card's mistake,
+        // and following its chain that far would never end if the chain leads back into itself.
+        if (want >= fs_.clusters) {
+            return std::nullopt;
+        }
         if (want < cluster_index_) {
             cluster_index_ = 0;
             cluster_ = file_.first_cluster;
         }
         while (cluster_index_ < want) {
+            if (!valid_cluster(fs_, cluster_)) {
+                return std::nullopt; // before its FAT entry is looked for
+            }
             const auto next = fat_entry(dev, fs_, cluster_, fat_buffer, fat_held_lba_, fat_held_);
             if (!next || !valid_cluster(fs_, *next)) {
                 return std::nullopt;
@@ -262,129 +325,155 @@ std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t off
     return copied;
 }
 
-namespace {
+// ---- LogPlanner -----------------------------------------------------------------------------
 
-// The longest run of free clusters seen, and the one being counted.
-struct RunSearch {
-    std::uint32_t start{};
-    std::uint32_t length{};
-    std::uint32_t best_start{};
-    std::uint32_t best{};
-
-    // Takes the next cluster's FAT entry. True once a run long enough has ended, or one as long
-    // as wanted has been found.
-    bool take(std::uint32_t cluster, std::uint32_t entry) noexcept {
-        if (entry != 0) {
-            const bool enough = length >= kLeastRunClusters;
-            length = 0;
-            return enough;
-        }
-        if (length == 0) {
-            start = cluster;
-        }
-        ++length;
-        if (length > best) {
-            best = length;
-            best_start = start;
-        }
-        return length >= kMostRunClusters;
-    }
-};
-
-struct Run {
-    std::uint32_t first{};
-    std::uint32_t length{};
-};
-
-std::optional<Run> best_run(const RunSearch& search) noexcept {
-    if (search.best == 0) {
-        return std::nullopt;
-    }
-    return Run{.first = search.best_start, .length = std::min(search.best, kMostRunClusters)};
+void LogPlanner::start(const Fat32& fs, std::uint32_t from_cluster) noexcept {
+    fs_ = fs;
+    plan_ = {};
+    in_folder_ = true;
+    walk_.start(fs);
+    highest_ = 0;
+    free_found_ = false;
+    first_ = valid_cluster(fs, from_cluster) ? from_cluster : 2U;
+    round_ = false;
+    next_ = first_;
+    end_ = fs.clusters + 2U; // one past the last
+    fat_sectors_read_ = 0;
+    run_start_ = 0;
+    run_length_ = 0;
+    best_start_ = 0;
+    best_length_ = 0;
+    state_ = State::Working;
 }
 
-// A run of free clusters: the first at least kLeastRunClusters long, from `from` to the last
-// cluster and then round from the first up to `from`; or the longest seen.
-std::optional<Run> find_free_run(SectorDevice& dev, const Fat32& fs, std::uint32_t from,
-                                 std::span<std::uint8_t> buffer) noexcept {
-    const std::uint32_t first = valid_cluster(fs, from) ? from : 2U;
-    RunSearch search;
-    std::uint32_t held_lba = 0;
-    bool held = false;
-    std::uint32_t sectors_read = 0;
-    for (const bool round : {false, true}) {
-        const std::uint32_t begin = round ? 2U : first;
-        const std::uint32_t end = round ? first : fs.clusters + 2U; // one past
-        search.length = 0; // a run doesn't go on round from the last cluster to the first
-        for (std::uint32_t c = begin; c < end; ++c) {
-            const bool was_held = held;
-            const std::uint32_t lba_before = held_lba;
-            const auto entry = fat_entry(dev, fs, c, buffer, held_lba, held);
-            if (!entry) {
-                return std::nullopt;
-            }
-            if (!was_held || held_lba != lba_before) {
-                ++sectors_read;
-            }
-            if (search.take(c, *entry) || sectors_read >= kMostFatSectorsScanned) {
-                return best_run(search);
-            }
-        }
-        if (search.length >= kLeastRunClusters) {
-            return best_run(search); // free up to the last cluster
+LogPlanner::State LogPlanner::step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+    if (state_ == State::Working) {
+        if (in_folder_) {
+            folder_step(dev, buffer);
+        } else {
+            run_step(dev, buffer);
         }
     }
-    return best_run(search);
+    return state_;
 }
 
 // The folder's first free entry, and the log number after the highest there.
-std::optional<LogPlan> find_log_entry(SectorDevice& dev, const Fat32& fs,
-                                      std::span<std::uint8_t> buffer) noexcept {
-    LogPlan plan;
-    std::uint32_t highest = 0;
-    bool free_found = false;
-    const bool ok =
-        walk_root(dev, fs, buffer,
-                  [&](std::uint32_t lba, std::uint32_t index, std::span<const std::uint8_t> e) {
-                      const bool end = e[0] == 0x00;
-                      if ((end || e[0] == 0xE5) && !free_found) {
-                          free_found = true;
-                          plan.dir_lba = lba;
-                          plan.dir_entry = index;
-                      }
-                      if (end) {
-                          return false;
-                      }
-                      if (e[0] != 0xE5 && e[11] != 0x0F && (e[11] & 0x18U) == 0) {
-                          if (const auto n = log_number(e)) {
-                              highest = std::max(highest, *n);
-                          }
-                      }
-                      return true;
-                  });
-    if (!ok || !free_found || highest >= kMostLogNumber) {
-        return std::nullopt;
+void LogPlanner::folder_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+    switch (walk_.next(dev, buffer)) {
+    case FolderWalk::Step::Entries:
+        for (std::uint32_t index = 0; index < kEntriesPerDirSector; ++index) {
+            const std::span<const std::uint8_t> e =
+                buffer.subspan(static_cast<std::size_t>(index) * 32U, 32);
+            const bool end = e[0] == 0x00;
+            if ((end || e[0] == 0xE5) && !free_found_) {
+                free_found_ = true;
+                plan_.dir_lba = walk_.lba();
+                plan_.dir_entry = index;
+            }
+            if (end) {
+                folder_done();
+                return;
+            }
+            if (names_a_file(e)) {
+                if (const auto n = log_number(e)) {
+                    highest_ = std::max(highest_, *n);
+                }
+            }
+        }
+        break;
+    case FolderWalk::Step::Moved:
+        break;
+    case FolderWalk::Step::End:
+        folder_done();
+        break;
+    case FolderWalk::Step::Failed:
+        state_ = State::Failed;
+        break;
     }
-    plan.number = highest + 1U;
-    return plan;
 }
 
-} // namespace
+void LogPlanner::folder_done() noexcept {
+    if (!free_found_ || highest_ >= kMostLogNumber) {
+        state_ = State::Failed;
+        return;
+    }
+    plan_.number = highest_ + 1U;
+    in_folder_ = false;
+}
+
+bool LogPlanner::take(std::uint32_t cluster, std::uint32_t entry) noexcept {
+    if (entry != 0) {
+        const bool enough = run_length_ >= kLeastRunClusters;
+        run_length_ = 0;
+        return enough;
+    }
+    if (run_length_ == 0) {
+        run_start_ = cluster;
+    }
+    ++run_length_;
+    if (run_length_ > best_length_) {
+        best_length_ = run_length_;
+        best_start_ = run_start_;
+    }
+    return run_length_ >= kMostRunClusters;
+}
+
+// A run of free clusters: the first at least kLeastRunClusters long, from `first_` to the last
+// cluster and then round from the first up to `first_`; or the longest seen. One sector of the
+// FAT a step.
+void LogPlanner::run_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept {
+    while (next_ >= end_) {
+        // This round's clusters are all looked at. A run that is free up to the last cluster
+        // will do; and after the second round, whatever was the longest.
+        if (round_ || run_length_ >= kLeastRunClusters) {
+            run_done();
+            return;
+        }
+        round_ = true;
+        next_ = 2U;
+        end_ = first_;
+        run_length_ = 0; // a run doesn't go on round from the last cluster to the first
+    }
+    const std::uint32_t fat_sector = next_ / kEntriesPerFatSector;
+    if (!dev.read(fs_.fat_lba + fat_sector, buffer.first(kSector))) {
+        state_ = State::Failed;
+        return;
+    }
+    ++fat_sectors_read_;
+    const std::uint32_t stop = std::min(end_, (fat_sector + 1U) * kEntriesPerFatSector);
+    for (; next_ < stop; ++next_) {
+        const std::uint32_t entry =
+            le32(buffer, static_cast<std::size_t>(next_ % kEntriesPerFatSector) * 4U) &
+            kClusterMask;
+        if (take(next_, entry) || fat_sectors_read_ >= kMostFatSectorsScanned) {
+            run_done();
+            return;
+        }
+    }
+}
+
+void LogPlanner::run_done() noexcept {
+    if (best_length_ == 0) {
+        state_ = State::Failed; // no cluster is free
+        return;
+    }
+    plan_.first_cluster = best_start_;
+    plan_.run_clusters = std::min(best_length_, kMostRunClusters);
+    state_ = State::Done;
+}
 
 std::optional<LogPlan> fat32_plan_log(SectorDevice& dev, const Fat32& fs,
                                       std::uint32_t from_cluster,
                                       std::span<std::uint8_t> buffer) noexcept {
-    std::optional<LogPlan> plan = find_log_entry(dev, fs, buffer);
-    if (!plan) {
+    LogPlanner planner;
+    planner.start(fs, from_cluster);
+    while (planner.step(dev, buffer) == LogPlanner::State::Working) {
+        // ended by the planner's own limits on what it reads
+    }
+    if (planner.state() != LogPlanner::State::Done) {
         return std::nullopt;
     }
-    const std::optional<Run> run = find_free_run(dev, fs, from_cluster, buffer);
-    if (!run) {
-        return std::nullopt;
-    }
-    plan->first_cluster = run->first;
-    plan->run_clusters = run->length;
-    return plan;
+    return planner.plan();
 }
 
 // ---- LogFileWriter --------------------------------------------------------------------------
@@ -392,10 +481,20 @@ std::optional<LogPlan> fat32_plan_log(SectorDevice& dev, const Fat32& fs,
 LogFileWriter::LogFileWriter(std::span<std::uint8_t> ring, std::span<std::uint8_t> meta) noexcept
     : ring_{ring.first(ring.size() - (ring.size() % kSector))}, meta_{meta.first(kSector)} {}
 
-bool LogFileWriter::prepare(SectorDevice& dev, const Fat32& fs, const LogPlan& plan) noexcept {
-    state_ = State::Off;
+void LogFileWriter::start_prepare(const Fat32& fs, const LogPlan& plan) noexcept {
     fs_ = fs;
     plan_ = plan;
+    has_fsinfo_ = false;
+    prepare_stage_ = 0;
+    state_ = plan.run_clusters == 0 ? State::Off : State::Preparing;
+}
+
+// The sectors a log changes, kept as they were: the folder's, the FAT's with the run's first
+// cluster and with its last, and FSInfo's if the volume has one.
+void LogFileWriter::prepare_step(SectorDevice& dev) noexcept {
+    if (state_ != State::Preparing) {
+        return;
+    }
     const auto read_into = [&](std::uint32_t lba, std::array<std::uint8_t, kSector>& copy) {
         if (!dev.read(lba, meta_)) {
             return false;
@@ -403,16 +502,39 @@ bool LogFileWriter::prepare(SectorDevice& dev, const Fat32& fs, const LogPlan& p
         std::ranges::copy(meta_, copy.begin());
         return true;
     };
-    const std::uint32_t run_last = plan.first_cluster + plan.run_clusters - 1U;
-    if (plan.run_clusters == 0 || !read_into(plan.dir_lba, dir_original_) ||
-        !read_into(fs.fat_lba + fat_sector_of(plan.first_cluster), fat_first_original_) ||
-        !read_into(fs.fat_lba + fat_sector_of(run_last), fat_last_original_)) {
-        return false;
+    const std::uint32_t run_last = plan_.first_cluster + plan_.run_clusters - 1U;
+    bool ok = true;
+    switch (prepare_stage_) {
+    case 0:
+        ok = read_into(plan_.dir_lba, dir_original_);
+        break;
+    case 1:
+        ok = read_into(fs_.fat_lba + fat_sector_of(plan_.first_cluster), fat_first_original_);
+        break;
+    case 2:
+        ok = read_into(fs_.fat_lba + fat_sector_of(run_last), fat_last_original_);
+        break;
+    default:
+        // The last, and the one a log can do without: an FSInfo that can't be read, or isn't
+        // one, is left alone.
+        has_fsinfo_ = fs_.fsinfo_lba != 0 && read_into(fs_.fsinfo_lba, fsinfo_original_) &&
+                      fsinfo_sector(fsinfo_original_);
+        state_ = State::Ready;
+        return;
     }
-    has_fsinfo_ = fs.fsinfo_lba != 0 && read_into(fs.fsinfo_lba, fsinfo_original_) &&
-                  fsinfo_sector(fsinfo_original_);
-    state_ = State::Ready;
-    return true;
+    if (!ok) {
+        state_ = State::Off;
+        return;
+    }
+    ++prepare_stage_;
+}
+
+bool LogFileWriter::prepare(SectorDevice& dev, const Fat32& fs, const LogPlan& plan) noexcept {
+    start_prepare(fs, plan);
+    while (state_ == State::Preparing) {
+        prepare_step(dev); // four steps at most
+    }
+    return state_ == State::Ready;
 }
 
 void LogFileWriter::begin(std::uint32_t now_ms) noexcept {
@@ -472,6 +594,12 @@ void LogFileWriter::end() noexcept {
         state_ = State::Ending;
     } else if (state_ == State::Ready) {
         state_ = State::Off; // never begun: nothing on the card to finish
+    }
+}
+
+void LogFileWriter::close() noexcept {
+    if (state_ == State::Done) {
+        state_ = State::Off;
     }
 }
 

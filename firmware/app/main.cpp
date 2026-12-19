@@ -16,8 +16,9 @@
 // still work and the motors are told to stop, rather than all of it stopping with the IMU.
 // Disarmed with the radio link lost, the motors beep now and then, to find the quad by
 // (fw/beacon.hpp). From arming to disarming each step is logged, in Betaflight's format, to a
-// file on the microSD card (fw/flight_log.hpp), written in the background by the loop. Each step
-// feeds the chip's watchdog, which restarts the chip if the steps stop for longer than kWatchdogMs.
+// file on the microSD card (fw/flight_log.hpp), written in the background by the loop; the next
+// log is got ready while disarmed, a sector of the card each time round. Each step feeds the
+// chip's watchdog, which restarts the chip if the steps stop for longer than kWatchdogMs.
 // While the settings page's motor test runs (disarmed only), its values go to the motors instead.
 // And the loop ends one way: on a board that has a loader, the settings link can ask for a restart
 // into it (LOADER, disarmed only), for the next program.
@@ -86,6 +87,19 @@ constexpr std::uint32_t kImuSilentTicks = 3;
 // millisecond. A save, a second or two, feeds it as it waits for the flash; the 100 ms before a
 // restart into the loader don't need to. Then a restart, and the motors' outputs stop.
 constexpr std::uint32_t kWatchdogMs = 250;
+// The most time one pass of the loop spends reading the card, for the settings page's requests
+// and for getting the next log ready: a read asked for later in the pass is refused. Reading
+// waits for the card, and what is on the card decides how many reads a request takes, so this,
+// not the card, is what keeps the steps coming. Nothing that waits for the card feeds the
+// watchdog: the last read of a pass can start this long into it and last as long as the card
+// driver allows, and the step that follows still feeds the watchdog in time.
+constexpr std::uint32_t kCardReadsMs = 75;
+static_assert(kCardReadsMs + hal::SdCard::kMostReadMs + 25U <= kWatchdogMs,
+              "a pass's card reads, with the last at its slowest, must leave the watchdog fed");
+// At start-up the first log is got ready before the IMU's samples start, since a sample that
+// comes while the card is being read counts as missed: for this long at most. A card that needs
+// longer (a long folder, a full FAT) is finished by the loop, like every later log.
+constexpr std::uint32_t kStartUpCardMs = 500;
 // The most bytes from the settings link taken in one pass of the loop, so that a computer
 // sending without pause can't hold the steps up.
 constexpr int kSettingsBytesPerPass = 64;
@@ -125,25 +139,24 @@ alignas(32) [[gnu::section(".dma_buffers")]] std::array<std::uint8_t, fw::kSecto
 
 hal::SdCard g_card;
 
-// The card, waiting for it: only while disarmed.
+// The card read, waiting for it: only while disarmed, and for no longer than was allowed.
 class CardSectors final : public fw::SectorDevice {
 public:
-    bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
-        hal::watchdog_feed();
-        return g_card.read(lba, out);
+    // From now, reads are answered for `ms`; after that they fail until this is called again.
+    void allow(std::uint32_t ms) noexcept {
+        from_ms_ = hal::millis();
+        allowed_ms_ = ms;
     }
-    bool write(std::uint32_t lba, std::span<const std::uint8_t> data) override {
-        if (!g_card.start_write(lba, data)) {
+    bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
+        if (hal::millis() - from_ms_ >= allowed_ms_) {
             return false;
         }
-        for (;;) {
-            hal::watchdog_feed();
-            const hal::SdCard::Write w = g_card.poll();
-            if (w != hal::SdCard::Write::Busy) {
-                return w == hal::SdCard::Write::Idle;
-            }
-        }
+        return g_card.read(lba, out);
     }
+
+private:
+    std::uint32_t from_ms_{};
+    std::uint32_t allowed_ms_{}; // none, until allow()
 };
 
 // The card written in the background: while flying.
@@ -168,6 +181,7 @@ public:
 CardSectors g_card_sectors;
 CardWrites g_card_writes;
 std::optional<fw::Fat32> g_volume;
+fw::LogPlanner g_log_planner;
 fw::LogFileWriter g_log_writer{g_log_ring, g_log_meta};
 fw::FlightLog g_flight_log{g_log_writer, fc::version(), board::kName};
 // Where the next log's run of free clusters is looked for from: after the last log.
@@ -243,17 +257,35 @@ void send_stop() {
     g_motors.write(g_motor_commands);
 }
 
-// Gets the next log ready: where it goes on the card, and the card's sectors it will change.
-// Waits for the card, so only while disarmed: at start-up, and once each log is done.
-void prepare_log() {
+// Begins getting the next log ready: at start-up, and once each log is done.
+void plan_next_log() {
     g_log_reader_number.reset(); // the folder is about to change
-    if (!g_volume) {
+    if (g_volume) {
+        g_log_planner.start(*g_volume, g_log_from_cluster);
+    }
+}
+
+// Whether the next log is still being got ready.
+bool readying_next_log() {
+    return g_log_planner.state() == fw::LogPlanner::State::Working ||
+           g_log_writer.state() == fw::LogFileWriter::State::Preparing;
+}
+
+// Moves that on by one sector of the card: first where the log goes (the planner reads the
+// folder and the FAT), then the sectors it will change (the writer keeps them as they were).
+// Each read waits for the card, a millisecond or two, so only while disarmed: one that arms
+// before the log is ready flies without one, and this goes on from where it was afterwards.
+// If the card can't be read or has no room, there is no log until the next start-up.
+void ready_next_log(bool disarmed) {
+    if (!disarmed) {
         return;
     }
-    const std::optional<fw::LogPlan> plan =
-        fw::fat32_plan_log(g_card_sectors, *g_volume, g_log_from_cluster, g_card_scratch);
-    if (plan) {
-        (void)g_log_writer.prepare(g_card_sectors, *g_volume, *plan);
+    if (g_log_planner.state() == fw::LogPlanner::State::Working) {
+        if (g_log_planner.step(g_card_sectors, g_card_scratch) == fw::LogPlanner::State::Done) {
+            g_log_writer.start_prepare(*g_volume, g_log_planner.plan());
+        }
+    } else if (g_log_writer.state() == fw::LogFileWriter::State::Preparing) {
+        g_log_writer.prepare_step(g_card_sectors);
     }
 }
 
@@ -344,25 +376,9 @@ public:
             return std::nullopt;
         }
         if (g_log_reader_number != number) {
-            // Found in the folder a page at a time, then read from where it was left.
-            std::optional<fw::LogFile> found;
-            std::array<fw::LogFile, 16> page{};
-            for (std::size_t skip = 0; !found; skip += page.size()) {
-                const auto total =
-                    fw::fat32_logs(g_card_sectors, *g_volume, page, g_card_scratch, skip);
-                if (!total) {
-                    return std::nullopt;
-                }
-                const std::size_t here = *total > skip ? std::min(*total - skip, page.size()) : 0;
-                for (std::size_t i = 0; i < here && !found; ++i) {
-                    if (page[i].number == number) {
-                        found = page[i];
-                    }
-                }
-                if (skip + page.size() >= *total) {
-                    break;
-                }
-            }
+            // Found in the folder, then read from where it was left.
+            const std::optional<fw::LogFile> found =
+                fw::fat32_find_log(g_card_sectors, *g_volume, number, g_card_scratch);
             if (!found) {
                 return std::nullopt;
             }
@@ -572,13 +588,19 @@ int main() {
     (void)g_receiver_uart.init(board::kReceiverUart);
     (void)g_battery.init();
 
-    // The microSD card, for the flight log: started, its volume found, and the first log readied.
-    // A fifth of a second or so, before the IMU's samples start, which would count as missed.
+    // The microSD card, for the flight log: started, its volume found (three sectors read at
+    // most), and the first log got ready, or as much of that as kStartUpCardMs allows.
     if (g_card.init(board::kSdCard)) {
+        g_card_sectors.allow(kCardReadsMs);
         g_volume = fw::fat32_mount(g_card_sectors, g_card_scratch);
         if (g_volume) {
             g_log_from_cluster = g_volume->next_free_hint;
-            prepare_log();
+            plan_next_log();
+            const std::uint32_t start_ms = hal::millis();
+            while (readying_next_log() && hal::millis() - start_ms < kStartUpCardMs) {
+                g_card_sectors.allow(kCardReadsMs);
+                ready_next_log(/*disarmed=*/true);
+            }
         }
     }
 
@@ -598,12 +620,15 @@ int main() {
         const std::uint32_t now = hal::millis();
         g_receiver.poll(now);
         g_log_writer.poll(g_card_writes, now);
-        // A log just finished: the next goes after it, readied now while disarmed.
-        if (g_log_writer.state() == fw::LogFileWriter::State::Done &&
-            g_controller.state().arm_state == fc::ArmState::Disarmed) {
+        g_card_sectors.allow(kCardReadsMs); // this pass's share of waiting for the card
+        // A log just finished: the next goes after it, and is got ready from here on.
+        const bool disarmed = g_controller.state().arm_state == fc::ArmState::Disarmed;
+        if (g_log_writer.state() == fw::LogFileWriter::State::Done && disarmed) {
             g_log_from_cluster = g_log_writer.plan().first_cluster + g_log_writer.clusters_used();
-            prepare_log();
+            g_log_writer.close();
+            plan_next_log();
         }
+        ready_next_log(disarmed);
         g_battery.poll(now);
         g_battery_gauge.update(g_battery.millivolts(), now);
         send_telemetry(now);

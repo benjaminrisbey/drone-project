@@ -14,6 +14,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "memory_card.hpp"
@@ -55,6 +56,32 @@ void take(MemoryCard& card, const Volume& v, std::uint32_t cluster) {
         Sector& s = card.sectors[v.fat_lba + (copy * v.fat_size) + (cluster / 128U)];
         put32(s, static_cast<std::size_t>(cluster % 128U) * 4U, 0x0FFFFFFFU);
     }
+}
+
+// Sets `cluster`'s entry in both copies of the FAT.
+void set_fat(MemoryCard& card, const Volume& v, std::uint32_t cluster, std::uint32_t entry) {
+    for (std::uint32_t copy = 0; copy < 2; ++copy) {
+        Sector& s = card.sectors[v.fat_lba + (copy * v.fat_size) + (cluster / 128U)];
+        put32(s, static_cast<std::size_t>(cluster % 128U) * 4U, entry);
+    }
+}
+
+// The sector of a cluster of the volume, whose clusters are a sector each.
+Sector& cluster_sector(MemoryCard& card, const Volume& v, std::uint32_t cluster) {
+    return card.sectors[v.data_lba + (cluster - 2U)];
+}
+
+// Writes entry `index` of a folder's sector: LOGnnnnn.BFL, where it starts and its size.
+void put_log_entry(Sector& s, std::size_t index, std::uint32_t number, std::uint32_t first_cluster,
+                   std::uint32_t size) {
+    const std::size_t at = index * 32U;
+    const std::string digits = std::to_string(100'000U + number).substr(1); // five, zero-filled
+    const std::string name = "LOG" + digits + "BFL";
+    std::ranges::copy(name, s.begin() + static_cast<std::ptrdiff_t>(at));
+    s[at + 11] = 0x20;
+    test::put16(s, at + 20, first_cluster >> 16U);
+    test::put16(s, at + 26, first_cluster & 0xFFFFU);
+    put32(s, at + 28, size);
 }
 
 std::vector<std::uint8_t> pattern(std::size_t n, std::uint32_t seed) {
@@ -336,4 +363,300 @@ TEST_CASE("FAT32: a log that is never begun leaves the card as it was") {
     w.end();
     CHECK(w.state() == fw::LogFileWriter::State::Off);
     CHECK(card.sectors == before);
+}
+
+// Sixteen logs fill the folder's first cluster; it goes on in cluster 3 with a seventeenth.
+Volume format_with_seventeen_logs(MemoryCard& card) {
+    const Volume v = format(card);
+    for (std::uint32_t n = 1; n <= 16; ++n) {
+        put_log_entry(cluster_sector(card, v, 2), n - 1, n, 100 + n, 1000 + n);
+    }
+    put_log_entry(cluster_sector(card, v, 3), 0, 17, 117, 1017);
+    set_fat(card, v, 2, 3);
+    set_fat(card, v, 3, 0x0FFFFFFFU);
+    return v;
+}
+
+TEST_CASE("FAT32: a log is found by its number in one pass, in a folder of more than one cluster") {
+    MemoryCard card;
+    (void)format_with_seventeen_logs(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    CHECK(fw::fat32_logs(card, *fs, {}, b.sector) == std::optional<std::size_t>{17});
+    card.reads = 0;
+    const auto found = fw::fat32_find_log(card, *fs, 17, b.sector);
+    REQUIRE(found);
+    CHECK(found->number == 17);
+    CHECK(found->first_cluster == 117);
+    CHECK(found->size == 1017);
+    CHECK(card.reads == 3); // the folder's two sectors, and the FAT's between them
+    CHECK_FALSE(fw::fat32_find_log(card, *fs, 18, b.sector).has_value());
+}
+
+TEST_CASE("FAT32: the next log's entry is found in a folder's second cluster") {
+    MemoryCard card;
+    const Volume v = format_with_seventeen_logs(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, 200, b.sector);
+    REQUIRE(plan);
+    CHECK(plan->number == 18);
+    CHECK(plan->dir_lba == v.data_lba + 1); // cluster 3's sector
+    CHECK(plan->dir_entry == 1);
+}
+
+TEST_CASE("FAT32: a folder whose clusters lead back into themselves is given up on") {
+    MemoryCard card;
+    const Volume v = format(card);
+    // A full sector of logs with no end, and a FAT that says the folder goes on in itself.
+    for (std::uint32_t n = 1; n <= 16; ++n) {
+        put_log_entry(cluster_sector(card, v, 2), n - 1, n, 100 + n, 1000);
+    }
+    set_fat(card, v, 2, 2);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    // Each of the folder's sectors, up to the longest a folder can be, and the FAT's after each.
+    const int most_reads = static_cast<int>(2U * fw::kMostFolderSectors);
+
+    card.reads = 0;
+    std::array<fw::LogFile, 4> logs{};
+    CHECK_FALSE(fw::fat32_logs(card, *fs, logs, b.sector).has_value());
+    CHECK(card.reads <= most_reads);
+
+    card.reads = 0;
+    CHECK_FALSE(fw::fat32_find_log(card, *fs, 99, b.sector).has_value());
+    CHECK(card.reads <= most_reads);
+
+    card.reads = 0;
+    CHECK_FALSE(fw::fat32_plan_log(card, *fs, 3, b.sector).has_value());
+    CHECK(card.reads <= most_reads);
+}
+
+TEST_CASE("FAT32: not a volume: sizes that can't be right") {
+    Buffers b;
+    SECTION("two FATs too big to count in 32 bits") {
+        MemoryCard card;
+        (void)format(card);
+        put32(card.sectors[0], 36, 0x8000'0000U); // twice this wraps to nothing
+        CHECK_FALSE(fw::fat32_mount(card, b.sector).has_value());
+    }
+    SECTION("more clusters than a FAT's entries can number") {
+        MemoryCard card;
+        (void)format(card);
+        const std::uint32_t fat_size = 0x20'0000U; // entries for 2^28 clusters
+        const std::uint32_t clusters = 0x0FFF'FFF8U;
+        put32(card.sectors[0], 36, fat_size);
+        put32(card.sectors[0], 32, 32U + (2U * fat_size) + clusters);
+        CHECK_FALSE(fw::fat32_mount(card, b.sector).has_value());
+    }
+    SECTION("a partition that ends past the last sector a card can have") {
+        MemoryCard card;
+        (void)format(card, 8192);
+        put32(card.sectors[8192], 32, 0xFFFF'F000U);
+        CHECK_FALSE(fw::fat32_mount(card, b.sector).has_value());
+    }
+}
+
+TEST_CASE("FAT32: a file that can't be right for the volume is an error, not a longer read") {
+    MemoryCard card;
+    const Volume v = format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    std::array<std::uint8_t, 120> out{};
+    fw::FileReader r;
+
+    SECTION("a size of more clusters than the volume has") {
+        r.open(*fs, {.number = 1, .first_cluster = 3, .size = 0xFFFF'FFFFU});
+        card.reads = 0;
+        CHECK_FALSE(r.read(card, v.clusters * 512U, out, b.sector, b.fat).has_value());
+        CHECK(card.reads == 0);
+    }
+    SECTION("a first cluster that isn't one of the volume's") {
+        const std::uint32_t first = GENERATE(0U, 1U, 70'002U, 0x0FFF'FFFFU);
+        CAPTURE(first);
+        r.open(*fs, {.number = 1, .first_cluster = first, .size = 2000});
+        card.reads = 0;
+        CHECK_FALSE(r.read(card, 0, out, b.sector, b.fat).has_value());
+        CHECK_FALSE(r.read(card, 600, out, b.sector, b.fat).has_value()); // in its second cluster
+        CHECK(card.reads == 0);
+    }
+    SECTION("a chain that leads back into itself is followed no further than the size says") {
+        set_fat(card, v, 3, 4);
+        set_fat(card, v, 4, 3);
+        r.open(*fs, {.number = 1, .first_cluster = 3, .size = 100U * 512U});
+        card.reads = 0;
+        CHECK(r.read(card, 99U * 512U, out, b.sector, b.fat) == std::optional<std::size_t>{120});
+        CHECK(card.reads == 2); // the one FAT sector both clusters are in, and the data's
+    }
+}
+
+TEST_CASE("FAT32: when the card stops answering, a read fails and the next goes on from there") {
+    MemoryCard card;
+    const Volume v = format(card);
+    // A file of clusters far apart, so that each step along its chain reads another FAT sector.
+    const std::array<std::uint32_t, 4> chain{3, 1000, 2000, 3000};
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        set_fat(card, v, chain[i], i + 1 < chain.size() ? chain[i + 1] : 0x0FFFFFFFU);
+    }
+    cluster_sector(card, v, 3000)[0] = 0xAB;
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    fw::FileReader r;
+    r.open(*fs, {.number = 1, .first_cluster = 3, .size = 4U * 512U});
+    std::array<std::uint8_t, 1> out{};
+
+    card.reads_left = 2; // enough for two steps of the chain, not for the third
+    CHECK_FALSE(r.read(card, 3U * 512U, out, b.sector, b.fat).has_value());
+    card.reads_left = 2; // the third step, and the data: the first two aren't read again
+    CHECK(r.read(card, 3U * 512U, out, b.sector, b.fat) == std::optional<std::size_t>{1});
+    CHECK(out[0] == 0xAB);
+}
+
+bool same_plan(const fw::LogPlan& a, const fw::LogPlan& b) {
+    return a.number == b.number && a.dir_lba == b.dir_lba && a.dir_entry == b.dir_entry &&
+           a.first_cluster == b.first_cluster && a.run_clusters == b.run_clusters;
+}
+
+// Steps a planner until it stops working, scribbling on its buffer between steps as something
+// else using the buffer would. Returns the most sectors any one step read.
+int step_to_the_end(fw::LogPlanner& planner, MemoryCard& card, Buffers& b) {
+    int most = 0;
+    for (int steps = 0; steps < 10'000 && planner.state() == fw::LogPlanner::State::Working;
+         ++steps) {
+        card.reads = 0;
+        (void)planner.step(card, b.sector);
+        most = std::max(most, card.reads);
+        b.sector.fill(0xEE);
+    }
+    return most;
+}
+
+// A card with log 41 in its folder, clusters 3 to 9 and 100 taken, and so the next log's plan:
+// number 42, from cluster 101.
+struct Taken {
+    MemoryCard card;
+    Buffers b;
+    fw::Fat32 fs{};
+
+    Taken() {
+        const Volume v = format(card);
+        put_log_entry(cluster_sector(card, v, 2), 0, 41, 3, 512);
+        for (std::uint32_t c = 3; c <= 9; ++c) {
+            take(card, v, c);
+        }
+        take(card, v, 100);
+        fs = fw::fat32_mount(card, b.sector).value();
+    }
+};
+
+TEST_CASE("FAT32: a log planned a sector at a time is the same plan, one read a step") {
+    Taken t;
+    const auto whole = fw::fat32_plan_log(t.card, t.fs, 3, t.b.sector);
+    REQUIRE(whole);
+    CHECK(whole->number == 42);
+    CHECK(whole->first_cluster == 101);
+
+    fw::LogPlanner planner;
+    planner.start(t.fs, 3);
+    CHECK(step_to_the_end(planner, t.card, t.b) == 1);
+    REQUIRE(planner.state() == fw::LogPlanner::State::Done);
+    CHECK(same_plan(planner.plan(), *whole));
+}
+
+TEST_CASE("FAT32: a planner reads nothing before it is started, or once it is done") {
+    Taken t;
+    fw::LogPlanner planner;
+    CHECK(planner.step(t.card, t.b.sector) == fw::LogPlanner::State::Idle);
+    planner.start(t.fs, 3);
+    (void)step_to_the_end(planner, t.card, t.b);
+    t.card.reads = 0;
+    CHECK(planner.step(t.card, t.b.sector) == fw::LogPlanner::State::Done);
+    CHECK(t.card.reads == 0);
+}
+
+TEST_CASE("FAT32: planning fails, and stays failed, when the card stops answering") {
+    const int answered = GENERATE(0, 1, 5);
+    CAPTURE(answered);
+    MemoryCard card;
+    (void)format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    fw::LogPlanner planner;
+    planner.start(*fs, fs->next_free_hint);
+    card.reads_left = answered;
+    for (int i = 0; i < 100 && planner.state() == fw::LogPlanner::State::Working; ++i) {
+        (void)planner.step(card, b.sector);
+    }
+    CHECK(planner.state() == fw::LogPlanner::State::Failed);
+    card.reads_left = -1;
+    CHECK(planner.step(card, b.sector) == fw::LogPlanner::State::Failed);
+}
+
+// A formatted card, its volume and its first log's plan.
+struct Planned {
+    MemoryCard card;
+    Buffers b;
+    fw::Fat32 fs{};
+    fw::LogPlan plan{};
+
+    Planned() {
+        (void)format(card);
+        fs = fw::fat32_mount(card, b.sector).value();
+        plan = fw::fat32_plan_log(card, fs, fs.next_free_hint, b.sector).value();
+    }
+};
+
+TEST_CASE("FAT32: a log is got ready a sector at a time: four sectors, one a step") {
+    Planned p;
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    w.start_prepare(p.fs, p.plan);
+    for (int step = 0; step < 4; ++step) {
+        CHECK(w.state() == fw::LogFileWriter::State::Preparing);
+        p.card.reads = 0;
+        w.prepare_step(p.card);
+        CHECK(p.card.reads == 1);
+    }
+    CHECK(w.state() == fw::LogFileWriter::State::Ready);
+    p.card.reads = 0;
+    w.prepare_step(p.card); // ready: nothing more to read
+    CHECK(p.card.reads == 0);
+}
+
+TEST_CASE("FAT32: a log isn't got ready if the card stops answering, or its plan has no clusters") {
+    Planned p;
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    w.start_prepare(p.fs, p.plan);
+    p.card.reads_left = 1;
+    w.prepare_step(p.card);
+    CHECK(w.state() == fw::LogFileWriter::State::Preparing);
+    w.prepare_step(p.card);
+    CHECK(w.state() == fw::LogFileWriter::State::Off);
+
+    p.card.reads_left = -1;
+    fw::LogPlan none = p.plan;
+    none.run_clusters = 0;
+    w.start_prepare(p.fs, none);
+    CHECK(w.state() == fw::LogFileWriter::State::Off);
+    CHECK_FALSE(w.prepare(p.card, p.fs, none));
+}
+
+TEST_CASE("FAT32: closing a finished log makes room for the next, and only a finished one") {
+    Planned p;
+    fw::LogFileWriter ready{p.b.ring, p.b.meta};
+    REQUIRE(ready.prepare(p.card, p.fs, p.plan));
+    ready.close();
+    CHECK(ready.state() == fw::LogFileWriter::State::Ready);
+
+    SlowCard slow{p.card, 1};
+    auto w = write_log(p.card, slow, p.fs, p.plan, p.b, pattern(3000, 9));
+    REQUIRE(w.state() == fw::LogFileWriter::State::Done);
+    w.close();
+    CHECK(w.state() == fw::LogFileWriter::State::Off);
+    CHECK(w.clusters_used() == 6); // still known, for where the next log goes
 }
