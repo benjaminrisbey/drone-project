@@ -4,7 +4,8 @@
 //   - the gyro is calibrated at start-up, and again whenever the quad sits still and disarmed
 //     (attitude.hpp), then low-pass filtered (filter.hpp);
 //   - arming decides whether the motors may run, failsafe what to fly without the radio
-//     (arming.hpp);
+//     (arming.hpp), and runaway takeoff prevention disarms a quad that races off as it takes
+//     off (runaway.hpp);
 //   - armed, the motors only turn at the idle until the throttle is first raised past
 //     ArmingConfig::throttle_low. A quad standing on the ground can't answer a correction, so
 //     correcting there only winds the motors up; and on the bench with no propellers the yaw
@@ -24,6 +25,7 @@
 #include "fc/pid.hpp"
 #include "fc/quaternion.hpp"
 #include "fc/rate_controller.hpp"
+#include "fc/runaway.hpp"
 #include "fc/types.hpp"
 
 #include <array>
@@ -39,10 +41,17 @@ struct Config {
     AttitudeConfig attitude{};   // the estimator
     CalibrationConfig calibration{};
     ArmingConfig arming{};
+    RunawayConfig runaway{};
     // While armed, no motor's command goes below this, so every motor keeps turning, even with
     // the throttle down, and none ever has to start again from standstill in flight. 0.055 is
-    // Betaflight's default idle, 5.5 %, and comes out as the same DShot value, 158.
+    // Betaflight's default idle, 5.5 %, and comes out as the same DShot value, 158. At 0 an armed
+    // motor still gets the least command above 0, DShot's lowest throttle, and never 0, which
+    // an ESC takes as "stop".
     float motor_idle{0.055F};
+    // A reading with a NaN or an infinity in it is a sensor fault. For this long the controller
+    // flies on the last good reading instead, as Betaflight flies on its last; a fault that lasts
+    // longer stops the motors.
+    float sensor_hold_s{0.02F};
 };
 
 // What the last step saw and decided.
@@ -55,9 +64,11 @@ struct State {
     bool calibrated{};                    // the gyro's start-up calibration is done
     bool imu_fault{};                     // the last sample had a NaN or an infinity in it
     Vec3 gyro_bias_dps{};                 // measured by the calibration
+    Vec3 gyro_raw_dps{};                  // calibrated, before the filter
     Vec3 gyro_dps{};                      // calibrated and filtered: what the rate loop measures
+    Vec3 accel_g{};                       // the accelerometer, as the sample gave it
     Quat attitude{};                      // the estimate
-    AttitudeCommand command{};            // from the sticks (in failsafe: level, last throttle)
+    AttitudeCommand command{};            // from the sticks (in failsafe: level, throttle down)
     Vec3 rate_setpoint_dps{};
     std::array<PidTerms, 3> pid{}; // roll, pitch, yaw
     MotorOutputs motors{};
@@ -69,12 +80,13 @@ public:
     explicit FlightController(const Config& cfg) noexcept;
 
     // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1: all 0
-    // while disarmed, and none below Config::motor_idle while armed (all at it until the throttle
-    // is first raised, State::throttle_raised). A sample with a NaN or an infinity in it is a
-    // sensor fault, and a sensor fault is answered with motors off: it is skipped, so it can't
-    // poison the calibration, the filter or the estimate, and the motors get 0 for the step (so a
-    // sensor that keeps failing keeps them stopped). The radio side still runs, so the ARM switch
-    // and the failsafe timer work as usual.
+    // while disarmed, and none below Config::motor_idle, nor 0, while armed (all at it until the
+    // throttle is first raised, State::throttle_raised). A sample with a NaN or an infinity in it
+    // is a sensor fault. It never reaches the calibration, the filter or the estimate: for
+    // Config::sensor_hold_s the step flies on the last good sample instead, and after that the
+    // motors get 0, and the rate loop is reset, until a good sample comes (so a sensor that keeps
+    // failing keeps them stopped). The radio side still runs, so the ARM switch and the failsafe
+    // timer work as usual, and it won't arm during a fault.
     MotorOutputs update(const ImuSample& imu, const RcInput& rc, float dt) noexcept;
 
     [[nodiscard]] const State& state() const noexcept;
@@ -84,12 +96,12 @@ public:
 
     // Takes the rate loop's and the angle loop's settings, the gyro cut-off and the motor idle
     // from `cfg`, in flight, for tuning: the controllers keep their state. The rest of `cfg` is
-    // ignored; the step, the calibration, the estimator and arming are set once, by the
-    // constructor.
+    // ignored; the step, the calibration, the estimator, arming and runaway takeoff prevention
+    // are set once, by the constructor.
     void set_config(const Config& cfg) noexcept;
 
 private:
-    Vec3 update_gyro(const ImuSample& imu) noexcept;
+    Vec3 update_gyro(const ImuSample& imu, bool fresh) noexcept;
     void update_arming(const RcInput& rc, float dt) noexcept;
     void update_estimate(Vec3 gyro_dps, Vec3 accel_g, float dt) noexcept;
     void update_loops(const RcInput& rc, float dt) noexcept;
@@ -102,7 +114,11 @@ private:
     Pt1Filter3 gyro_filter_;
     RateController rates_;
     Arming arming_;
-    float last_good_throttle_{}; // while the link was last up: failsafe flies on it
+    RunawayGuard runaway_;
+    bool past_takeoff_throttle_{}; // to angle.takeoff_throttle, since it last armed
+    ImuSample last_good_{};        // the last sample with no NaN or infinity in it
+    bool has_good_{};              // there has been one
+    float fault_s_{};              // seconds of bad samples in a row
 };
 
 } // namespace fc

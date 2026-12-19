@@ -6,7 +6,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <utility>
 
 TEST_CASE("The battery reads 0 until its first reading") {
     const fw::BatteryMeter meter{11.0F};
@@ -105,4 +107,105 @@ TEST_CASE("A supply measurement far from 3.3 V is dropped") {
     fw::SupplyMeter high;
     high.add(fw::SupplyMeter::kMost);
     CHECK(high.volts().has_value());
+}
+
+// ---------------------------------------------------------------------------
+// BatteryGauge: Betaflight's cell count and percentage, for the radio
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Feeds `mv` every 10 ms, as the battery is read, from `from_ms` up to `to_ms`.
+void hold(fw::BatteryGauge& gauge, std::uint16_t mv, std::uint32_t from_ms, std::uint32_t to_ms) {
+    for (std::uint32_t t = from_ms; t < to_ms; t += 10) {
+        gauge.update(mv, t);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Battery gauge: nothing until the first reading, which is taken whole") {
+    fw::BatteryGauge gauge;
+    CHECK(gauge.millivolts() == 0);
+    gauge.update(0, 0); // a board that hasn't measured yet
+    CHECK(gauge.millivolts() == 0);
+    gauge.update(25000, 10);
+    CHECK(gauge.millivolts() == 25000);
+}
+
+TEST_CASE("Battery gauge: a 6S pack is counted once its voltage has held for a second") {
+    fw::BatteryGauge gauge;
+    hold(gauge, 25000, 0, 900);
+    CHECK(gauge.cells() == 0);
+    CHECK(gauge.percent() == 0);
+    hold(gauge, 25000, 900, 1100);
+    CHECK(gauge.cells() == 6);
+    // Between 6 x 3.3 = 19.8 V and 6 x 4.3 = 25.8 V: 5.2 of 6 V, 86.7 %.
+    CHECK(gauge.percent() == 86);
+}
+
+TEST_CASE("Battery gauge: cells are counted as Betaflight counts them, the voltage over 4.3 V "
+          "plus one") {
+    for (const auto& [mv, cells] : {std::pair{4200, 1},
+                                    {8400, 2},
+                                    {12600, 3},
+                                    {16800, 4},
+                                    {21000, 5},
+                                    {25200, 6},
+                                    {16000, 4},
+                                    {22200, 6}}) {
+        CAPTURE(mv);
+        fw::BatteryGauge gauge;
+        hold(gauge, static_cast<std::uint16_t>(mv), 0, 1500);
+        CHECK(gauge.cells() == cells);
+    }
+}
+
+TEST_CASE("Battery gauge: USB alone, a volt or two at the pin, is no pack") {
+    fw::BatteryGauge gauge;
+    hold(gauge, 2500, 0, 5000);
+    CHECK(gauge.cells() == 0);
+    CHECK(gauge.percent() == 0);
+    CHECK(gauge.millivolts() == 2500);
+}
+
+TEST_CASE("Battery gauge: a pack plugged in after USB is counted once the voltage settles") {
+    // The smoothed voltage climbs from 2.5 V for about two seconds: no count from part of the way.
+    fw::BatteryGauge gauge;
+    hold(gauge, 2500, 0, 3000);
+    hold(gauge, 25000, 3000, 4500);
+    CHECK(gauge.cells() == 0);
+    hold(gauge, 25000, 4500, 8000);
+    CHECK(gauge.cells() == 6);
+}
+
+TEST_CASE("Battery gauge: unplugged, it is no pack once the reading has settled again") {
+    fw::BatteryGauge gauge;
+    hold(gauge, 25000, 0, 2000);
+    REQUIRE(gauge.cells() == 6);
+    hold(gauge, 2500, 2000, 3000);
+    CHECK(gauge.cells() == 6); // still falling
+    hold(gauge, 2500, 3000, 10000);
+    CHECK(gauge.cells() == 0);
+}
+
+TEST_CASE("Battery gauge: a short sag moves the smoothed voltage only part of the way") {
+    // 0.1 s at 3 V lower moves a 1/3 Hz low-pass by 1 - e^(-0.1 / 0.477) of it: about 0.57 V.
+    fw::BatteryGauge gauge;
+    hold(gauge, 25000, 0, 2000);
+    hold(gauge, 22000, 2000, 2100);
+    CHECK(gauge.millivolts() > 24350);
+    CHECK(gauge.millivolts() < 24550);
+    CHECK(gauge.cells() == 6);
+}
+
+TEST_CASE("Battery gauge: the percentage stays within 0 to 100") {
+    fw::BatteryGauge gauge;
+    hold(gauge, 25200, 0, 2000);
+    REQUIRE(gauge.cells() == 6);
+    hold(gauge, 26500, 2000, 8000); // above 4.3 V a cell
+    CHECK(gauge.percent() == 100);
+    hold(gauge, 19000, 8000, 14000); // below 3.3
+    CHECK(gauge.percent() == 0);
+    CHECK(gauge.cells() == 6);
 }

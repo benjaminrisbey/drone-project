@@ -58,7 +58,9 @@ scripts/bench/settings_link.py /dev/ttyACM0 live
 ```
 
 `list` prints every setting, and `watch 10` asks for live data for ten seconds and reports the
-slowest step and how well the board's clock keeps time. Run it with no arguments for the rest.
+slowest step and how well the board's clock keeps time. `logs` lists the flight logs on the
+microSD card, and `log 3 LOG3.BFL` copies one off for Blackbox Explorer
+([the flight log](index.md#the-flight-log)). Run it with no arguments for the rest.
 The port is the Lucid's USB socket. With an ST-Link plugged in first, it's the next one the
 computer hands out, `/dev/ttyACM1`.
 
@@ -102,6 +104,9 @@ for the debugger:
 | `g_missed_steps` | Samples that arrived while the one before was still waiting for its step |
 | `g_imu_ok` | Whether the IMU answered at start-up and was set up |
 | `g_imu_who_am_i` | What the IMU's identity register read: `0xFF` or `0x00` means nothing answered |
+| `g_imu_silent_steps` | Steps the millisecond tick started because the IMU had stopped sending samples: 0 unless it has |
+
+The chip's watchdog stands still while the debugger has the program stopped.
 
 ### When it crashes
 

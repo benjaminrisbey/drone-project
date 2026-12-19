@@ -55,6 +55,7 @@
 #include "hal/fault.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
+#include "hal/sd_card.hpp"
 #include "hal/spi.hpp"
 #include "hal/system.hpp"
 #include "hal/time.hpp"
@@ -781,12 +782,17 @@ bool check_motors_stop_now() {
     return held_low == 0xFU && before == 0xFU && after == 0 && timers_stopped;
 }
 
+// What check_frames_on_pins() sends.
+enum class Frames : std::uint8_t {
+    Throttles,  // four throttles, from write()
+    OneCommand, // what a change of a motor's direction sends: "turn the reversed way" for motor 2
+                // alone, from write_command(), and "stop" for the other three
+    Beacon,     // the lost-model finder's beep to all four, from write_command_to_all()
+};
+
 // One DShot600 frame for each motor, slowed 10 000 times, read back from the pins themselves:
 // the right frame on the right pin, most significant bit first, 16 pulses and then low.
-// Either four throttles from write(), or (`command`) what a change of a motor's direction
-// sends: "turn the reversed way" for motor 2 alone from write_command(), and "stop" for the
-// other three.
-bool check_frames_on_pins(bool command) {
+bool check_frames_on_pins(Frames what) {
     if (battery_forbids()) {
         return false;
     }
@@ -806,14 +812,21 @@ bool check_frames_on_pins(bool command) {
     constexpr std::size_t kCommandMotor = 1;
     std::array<std::uint16_t, 4> expected_frames{};
     bool sent = true;
-    if (command) {
-        expected_frames[kCommandMotor] = proto::dshot_frame(proto::kDshotSpinReversed, true);
-        sent = motors.write_command(kCommandMotor, proto::kDshotSpinReversed);
-    } else {
+    switch (what) {
+    case Frames::Throttles:
         for (std::size_t i = 0; i < expected_frames.size(); ++i) {
             expected_frames[i] = proto::dshot_frame(proto::dshot_throttle(kCommands[i]));
         }
         motors.write(kCommands);
+        break;
+    case Frames::OneCommand:
+        expected_frames[kCommandMotor] = proto::dshot_frame(proto::kDshotSpinReversed, true);
+        sent = motors.write_command(kCommandMotor, proto::kDshotSpinReversed);
+        break;
+    case Frames::Beacon:
+        expected_frames.fill(proto::dshot_frame(proto::kDshotBeacon1, true));
+        sent = motors.write_command_to_all(proto::kDshotBeacon1);
+        break;
     }
 
     struct Trace {
@@ -874,11 +887,15 @@ bool check_frames_on_pins(bool command) {
 }
 
 bool check_dshot_pins() {
-    return check_frames_on_pins(false);
+    return check_frames_on_pins(Frames::Throttles);
 }
 
 bool check_dshot_command() {
-    return check_frames_on_pins(true);
+    return check_frames_on_pins(Frames::OneCommand);
+}
+
+bool check_dshot_beacon() {
+    return check_frames_on_pins(Frames::Beacon);
 }
 
 // Frames at real speed with random throttle on every motor, kept inside the chip. After each
@@ -1064,6 +1081,97 @@ std::uint32_t settings_off_default(const fc::Config& cfg) {
 bool flash_locked() {
     return (FLASH->CR1 & FLASH_CR_LOCK) != 0 && (FLASH->CR2 & FLASH_CR_LOCK) != 0 &&
            (FLASH->OPTCR & FLASH_OPTCR_OPTLOCK) != 0;
+}
+
+// ---- The microSD card -------------------------------------------------------------------------
+
+// What the card's controller's DMA reads into: in AXI SRAM, where it reaches.
+constexpr std::size_t kSdTestBlocks = 64;
+alignas(32) [[gnu::section(
+    ".dma_buffers")]] std::array<std::uint8_t, kSdTestBlocks * hal::kSdBlock> g_sd_buffer;
+
+std::uint32_t little_endian(std::span<const std::uint8_t> bytes, std::size_t at, std::size_t size) {
+    std::uint32_t value = 0;
+    for (std::size_t i = size; i > 0; --i) {
+        value = (value << 8U) | bytes[at + i - 1];
+    }
+    return value;
+}
+
+// A FAT32 volume's first sector: a jump, then 512-byte sectors and "FAT32   " where FAT32 puts
+// its file system's name.
+bool fat32_boot_sector(std::span<const std::uint8_t> s) {
+    return (s[0] == 0xEB || s[0] == 0xE9) && little_endian(s, 11, 2) == 512 &&
+           std::string_view{reinterpret_cast<const char*>(&s[82]), 8} == "FAT32   ";
+}
+
+// The card, read only: it starts, says what it is, and its first sectors are read, and the
+// volume on it described. Nothing is written.
+bool check_sd_card() {
+    hal::SdCard card;
+    const std::uint32_t start = hal::millis();
+    if (!card.init(board::kSdCard)) {
+        put("no card answered as an SD card should (is one in the slot?)");
+        return false;
+    }
+    const std::array<std::uint32_t, 4> cid = card.cid();
+    put("started in ");
+    put_u32(hal::millis() - start);
+    put(" ms: maker 0x");
+    put_hex(cid[0] >> 24U, 2);
+    put(", \"");
+    // The product's name, five characters in CID bits 103:64.
+    const std::array<char, 5> name{
+        static_cast<char>(cid[0] & 0xFFU), static_cast<char>(cid[1] >> 24U),
+        static_cast<char>((cid[1] >> 16U) & 0xFFU), static_cast<char>((cid[1] >> 8U) & 0xFFU),
+        static_cast<char>(cid[1] & 0xFFU)};
+    put({name.data(), name.size()});
+    put("\", ");
+    put_u32(static_cast<std::uint32_t>((static_cast<std::uint64_t>(card.blocks()) * 512U) >> 20U));
+    put(" MiB");
+
+    const std::span<std::uint8_t> one = std::span{g_sd_buffer}.first(hal::kSdBlock);
+    const std::uint32_t read_start = hal::micros();
+    if (!card.read(0, std::span{g_sd_buffer})) {
+        put("; reading its first 64 blocks failed");
+        return false;
+    }
+    const std::uint32_t read_us = hal::micros() - read_start;
+    put("; 32 KiB read in ");
+    put_u32(read_us);
+    put(" us");
+    if (one[510] != 0x55 || one[511] != 0xAA) {
+        put("; its first block isn't a partition table or a boot sector");
+        return false;
+    }
+    std::uint32_t volume = 0;
+    if (!fat32_boot_sector(one)) {
+        // A partition table: the first entry's type, at 450, and where it starts, at 454.
+        const std::uint8_t type = one[450];
+        volume = little_endian(one, 454, 4);
+        put("; partition 1: type 0x");
+        put_hex(type, 2);
+        put(" from block ");
+        put_u32(volume);
+        if (!card.read(volume, one)) {
+            put(", which wouldn't read");
+            return false;
+        }
+    }
+    if (fat32_boot_sector(one)) {
+        const std::uint32_t cluster = little_endian(one, 13, 1) * 512U;
+        const std::uint32_t sectors = little_endian(one, 32, 4);
+        put("; FAT32: clusters of ");
+        put_u32(cluster / 1024U);
+        put(" KiB, ");
+        put_u32(sectors / 2048U);
+        put(" MiB");
+    } else if (std::string_view{reinterpret_cast<const char*>(&one[3]), 8} == "EXFAT   ") {
+        put("; exFAT, which the flight log can't use: it needs FAT32");
+    } else {
+        put("; not FAT32");
+    }
+    return true;
 }
 
 // The sector, read only: nothing is erased or written here.
@@ -1685,10 +1793,12 @@ constexpr std::array kChecks{
     Check{.name = "motors stop now", .run = check_motors_stop_now},
     Check{.name = "DShot on the pins", .run = check_dshot_pins},
     Check{.name = "DShot command on the pins", .run = check_dshot_command},
+    Check{.name = "DShot beacon on the pins", .run = check_dshot_beacon},
     Check{.name = "DShot600", .run = check_dshot600},
     Check{.name = "DShot600, paced", .run = check_dshot600_paced},
     Check{.name = "DShot300", .run = check_dshot300},
     Check{.name = "PWM", .run = check_pwm},
+    Check{.name = "SD card", .run = check_sd_card},
     Check{.name = "settings flash", .run = check_settings_flash},
     Check{.name = "USB", .run = check_usb},
 };

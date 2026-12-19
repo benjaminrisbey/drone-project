@@ -1,11 +1,14 @@
 #include "devices/crsf_receiver.hpp"
 
+#include "hal/time.hpp"
+
 namespace devices {
 
 void CrsfReceiver::poll(std::uint32_t now_ms) noexcept {
     std::uint8_t byte = 0;
     while (uart_.read(byte)) {
-        if (!parser_.push(byte)) {
+        // Timed as it is collected: the parser drops a frame whose bytes pause (proto/crsf.hpp).
+        if (!parser_.push(byte, hal::micros())) {
             continue;
         }
         const proto::CrsfFrame& frame = parser_.frame();

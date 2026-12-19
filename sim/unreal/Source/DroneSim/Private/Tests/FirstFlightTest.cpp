@@ -104,7 +104,7 @@ public:
                         (2.0F * Sticks->Throttle) - 1.0F,
                         Sticks->Yaw,
                         Sticks->bArm ? 1.0F : -1.0F,
-                        Sticks->bAcro ? -1.0F : 0.0F};
+                        Sticks->bAcro ? 0.0F : -1.0F}; // MODE: middle acro, down angle mode
         return Reading;
     }
 

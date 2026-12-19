@@ -249,6 +249,7 @@ export class PretendFlightController implements Transport {
       unsaved: this.settings.some(
         (setting, index) => setting.value !== this.stored[index],
       ),
+      logging: false,
       attitudeDeg: {
         roll: 2 * Math.sin(seconds),
         pitch: 1.5 * Math.cos(seconds / 1.3),
@@ -309,8 +310,16 @@ function pretendSettings(): Setting[] {
   }
   add('rates.i_throttle_min', '', 0, 0.5, 0.05)
   add('angle.max_tilt_deg', 'deg', 10, 80, 55)
-  add('angle.kp', '', 0, 20, 6)
+  add('angle.kp', '', 1, 20, 6)
   add('angle.max_rate_dps', 'deg/s', 50, 1000, 300)
   add('motor_idle', '', 0, 0.2, 0.055)
+  add('angle.trim_roll_deg', 'deg', -10, 10, 0)
+  add('angle.trim_pitch_deg', 'deg', -10, 10, 0)
+  for (const axis of ['roll', 'pitch', 'yaw']) {
+    add(`rates.center_dps.${axis}`, 'deg/s', 10, 2000, 70)
+  }
+  for (const axis of ['roll', 'pitch', 'yaw']) {
+    add(`rates.expo.${axis}`, '', 0, 1, 0)
+  }
   return settings
 }

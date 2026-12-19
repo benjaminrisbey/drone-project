@@ -30,7 +30,7 @@ flowchart TD
 
 | Stage | What it does | Header |
 |---|---|---|
-| Stick shaping | Before the step, the caller limits roll, pitch and yaw, takes out a small dead zone at the centre and softens the middle (expo) | `rc.hpp` |
+| Stick shaping | Before the step, the caller holds roll, pitch and yaw within -1 to +1. In the step, the rates curve (Betaflight's "Actual" rates) makes the centre of the stick gentle | `rc.hpp` |
 | Gyro calibration | Averages the gyro over a second of sitting still at start-up, and takes that bias off every reading. Still means no knock, and the second's two halves agreeing. While the quad is disarmed, each later still second replaces the bias | `attitude.hpp` |
 | Gyro filter | A 60 Hz low-pass filter that takes motor vibration out of the gyro | `filter.hpp` |
 | Attitude estimate | Works out which way is up by blending the gyro (quick, but drifts) with the accelerometer (noisy, but knows where down is) | `attitude.hpp` |
@@ -48,9 +48,10 @@ knows the state:
   but the loops and the mixer are skipped and all four motors get 0.
 - **Armed, before the throttle is first raised:** the rate loop is skipped and all four motors
   get the idle ([Armed, on the ground](4-arming-and-failsafe.md#armed-on-the-ground)).
-- **Failsafe:** the sticks are swapped for "level, on the last throttle" in angle mode before
-  the angle loop sees them.
-- **A bad sensor reading:** the rest of the step is skipped
+- **Failsafe:** the sticks are swapped for "level, throttle down" in angle mode before the
+  angle loop sees them.
+- **A bad sensor reading:** the last good reading stands in for it for up to 20 ms; after that
+  the rest of the step is skipped
   ([A bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading)).
 
 The estimate starts once the calibration is done, from the tilt the accelerometer reads then,
@@ -58,7 +59,8 @@ so it is right from the start even on a slope.
 
 ## The two modes
 
-The MODE switch picks one.
+The MODE switch picks one: down is angle, the middle and up are acro, as Betaflight is set up on
+our quad (`fc::mode_from_switch()`).
 
 - **Acro:** the sticks set how fast the quad rotates, up to 670° a second. Centre them and it
   stops turning, but stays tilted.

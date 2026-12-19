@@ -51,7 +51,7 @@ battery ([step 7](#step-7-the-battery)).
 | Battery current | PC1 | 25 mV per amp. Input 11 of ADC3. The firmware doesn't read it yet |
 | USB | PA11, PA12 | |
 | Other chip-selects | PB12 (OSD), PD4, PE2 | Held high by their pull-ups, not driven: see below |
-| microSD | PC8 to PC12, PD2 | For flight logs, later |
+| microSD | PC8 to PC12, PD2 | SDMMC1, four data lines: [the flight log](index.md#the-flight-log) |
 
 Betaflight and ArduPilot each have two more targets with "Lucid H7" in the name, `V3` and `OEM`.
 They are for newer boards, not ours: the motors are on other pins, and in place of the OSD chip
@@ -204,7 +204,7 @@ on. But the chip's ROM holds a program that does speak USB,
 the loader that the BOOT button starts, and it can read the chip's memory out as well as write
 it. So the self-test (`selftest.cpp`)
 
-1. writes its report into a page of RAM kept for that: the top 4 KiB of DTCM, `.report` in the
+1. writes its report into a page of RAM kept for that: the top 8 KiB of DTCM, `.report` in the
    linker script, which start-up neither clears nor copies (`report.cpp`);
 2. restarts the chip into the loader (`board::restart_into_loader()`);
 3. and the computer reads the page out with `dfu-util`, the tool that sent the program.
@@ -247,7 +247,9 @@ The other direction needs care too. When the loader starts a program it has just
 jumps to it with its own clocks and its USB port still running. `board::init()` sees the USB
 clock on and restarts the chip once, so that a program always starts from reset.
 
-The stack now starts 4 KiB below the top of DTCM, under the report's page.
+The report's page is kept out of the stack's way. (Since 18 December 2026 the stack is at the
+bottom of DTCM, so that one that runs out faults rather than writing over anything:
+`stm32h743.ld` says how.)
 
 ### What the first runs found
 
@@ -329,6 +331,16 @@ IMU 2: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: acce
 - **The second IMU's Z reads about 0.07 g high,** in every pose: level it shows about 0.94 g
   where the first shows 1.00. Inside what the check allows, and the firmware doesn't use that chip
   yet; to be dealt with before it does.
+- **Since these runs, the driver switches the chip's AFSR off** (18 December 2026). That is a
+  setting the datasheet doesn't describe, on after reset, which moves the gyro between two
+  ranges at about 100 deg/s and holds its output still for a millisecond or two each time.
+  ArduPilot traced crashes to it, and it and Betaflight both switch it off. The driver reads
+  the setting back, so if it doesn't hold, the IMU lines fail and the firmware won't arm. Run
+  on the board the same day: both IMU lines pass ([after the audit](#after-the-audit)).
+- **And sets the chip's anti-alias filters to 258 Hz** (18 December 2026), as Betaflight does.
+  The chip samples far faster than the 1 kHz it hands out, and these filters come before it
+  brings the samples down, so less of the motors' noise above 500 Hz folds back to look like
+  slow movement. The driver reads all six registers back. Both IMU lines pass with them.
 
 ### Which way round the IMUs sit
 
@@ -373,19 +385,19 @@ which reads the live data and ticks off each control once it has been seen at bo
 - **It arms.** With the link up, the throttle down and ARM switched on, the firmware armed and
   the motors turned. [How they turned](#armed-with-no-propellers) is in step 8.
 
-Not done on the drone: failsafe with the motors turning. Switching the radio off while armed
-has only been checked on the PC.
+Failsafe with the motors turning was checked the next day: [with the receiver](#with-the-receiver).
 
 ## Step 5: the motors
 
 No battery; propellers off. The flight controller stays plugged into the ESC. Run it as
-[step 2](#step-2-the-self-test-over-usb) says; the self-test has six lines for the motors.
+[step 2](#step-2-the-self-test-over-usb) says; the self-test has seven lines for the motors.
 
 | Line | Checks | How |
 |---|---|---|
 | `motors stop now` | What the fault handler does first: every motor pin goes low and stays low. Before the outputs have ever been started, while PWM runs, and as DShot frames go on being started | Reads the pins |
 | `DShot on the pins` | The right frame comes out of the right pin, first bit first, and the line ends low | Sends one frame 10 000 times slower and reads the pins |
 | `DShot command on the pins` | A [command](../protocols/2-dshot.md#commands) for one motor's ESC ("turn the reversed way", for motor 2) comes out of that motor's pin, and "stop" out of the other three. Added with [step 8](#the-motors-one-at-a-time) | The same, with the frame that changing a motor's direction sends |
+| `DShot beacon on the pins` | The [lost-model finder's](index.md#the-lost-model-finder) beep, DShot's "beacon 1", comes out of all four pins | The same, with the beacon's frame |
 | `DShot600`, `DShot300` | Every frame at real speed is high for as long as its bits add up to, within a timer tick a bit, with random throttle on all four motors | A second timer counts only while a motor's output is high |
 | `DShot600, paced` | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
 | `PWM` | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
@@ -833,7 +845,9 @@ the attitude:
   0.00 deg/s and yaw didn't move. Five minutes later, on the same power-up, it read the
   same, and yaw had moved 0.1 deg in all.
 - **Flat on the desk it reads roll 3.9 and pitch -2.2 deg.** The desk, the drone's feet or
-  how the board sits in the frame: not looked into. No setting trims it.
+  how the board sits in the frame: not looked into. Since 18 December 2026 the settings
+  `angle.trim_roll_deg` and `angle.trim_pitch_deg` trim it: on a surface known to be level, set
+  them to what the live view reads.
 - **No step missed** in the 99 s.
 
 Not done:
@@ -1165,6 +1179,159 @@ The pair of numbers the board gives the computer, `1209:0001`, is for testing at
 one of sixteen that [pid.codes](https://pid.codes/1209/0001/) keeps for that, it isn't unique
 to us, and firmware given to anyone else needs a pair of its own.
 
+## After the audit
+
+An audit on 18 December 2026 changed the firmware in several places that only the board could
+check: the IMU's set-up, a watchdog, the stack's place in RAM, the flash driver, SPI. The same
+day, with no battery and the propellers off, on USB alone, from Betaflight 2026.6.2, which
+was on the board then (copied out first, flash and settings, to
+`lucid-betaflight-2026-12-18.bin`):
+
+- **The self-test passed, the release build:** 18 of 18, and 20 of 20 with `--try-saving
+  --try-usb`. Both IMU lines pass with AFSR switched off and read back. The fault handler's
+  line passes with the stack at the bottom of DTCM. The saves pass with the flash driver
+  feeding the watchdog.
+- **With both options the report outgrows its 4 KiB page,** and loses its last line
+  ("20 passed, 0 failed"), so the script says the self-test didn't finish. Every line before
+  it had its `[PASS]`. Not new: the `DShot command` line made the report that long. The page
+  is 8 KiB since, at `0x2001E000`.
+- **The flight firmware runs:** list version 2 with 29 settings, 40 s with no step missed, the
+  slowest step 54 us (51 to 56 before), and the board's clock never went back, so the watchdog
+  never restarted it.
+- **The first build missed 40 steps at every start.** Starting the watchdog waited for it to
+  take its settings, which follows its own clock as it was divided before; the chip's loader
+  divides it the most, so 40 ms, with the IMU's interrupt already on. The wait was taken out
+  (`chip/stm32h7/system.cpp` says why that is safe), and since then 0.
+- **With no receiver the live view showed acro,** because the channels read 1500 us until the
+  first frame, which the new MODE switch reads as acro. The receiver's driver now has no
+  channels until then, which read as angle mode.
+- **A save went through with the watchdog running:** 1.0 s, the clock carried on, and the
+  steps it held up counted as missed, as a save's always have.
+- **Betaflight's tune** ([below](#betaflights-tune)) was set over the settings link, saved,
+  and read back the same after a restart.
+- **The level trims:** on a desk its owner had checked was level, 30 readings of the live view
+  over 4.5 s all read roll 2.4 and pitch -1.4 deg. Those are the trims now, saved. (The 3.9 and
+  -2.2 of [17 December](#the-gyro-by-hand) were on a surface nobody had checked.)
+- **With a battery,** a 6S pack at 25.03 V, in before the USB cable: the ESC played its
+  start-up tune and its arming beeps, and no held tone. Each motor was then run alone at 5 %
+  for 4 s, in order, over the settings link's MOTORS: each was in its place and turned its way,
+  1 and 4 clockwise, 2 and 3 anticlockwise. The pack read 24.98 V after, and no step was missed.
+
+Later the same day, on USB alone again, after three more changes: both IMUs' anti-alias filters
+set to 258 Hz as Betaflight sets them (`devices/icm42688.cpp`), the report's page grown to
+8 KiB, and Betaflight's "Actual" rates, which added six settings:
+
+- **The self-test passed, 20 of 20,** with `--try-saving --try-usb`, and its report ended with
+  "20 passed, 0 failed" again. Both IMU lines pass with the six filter registers read back.
+- **The flight firmware lists 35 settings.** The saved settings began again from the defaults
+  (the self-test's saving leaves those). Betaflight's tune, now with its rates, and the trims
+  were set again and saved. After a restart all 35 read back as set, and the firmware ran with
+  no step missed, the slowest 55 us.
+
+## With the receiver
+
+18 December 2026, with the receiver on USART6 and the Boxer bound to it, propellers off. The
+battery was out (USB alone) except for the last check. Reading the live view holds arming for
+2 s, and until the ARM switch is next off. So for each arming check the computer stayed quiet
+while the switch was flipped, and read the result afterwards.
+
+- **The receiver:** `scripts/bench/rc_check.py` saw every stick reach both ends (989 to
+  2011 us), ARM send 1000 and 2000, and the mode switch 1000, 1503 and 2000. It saw the link
+  drop and come back with the radio switched off and on. Roll right, pitch forward and yaw
+  right each read high. The mode switch's 1000 end is angle mode.
+- **ARM on at power-up:** not armed ("ARM switch not turned off first").
+- **Throttle up:** not armed, and still not armed when the throttle came down with ARM on.
+- **Tilted** about 46°: "won't arm: tilted". ARM switched on while tilted didn't arm, nor did
+  putting it down level with ARM still on.
+- **A normal arm:** armed, all four motors at the idle, 5.5 %.
+- **Which way it pushes,** armed with the throttle at half and the quad held by hand. In angle
+  mode, 32° right side down asked for -150 deg/s of roll ((32.3 - 2.4 trim) x 5) and pushed the
+  right side up. 30° nose down asked for +145 deg/s, nose up, and pushed the nose up. Turned
+  88° clockwise, it pushed anticlockwise. In acro, rolled and pitched by hand, it pushed back on
+  both.
+- **Failsafe:** armed in acro at about 60 % throttle, then the radio switched off. Failsafe
+  came at once and cut the throttle, and the quad disarmed 1.0 s later. With the battery in and
+  the throttle down, armed in angle mode, the motors idled, stopped about a second after the
+  radio went off, and stayed stopped when it came back with ARM still on. The computer was
+  quiet throughout, so that was the firmware's own rule.
+- **Held on the desk, the I terms build up.** At half throttle on the desk, the smallest error
+  (a level 1° off, the gyro's 0.2 deg/s of drift) is never put right. So the I terms grow to
+  their limits within a minute or so, and the motors spread from idle to 100 %. Failsafe cuts
+  the throttle but keeps them, so in that test the motors went to 5.5, 14, 24 and 77 %, not all
+  to the idle. In the air the quad would move, and they wouldn't build up like that. Betaflight
+  clears them while the throttle is low until it has first passed 25 % (`fc/core.c`), and ours
+  does too since ([the rate loop's settings](../flight-controller/3-settings.md#the-rate-loop)).
+  Here the throttle had passed 25 %, so they were kept, as Betaflight would keep them.
+- **A movement during the gyro's calibration:** once, plugged in while being handled, the gyro
+  calibrated 0.8 deg/s off in yaw, and the yaw estimate crept. Unplugged and plugged in again
+  with the quad still, 0.2. (This build didn't yet go on calibrating while disarmed, as the
+  controller now does: a still second later puts such a start right.)
+- **The battery on the radio,** once the firmware sent it
+  ([telemetry](../protocols/1-crsf.md#telemetry)): with the pack in, Telemetry → Discover new
+  on the Boxer found RxBt, Curr, Capa and Bat%.
+  The board read 24.96 V, and the radio showed RxBt 25.0 V and Bat% 86 (6 cells counted). So
+  the flight controller's TX reaches the receiver, and ExpressLRS passes the frame on. The quad
+  has no beeper, so the low-battery alarm is the radio's.
+
+## The flight log, runaway and beacon
+
+19 December 2026, propellers off, after three more features: runaway takeoff prevention, the
+lost-model finder, and the flight log on the microSD card.
+
+- **The card:** the self-test's new `SD card` line started it in 188 ms: a SanDisk 32 GB
+  ("SK32G"), with a partition table whose first partition is FAT32 (type `0x0C`, from block
+  8192, 32 KiB clusters). 32 KiB read in 3.1 ms, about 10 MB/s. `DShot beacon on the pins`
+  read the beacon's frame, `0x0033`, back from all four pins. 20 of 20 passed.
+- **A log:** armed on the desk for 31 s with the sticks moving, battery out. `LOG00001.BFL`,
+  1.1 MB, came off over USB in 4.3 s (262 kB/s), and Betaflight's `blackbox_decode` read all
+  30 527 frames: none missing (the loop count never skips), 36 bytes a frame, the sticks and
+  rates as they were moved, the disarm by the switch, and a clean end. The steps came 1004 µs
+  apart on average, the IMU's own clock, 0.4 % slow, as the self-test also finds.
+- **Runaway takeoff:** armed in acro at a quarter throttle, the roll stick full over, and the
+  quad then rolled slowly by hand: it disarmed at once, and the live view said "won't arm:
+  runaway takeoff" until ARM was switched off. Its log, `LOG00002.BFL`, shows why: a push of
+  about 1.4 on roll (P 1.0, I at its 0.4 limit) as the gyro passed 15 deg/s, then the disarm,
+  reason 6, runaway takeoff.
+- **The lost-model finder:** with the battery in and the radio switched off, the motors beeped
+  about twice a second, and stopped once it was back on.
+
+## Betaflight's tune
+
+Before our firmware, the Lucid had Betaflight 2026.6.2 on it. Its saved settings (a `diff`,
+taken 18 December 2026) left the PIDs and rates at Betaflight's defaults, so the tune here is
+Betaflight's default one. The quad hadn't flown on it then. The plan is to fly and tune it on
+Betaflight first, and then bring that tune here the same way. It is in our settings' units in
+[`betaflight-tune.txt`](https://github.com/benjaminrisbey/drone-project/blob/main/firmware/bsp/lucid_h7/betaflight-tune.txt),
+which the file itself works out from Betaflight's own scales. To use it: on the settings page,
+**Restore** that file, then **Write** and **Save**. It sets only the rate loop's gains and
+limits, angle mode's strength and limit, and the rates. The filters, idle and level trims stay
+as they are.
+
+Next to it, the gains our firmware starts with were tuned only in the simulator, and lowered
+there for room against delay ([the rate loop](../flight-controller/3-settings.md#the-rate-loop)).
+They are close to Betaflight's in P and D on roll and pitch and twice its P on yaw, and their I
+terms are three to six and a half times weaker, held to 0.15 where Betaflight's reach 0.4. So
+the first flights fly Betaflight's.
+
+They won't feel quite like Betaflight. It has feedforward, D max, iterm relax, TPA and an RPM
+filter, and our firmware has none of them, so the sticks are softer. The rates are the same:
+our firmware has Betaflight's "Actual" rates, the same curve and numbers
+([the rates](../flight-controller/3-settings.md#the-rates)), 70 °/s per unit of stick near the
+centre and 670 °/s at full stick by default. Angle mode reads its sticks through them too, as
+Betaflight's does.
+
+What else the diff says:
+
+- **Angle mode is the MODE switch down** (`aux 1 1 1 900 1200`), and acro the middle and up.
+  The firmware and both simulators read the switch that way now (`fc::mode_from_switch()`).
+- **ARM is above 1700 µs** in Betaflight, and above 1500 µs in ours. The switch sends 2000.
+- **Its accelerometer was calibrated** (`acc_calibration = -58,95,19`): offsets of about
+  0.03 and 0.05 g, the same size as the 3.9° and -2.2° the desk showed
+  ([the gyro, by hand](#the-gyro-by-hand)). The axes differ from ours, so set the level trims
+  from our own live view rather than from these.
+- **It sent bidirectional DShot,** for the RPM filter. Ours sends plain DShot, which the ESC has
+  armed on.
+
 ## To check on the board
 
 - ~~**Which serial port the receiver is on.** Not written down when the drone was built.~~
@@ -1191,6 +1358,18 @@ to us, and firmware given to anyone else needs a pair of its own.
   another tab. It should stop once and stay stopped, and the page should say why when it shows
   again. So far only [measured in a browser](#the-motors-one-at-a-time), with the pretend
   flight controller.
+- **What came in on 18 December 2026.** Run on the board the same day
+  ([what it showed](#after-the-audit)): ~~the watchdog~~, ~~AFSR off~~, ~~the settings, 29 of
+  them~~, ~~the stack's move~~, and later ~~the anti-alias filters~~, ~~the report's 8 KiB
+  page~~, ~~the settings, 35 of them~~. Still to do:
+    - **An IMU that stops.** The steps should go on from the millisecond tick, with the LED's
+      double blink, the live view's sensor fault and `g_imu_silent_steps` counting. Nothing on
+      the bench can stop it on purpose yet.
+    - ~~**Arming refused when tilted** more than 25°, with the live view saying "tilted".~~
+      [Checked](#with-the-receiver), as were the other arming checks.
+    - ~~**Failsafe with the throttle down:** propellers off, armed with the throttle up, switch
+      the radio off. The motors should drop to the idle, and stop 1 s after that.~~
+      [Checked](#with-the-receiver): disarmed 1.0 s after the link dropped.
 - ~~**The fault record after a power cut.**~~ The H7's RAM has error correction, and start-up
   reads the record, and the other marks kept in `.noinit`, before anything has written to them.
   Checked 16 December 2026: the board was unplugged and plugged in again without the button, and

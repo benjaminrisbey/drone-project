@@ -63,7 +63,7 @@ mistake our firmware for theirs.
 
 | Number | Name | Request | Reply |
 |---|---|---|---|
-| `0x5000` | HELLO | nothing | `u8` version of this list (1), `u16` how many settings, the firmware's version as text, the board's name as text |
+| `0x5000` | HELLO | nothing | `u8` version of this list (2), `u16` how many settings, the firmware's version as text, the board's name as text |
 | `0x5001` | LIVE | nothing | One sample of [live data](#live-data) |
 | `0x5002` | FAULT | nothing | `u8` 1 if the run before this start ended in a [fault](#faults), else 0; then seven `u32`: PC, LR, xPSR, CFSR, HFSR, MMFAR, BFAR, as the fault handler read them (all 0 after no fault) |
 | `0x5010` | SETTING | `u16` which setting, from 0 | `u16` which setting, `f32` value, `f32` lowest, `f32` highest, `f32` default, its name as text, its unit as text |
@@ -73,11 +73,14 @@ mistake our firmware for theirs.
 | `0x5020` | MOTORS | 4 × `u16` motors 1 to 4, in 0.1 % | 4 × `u16` the values used: one over 15.0 % is held at 15.0 %. See [the motor test](#the-motor-test) |
 | `0x5021` | DIRECTION | `u8` which motor, from 0; `u8` 0 for the ESC's normal way, 1 for its reversed way | the same two bytes: the firmware has started telling the ESC. See [a motor's direction](#a-motors-direction) |
 | `0x5030` | LOADER | nothing | nothing; a tenth of a second later the firmware stops, and the chip restarts into its own loader. See [the loader](#the-loader) |
+| `0x5040` | LOGS | `u16` the first wanted, from 0 | `u16` how many flight logs the card has, `u8` how many follow (at most 12), then each one's `u32` number and `u32` size. See [the flight logs](#the-flight-logs) |
+| `0x5041` | LOG_READ | `u32` a log's number, `u32` where in it | `u32` where, then its bytes from there, at most 120: none at its end |
 
 The firmware lists the settings it has, so the page keeps no list of its own: a new setting in
 the firmware shows up on the page. The names follow `fc::Config`'s, such as `rates.roll.kp`
 ([Settings](../flight-controller/3-settings.md)), with `roll`, `pitch` and `yaw` for a vector's
-`x`, `y` and `z` (`rates.max_rate_dps.roll`). Every setting is a number.
+`x`, `y` and `z` (`rates.max_rate_dps.roll`, `rates.center_dps.roll`, `rates.expo.roll`).
+Every setting is a number.
 
 The page treats a refused FAULT as "no fault", so it still works with a firmware from before
 FAULT.
@@ -94,8 +97,8 @@ LIVE's reply, field after field. Angles and rates have the signs on
 |---|---|---|
 | Time since start | `u32` | ms |
 | State | `u8` | 0 disarmed, 1 armed, 2 failsafe |
-| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking |
-| Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved |
+| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list) |
+| Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved, 4 writing a flight log |
 | Roll, pitch, yaw | 3 × `i16` | 0.1° |
 | Gyro roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
 | Rate target roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
@@ -220,9 +223,21 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
 - **Only on a board with such a loader on the settings link's cable.** A board says so in its
   `board.hpp` (`kHasLoader`). A board without one refuses LOADER.
 - **A firmware from before LOADER refuses it too,** as it does any message it doesn't know
-  (DIRECTION as well). So the list's version is still 1.
+  (DIRECTION as well). So LOADER didn't change the list's version. (It is 2 because of a new
+  reason not to arm, which an older page would stop on.)
 - **Getting back** is starting a program from the loader: send one (`scripts/flash-dfu.sh`), or
   unplug the board and plug it in again.
+
+## The flight logs
+
+LOGS and LOG_READ copy [the flight logs](index.md#the-flight-log) off the microSD card. Both are
+refused with no card, while armed, and while a log is still being written. LOGS lists them in the
+card's order, a dozen a reply; LOG_READ reads one from where it is asked to, 120 bytes a reply,
+and an empty reply says the log has ended. The firmware remembers where in the card it read last,
+so reading straight through costs the card one read for each 512 bytes: about 260 kB/s.
+
+The settings page doesn't ask for them yet: `scripts/bench/settings_link.py` does
+(`logs`, `log N FILE`).
 
 ## Where it runs
 

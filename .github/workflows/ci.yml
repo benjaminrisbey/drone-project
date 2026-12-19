@@ -24,6 +24,7 @@ jobs:
       firmware: ${{ steps.filter.outputs.firmware }}
       configurator: ${{ steps.filter.outputs.configurator }}
       link: ${{ steps.filter.outputs.link }}
+      flightlog: ${{ steps.filter.outputs.flightlog }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@v7
@@ -180,6 +181,18 @@ jobs:
       - name: Run the page's code against the firmware's
         run: scripts/check-settings-link.sh
 
+  flight-log:
+    name: Flight log (decoded by Betaflight's decoder)
+    needs: changes
+    if: needs.changes.outputs.flightlog == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: sudo scripts/install-tools-ubuntu.sh cpp
+      - name: Log a simulated flight onto a FAT32 image, check it, and decode the log
+        run: scripts/check-flight-log.sh
+
   wiki:
     name: Wiki
     needs: changes
@@ -230,7 +243,18 @@ jobs:
     name: CI ok
     if: always()
     needs:
-      [changes, lint, cpp-lint, host-linux, host-windows, firmware, configurator, settings-link, wiki]
+      [
+        changes,
+        lint,
+        cpp-lint,
+        host-linux,
+        host-windows,
+        firmware,
+        configurator,
+        settings-link,
+        flight-log,
+        wiki,
+      ]
     runs-on: ubuntu-24.04
     steps:
       - name: Fail if any job failed or was cancelled

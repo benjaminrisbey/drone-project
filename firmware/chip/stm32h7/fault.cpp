@@ -9,7 +9,11 @@
 //
 // ST's start-up file points every handler at one endless loop. That loop is the danger: the CPU
 // stops, but the timers don't, and with PWM they go on sending the last pulse by themselves, so
-// the motors go on at their last speed. HardFault_Handler below replaces it. It
+// the motors go on at their last speed. HardFault_Handler below replaces it, and so do the NMI
+// handler and the three per-kind fault handlers, which all run the same code. (Those three only
+// run if SHCSR switches them on, and the NMI only comes from the crystal's clock-security check,
+// which is off: nothing reaches them today. They are here so that nothing that does later can
+// leave the motors running.) It
 //   1. stops the motors, before anything else can go wrong;
 //   2. writes down what the chip says went wrong, in RAM that the start-up code leaves alone
 //      (.noinit in the linker script), for the next run to report (FAULT on the settings link);
@@ -44,14 +48,16 @@ enum Stacked : std::size_t { kR0, kR1, kR2, kR3, kR12, kLr, kPc, kXpsr };
 
 } // namespace
 
-// Called by HardFault_Handler below with the address of the exception frame. extern "C" so that
-// its assembly can name it, and [[gnu::used]] because nothing else calls it.
+// Called by HardFault_Handler below with the address of the exception frame, or nullptr if the
+// stack had run out and there is no frame to read. extern "C" so that its assembly can name it,
+// and [[gnu::used]] because nothing else calls it.
 extern "C" [[gnu::used, noreturn]] void fault_handler(const std::uint32_t* frame) {
     hal::Motors::stop_now();
 
-    const fw::FaultReport report{.pc = frame[kPc],
-                                 .lr = frame[kLr],
-                                 .xpsr = frame[kXpsr],
+    // With no frame, the PC, LR and xPSR are 0; CFSR then says the stack ran out (STKERR).
+    const fw::FaultReport report{.pc = frame != nullptr ? frame[kPc] : 0U,
+                                 .lr = frame != nullptr ? frame[kLr] : 0U,
+                                 .xpsr = frame != nullptr ? frame[kXpsr] : 0U,
                                  .cfsr = SCB->CFSR,
                                  .hfsr = SCB->HFSR,
                                  .mmfar = SCB->MMFAR,
@@ -70,13 +76,38 @@ extern "C" [[gnu::used, noreturn]] void fault_handler(const std::uint32_t* frame
 // before any C++ code moves it. Bit 2 of LR says which stack the frame went on: the main stack
 // (the only one this firmware uses) or the process stack (an RTOS's tasks would use that). That
 // stack's address goes to fault_handler as `frame`.
+//
+// Unless it is below the stack's lowest address, _sstack (the linker script): then the stack has
+// run out, into the unmapped addresses below RAM, and fault_handler couldn't run on it. So the
+// main stack starts again from the top, _estack, and fault_handler gets no frame. (The CPU may
+// not even get this far, if saving the frame faults in turn: then it stops, and the watchdog
+// restarts it.) The addresses are built with movw and movt rather than loaded, so that the
+// handler needs nothing but itself.
 extern "C" [[gnu::naked]] void HardFault_Handler() {
     asm volatile("tst lr, #4\n"
                  "ite eq\n"
                  "mrseq r0, msp\n"
                  "mrsne r0, psp\n"
+                 "movw r1, #:lower16:_sstack\n"
+                 "movt r1, #:upper16:_sstack\n"
+                 "cmp r0, r1\n"
+                 "bhs 1f\n"
+                 "movw r1, #:lower16:_estack\n"
+                 "movt r1, #:upper16:_estack\n"
+                 "msr msp, r1\n"
+                 "movs r0, #0\n"
+                 "1:\n"
                  "b fault_handler\n");
 }
+
+// The other handlers that would otherwise be ST's endless loop, as other names for the one above.
+// An NMI leaves CFSR and HFSR as they were, usually 0, so a record with both 0 was most likely one.
+// An interrupt with no handler of its own still goes to ST's loop: that is ST's Default_Handler,
+// which isn't weak, so it can't be replaced from here.
+extern "C" [[gnu::alias("HardFault_Handler")]] void NMI_Handler();
+extern "C" [[gnu::alias("HardFault_Handler")]] void MemManage_Handler();
+extern "C" [[gnu::alias("HardFault_Handler")]] void BusFault_Handler();
+extern "C" [[gnu::alias("HardFault_Handler")]] void UsageFault_Handler();
 
 namespace hal {
 

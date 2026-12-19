@@ -27,13 +27,15 @@ float throttle_from_axis(float axis);
 // Whether a two-position switch is on.
 bool switch_on(float axis);
 
-// The pilot's input for six axis readings. The sticks get a small dead zone and expo; the mode
-// switch flies acro when it's low and angle mode otherwise.
+// The pilot's input for six axis readings. The sticks go on as they are, as the firmware passes
+// the radio's (their feel is the rates', fc::RateConfig); the mode switch flies angle mode when
+// it's down and acro otherwise, as on the real quad (fc::mode_from_switch).
 fc::RcInput rc_input_from_axes(float roll, float pitch, float yaw, float throttle, float arm_switch,
                                float mode_switch);
 
 // The pilot's input from all of a joystick's axes, picking out the sticks and switches as `layout`
-// says. An axis the joystick doesn't have reads 0.
+// says. An axis the joystick doesn't have reads 0, but for the MODE switch, which reads down:
+// angle mode.
 fc::RcInput rc_input_from_axes(std::span<const float> axes, const AxisLayout& layout);
 
 } // namespace sim

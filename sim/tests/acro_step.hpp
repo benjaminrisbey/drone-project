@@ -43,13 +43,16 @@ inline float about_axis(const fc::Vec3& v, int axis) {
 inline StepResponse step_response(int axis, float target_dps) {
     sim::SimState s;
     fc::RcInput rc = take_off(s);
-    const fc::Vec3 max = fc::RateConfig{}.max_rate_dps;
+    const fc::RateConfig rates;
     if (axis == 0) {
-        rc.roll = target_dps / max.x;
+        rc.roll =
+            stick_for_rate(target_dps, rates.center_dps.x, rates.max_rate_dps.x, rates.expo.x);
     } else if (axis == 1) {
-        rc.pitch = -target_dps / max.y; // pulling back asks for nose up, + pitch rate
+        // Pulling back asks for nose up, + pitch rate.
+        rc.pitch =
+            -stick_for_rate(target_dps, rates.center_dps.y, rates.max_rate_dps.y, rates.expo.y);
     } else {
-        rc.yaw = target_dps / max.z;
+        rc.yaw = stick_for_rate(target_dps, rates.center_dps.z, rates.max_rate_dps.z, rates.expo.z);
     }
     const float sign = target_dps > 0.0F ? 1.0F : -1.0F;
     const float size = std::fabs(target_dps);

@@ -79,20 +79,23 @@ TEST_CASE("estimate in flight: within 2 degrees of the truth through 20 s of acr
           "[estimate]") {
     // Sines on the rate sticks (90, 72 and 27 dps at their peaks) swing the quad about 30 degrees
     // each way in roll and pitch, with some yaw, 100 m up; a little more throttle than a hover
-    // makes up for the tilt. Each stick is its rate over the full-stick rate, so the swing stays
-    // the same whatever the rates are set to.
+    // makes up for the tilt. Each stick is the one that asks for its rate through the rates'
+    // curve, so the swing stays the same whatever the rates are set to.
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 100.0F);
     const float hover = flight_test::hover_throttle(s);
-    const fc::Vec3 max_dps = fc::RateConfig{}.max_rate_dps;
+    const fc::RateConfig r;
     double worst = 0.0;
     int hard_hits = 0;
     for (int i = 0; i < 20000; ++i) {
         const float t = static_cast<float>(i) * flight_test::kDt;
         const float two_pi = 2.0F * std::numbers::pi_v<float>;
-        rc.roll = (90.0F / max_dps.x) * std::cos(two_pi * 0.5F * t);
-        rc.pitch = (72.0F / max_dps.y) * std::cos((two_pi * 0.4F * t) + 1.0F);
-        rc.yaw = (27.0F / max_dps.z) * std::sin(two_pi * 0.2F * t);
+        rc.roll = flight_test::stick_for_rate(90.0F * std::cos(two_pi * 0.5F * t), r.center_dps.x,
+                                              r.max_rate_dps.x, r.expo.x);
+        rc.pitch = flight_test::stick_for_rate(72.0F * std::cos((two_pi * 0.4F * t) + 1.0F),
+                                               r.center_dps.y, r.max_rate_dps.y, r.expo.y);
+        rc.yaw = flight_test::stick_for_rate(27.0F * std::sin(two_pi * 0.2F * t), r.center_dps.z,
+                                             r.max_rate_dps.z, r.expo.z);
         rc.throttle = hover * 1.08F;
         hard_hits += sim::step(s, rc, flight_test::kDt) ? 1 : 0;
         worst = std::max(worst, estimate_error_deg(s));

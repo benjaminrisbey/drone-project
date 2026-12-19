@@ -25,6 +25,7 @@
 #include "hal/adc.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
+#include "hal/sd_card.hpp"
 #include "hal/spi.hpp"
 #include "hal/uart.hpp"
 #include "hal/usb_serial.hpp"
@@ -76,6 +77,14 @@ inline constexpr hal::UartConfig kReceiverUart{.index = 6,
 
 inline constexpr hal::UartConfig kVtxUart{
     .index = 3, .baud = 115'200, .tx = {hal::Port::D, 8}, .rx = {hal::Port::D, 9}, .af = 7};
+
+// The microSD slot, on SDMMC1 with all four data lines (Betaflight's SDIO_..._PIN and
+// SDIO_USE_4BIT; ArduPilot's hwdef agrees). AF12 on every pin (DS12110, table 9).
+inline constexpr hal::SdCardConfig kSdCard{
+    .clock = {hal::Port::C, 12},
+    .command = {hal::Port::D, 2},
+    .data = {{{hal::Port::C, 8}, {hal::Port::C, 9}, {hal::Port::C, 10}, {hal::Port::C, 11}}},
+    .af = 12};
 
 inline constexpr hal::SpiConfig kImuSpi{.index = 1,
                                         .sck = {hal::Port::A, 5},

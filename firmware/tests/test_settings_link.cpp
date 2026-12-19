@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -62,6 +63,29 @@ public:
         ++loader_requests;
         return has_loader;
     }
+    std::optional<std::size_t> logs(std::size_t first, std::span<fw::LogFile> out) override {
+        if (!card) {
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < out.size() && first + i < log_files.size(); ++i) {
+            out[i] = log_files[first + i];
+        }
+        return log_files.size();
+    }
+    std::optional<std::size_t> read_log(std::uint32_t number, std::uint32_t offset,
+                                        std::span<std::uint8_t> out) override {
+        if (!card || number != 1) {
+            return std::nullopt;
+        }
+        const std::size_t n =
+            offset >= log_bytes.size() ? 0 : std::min(out.size(), log_bytes.size() - offset);
+        std::copy_n(log_bytes.begin() + offset, n, out.begin());
+        return n;
+    }
+
+    bool card{true};
+    std::vector<fw::LogFile> log_files;
+    std::vector<std::uint8_t> log_bytes;
 
     bool disarmed{true};
     bool has_loader{true};
@@ -102,8 +126,8 @@ struct Fixture {
 
 } // namespace
 
-TEST_CASE("There are 27 settings and setting 3 is the angle limit, as the examples have it") {
-    CHECK(fw::setting_count() == 27);
+TEST_CASE("There are 35 settings and setting 3 is the angle limit, as the examples have it") {
+    CHECK(fw::setting_count() == 35);
     REQUIRE(fw::setting_info(3));
     CHECK(fw::setting_info(3)->name == "angle.max_tilt_deg");
 }
@@ -152,7 +176,7 @@ TEST_CASE("SET moves a value outside the limits to the nearest limit") {
 
 TEST_CASE("SETTING past the end is refused") {
     Fixture f;
-    std::array<std::uint8_t, 2> data{27, 0};
+    std::array<std::uint8_t, 2> data{35, 0};
     std::array<std::uint8_t, proto::kMspMaxPacket> request{};
     const auto size =
         proto::msp_encode(proto::MspDirection::Request, fw::kMsgSetting, data, request);
@@ -342,4 +366,91 @@ TEST_CASE("LOADER is refused on a board with no loader") {
     Fixture f;
     f.host.has_loader = false;
     CHECK(send(f.link, test::packet("loader request")) == test::packet("loader refusal"));
+}
+
+namespace {
+
+// A request for `message` with `data`, and the reply's data, or nothing if it was refused.
+std::optional<std::vector<std::uint8_t>> ask(fw::SettingsLink& link, std::uint16_t message,
+                                             const std::vector<std::uint8_t>& data) {
+    std::array<std::uint8_t, proto::kMspMaxPacket> request{};
+    const auto size = proto::msp_encode(proto::MspDirection::Request, message, data, request);
+    const auto answer =
+        send(link, {request.begin(), request.begin() + static_cast<std::ptrdiff_t>(size)});
+    REQUIRE(answer.size() >= 9);
+    if (answer[2] == '!') {
+        return std::nullopt;
+    }
+    REQUIRE(answer[2] == '>');
+    const std::size_t length = answer[6] | (static_cast<std::size_t>(answer[7]) << 8U);
+    return std::vector<std::uint8_t>(answer.begin() + 8,
+                                     answer.begin() + 8 + static_cast<std::ptrdiff_t>(length));
+}
+
+std::uint32_t le32(const std::vector<std::uint8_t>& b, std::size_t at) {
+    std::uint32_t v = 0;
+    for (std::size_t k = 4; k > 0; --k) {
+        v = (v << 8U) | b[at + k - 1];
+    }
+    return v;
+}
+
+// A card with 14 logs, numbered 1 to 14, each its number of thousand bytes long.
+void fourteen_logs(Fixture& f) {
+    for (std::uint32_t n = 1; n <= 14; ++n) {
+        f.host.log_files.push_back({.number = n, .first_cluster = 3, .size = n * 1000});
+    }
+}
+
+} // namespace
+
+TEST_CASE("LOGS lists the card's logs, twelve a reply") {
+    Fixture f;
+    fourteen_logs(f);
+    const auto reply = ask(f.link, fw::kMsgLogs, {0, 0});
+    REQUIRE(reply);
+    REQUIRE(reply->size() == 3 + (12 * 8));
+    CHECK((*reply)[0] == 14); // in all
+    CHECK((*reply)[2] == 12); // here
+    CHECK(le32(*reply, 3) == 1);
+    CHECK(le32(*reply, 7) == 1000);
+}
+
+TEST_CASE("LOGS from the thirteenth gives the last two, and past the end none") {
+    Fixture f;
+    fourteen_logs(f);
+    auto reply = ask(f.link, fw::kMsgLogs, {12, 0});
+    REQUIRE(reply);
+    CHECK((*reply)[2] == 2);
+    CHECK(le32(*reply, 3 + 8) == 14);
+    CHECK(le32(*reply, 3 + 8 + 4) == 14000);
+    reply = ask(f.link, fw::kMsgLogs, {20, 0});
+    REQUIRE(reply);
+    CHECK((*reply)[2] == 0);
+}
+
+TEST_CASE("LOG_READ sends a log's bytes, at most 120 a reply, and none past its end") {
+    Fixture f;
+    for (int i = 0; i < 250; ++i) {
+        f.host.log_bytes.push_back(static_cast<std::uint8_t>(i));
+    }
+    auto reply = ask(f.link, fw::kMsgLogRead, {1, 0, 0, 0, 200, 0, 0, 0});
+    REQUIRE(reply);
+    REQUIRE(reply->size() == 4 + 50);
+    CHECK(le32(*reply, 0) == 200);
+    CHECK((*reply)[4] == 200);
+    reply = ask(f.link, fw::kMsgLogRead, {1, 0, 0, 0, 0, 0, 0, 0});
+    REQUIRE(reply);
+    CHECK(reply->size() == 4 + fw::kLogReadBytes);
+    reply = ask(f.link, fw::kMsgLogRead, {1, 0, 0, 0, 250, 0, 0, 0});
+    REQUIRE(reply);
+    CHECK(reply->size() == 4);
+}
+
+TEST_CASE("LOGS and LOG_READ are refused with no card, or a log that isn't there") {
+    Fixture f;
+    CHECK_FALSE(ask(f.link, fw::kMsgLogRead, {2, 0, 0, 0, 0, 0, 0, 0}));
+    CHECK_FALSE(ask(f.link, fw::kMsgLogRead, {1, 0, 0})); // cut short
+    f.host.card = false;
+    CHECK_FALSE(ask(f.link, fw::kMsgLogs, {0, 0}));
 }

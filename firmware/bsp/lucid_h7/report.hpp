@@ -2,7 +2,7 @@
 // loader: how the Lucid reports while it has no serial link to the computer.
 //
 // A program writes its report here, then calls board::restart_into_loader(). The board comes back
-// as a DFU device, and the computer reads the page's 4 KiB of RAM straight out of the chip
+// as a DFU device, and the computer reads the page's 8 KiB of RAM straight out of the chip
 // (scripts/run-selftest-dfu.sh). The page is at the top of DTCM (.report in the linker script),
 // away from the RAM the loader uses for itself: its stack is in the AXI SRAM.
 //

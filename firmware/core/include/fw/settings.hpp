@@ -19,7 +19,8 @@ namespace fw {
 
 struct SettingInfo {
     // fc::Config's member path, such as "rates.roll.kp". The one exception: the x, y and z of
-    // rates.max_rate_dps are named ".roll", ".pitch" and ".yaw".
+    // the vectors (rates.max_rate_dps, rates.center_dps, rates.expo) are named ".roll", ".pitch"
+    // and ".yaw".
     std::string_view name;
     std::string_view unit; // "deg", "deg/s", "Hz", or "" for a plain number
     float lowest{};

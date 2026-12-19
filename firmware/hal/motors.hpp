@@ -31,6 +31,9 @@ public:
     // which has no commands, if `motor` isn't 0 .. 3, or if `command` isn't a command.
     bool write_command(std::size_t motor, std::uint16_t command) noexcept;
 
+    // The same command to all four motors in one frame, as for the DShot beacon.
+    bool write_command_to_all(std::uint16_t command) noexcept;
+
     // Forces every motor line low at once, whatever the outputs were doing, and keeps it low until
     // init() runs again: no more frames or pulses, so the ESC stops the motors. For the fault
     // handler (hal/fault.hpp), so it uses no state, only the chip's registers.

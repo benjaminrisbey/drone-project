@@ -1,11 +1,12 @@
-# CRSF, from the receiver
+# CRSF, to and from the receiver
 
 The receiver, a RadioMaster RP3 running ExpressLRS, hears the radio and passes on what it says
 over a serial port. The format is CRSF, from TBS's Crossfire radios, which ExpressLRS uses too.
-The flight controller only listens.
+The flight controller listens, and sends back only the battery ([telemetry](#telemetry)).
 
 - **The wire:** a serial port at 420 000 baud, 8 data bits, no parity and 1 stop bit, at 3.3 V.
-  The receiver's TX goes to the flight controller's RX. On the Lucid H7 that's USART6
+  The receiver's TX goes to the flight controller's RX, and the flight controller's TX to the
+  receiver's RX for the telemetry. On the Lucid H7 that's USART6
   ([pins](../firmware/5-lucid-h7.md#the-pins)).
 - **How often:** channels come at about the radio's packet rate, which is set in its
   ExpressLRS menu.
@@ -69,12 +70,12 @@ on channel 5 where ExpressLRS wants it. The firmware reads them like this (`Chan
 | 3 | Throttle | 0 at 1000 µs to 1 at 2000 µs |
 | 4 | Yaw | Like roll |
 | 5 | ARM | On above 1500 µs |
-| 6 | MODE | Acro below 1250 µs, angle mode above. Above 1750 µs also sets a return-to-home flag, which nothing uses yet |
+| 6 | MODE | Angle mode at 1200 µs and below (the switch down), acro above: as Betaflight is set up on our Lucid H7 (`aux 1 1 1 900 1200`). Above 1750 µs also sets a return-to-home flag, which nothing uses yet. A radio that doesn't send it flies angle mode |
 
 Channels 7 to 16 aren't used for flying, and a reading past 1000 or 2000 µs is held there. Roll,
-pitch and yaw then get the simulator's deadband and expo
-([the caller's jobs](../flight-controller/2-using-it.md#the-callers-jobs)), so the quad feels
-the same on the bench as in the simulator. Their signs are on
+pitch and yaw go on as they are, with no deadband, as Betaflight takes them by default: their
+feel is [the rates](../flight-controller/3-settings.md#the-rates), in the flight controller, the
+same in the simulator as on the quad. Their signs are on
 [Frames, units and signs](../flight-controller/1-conventions.md#sticks).
 
 ## Link statistics
@@ -100,13 +101,37 @@ silence is what a lost link looks like. So the link counts as lost once no good 
 has arrived for 250 ms (`fw::LinkWatchdog`, in `firmware/core/`), and the flight controller's
 [failsafe](../flight-controller/4-arming-and-failsafe.md#failsafe) takes over. Link statistics
 don't keep the link up, and nor do frames with a bad CRC. Until the first channels frame the
-link counts as lost, and every channel reads 1500 µs.
+link counts as lost, and there are no channels, which the firmware reads as throttle down, ARM
+off and angle mode.
+
+## Telemetry
+
+The flight controller sends frames back on the serial port's other wire, and the receiver
+passes them on to the radio. Ours sends one, the battery sensor frame (type `0x08`), as
+Betaflight does (`telemetry/crsf.c`). After the address `0xC8`, the length (10) and the type, its
+payload is, all big-endian:
+
+| Bytes | What | Ours |
+|---|---|---|
+| 0, 1 | The pack's voltage, in tenths of a volt | The voltage smoothed as Betaflight's is, at 1/3 Hz |
+| 2, 3 | The current, in tenths of an amp | 0: the current sensor's scale hasn't been checked |
+| 4 to 6 | The mAh drawn | 0, for the same reason |
+| 7 | What is left, in % | From the voltage, between 3.3 and 4.3 V a cell |
+
+`crsf_pack_battery()` writes it, and `fw::BatteryGauge` works out the numbers. It counts the
+cells, as Betaflight does, as the voltage over 4.3 V plus one, once the voltage has settled after
+the pack goes in. On USB alone the pin reads a volt or two, which counts as no pack: 0 %.
+
+The firmware sends it at most ten times a second, and only just after a frame of channels has
+come in, so none goes out while the link is down. EdgeTX shows it as the sensors **RxBt** (the
+voltage), **Curr**, **Capa** and **Bat%**, once Telemetry → Discover new has found them. A
+low-battery alarm is then set on the radio: our quad has no beeper.
 
 ## Not done yet
 
-**Telemetry to the radio.** CRSF lets the flight controller send frames back on the serial
-port's other wire, such as the battery's voltage, the attitude and the flight mode, and the
-receiver passes them on to the radio's screen. Ours sends nothing yet.
+**More telemetry.** Betaflight also sends the attitude and the flight mode (`ACRO`, `ANGL`,
+`!FS!`; disarmed, with `*` after it when ready to arm and `!` when arming is blocked). Ours
+sends only the battery.
 
 ## Worth knowing
 
@@ -114,6 +139,15 @@ receiver passes them on to the radio's screen. Ours sends nothing yet.
   wasn't a frame after all, and the parser starts again from the length byte, in case that's
   the next `0xC8`. After a bad CRC it carries on from the byte after the dropped frame. It
   doesn't look back, so a real frame that began inside the dropped one is lost too.
+- **A frame whose bytes pause is dropped.** The receiver sends a frame's bytes back to back, so
+  a pause of more than 0.5 ms in the middle of one (`kCrsfMaxPauseUs`) means a byte was lost,
+  and the parser starts again with the byte after the pause. Counting bytes alone, it would
+  finish the frame with the next frame's `0xC8` as its CRC. That passes one time in 256, with
+  every channel after the lost byte read 8 bits out: the unit tests have a frame that reads
+  full roll, full throttle and ARM off that way. Betaflight has the same check. It works up
+  to ExpressLRS's 500 Hz; at 1000 Hz the pause between frames is shorter than 0.5 ms. The
+  firmware times each byte when the loop collects it, which can be up to one pass of the
+  loop late, and 0.5 ms leaves room for that.
 - **A frame of a type we don't read still has its CRC checked,** and is then skipped.
 - **A channels frame shorter than 22 bytes is ignored,** even with a good CRC: its channels
   aren't used, and it doesn't keep the link up.

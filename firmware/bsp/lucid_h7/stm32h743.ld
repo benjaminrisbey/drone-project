@@ -2,9 +2,18 @@
  * 288 KiB D2 SRAM (SRAM1-3), 64 KiB SRAM4. Addresses from RM0433 Rev 9, Table 7.
  *
  * Placement:
- *   - Code and constants in flash, from 0x08000000 (bank 1, then bank 2 if it grows past 1 MiB).
- *   - .data, .bss, .noinit and the stack in DTCM: zero wait states, but only the CPU (and MDMA)
- *     can reach it. DMA1, DMA2, BDMA and SDMMC1 cannot (RM0433 Table 3).
+ *   - Code and constants in flash bank 1, from 0x08000000, and only there: a save erases a
+ *     sector of bank 2, and reading bank 2 waits for that to finish, which takes a second or two.
+ *     Code there would stop the program, interrupts included, for that long. So FLASH is 1 MiB,
+ *     and a program that outgrows it fails to link.
+ *   - The stack at the bottom of DTCM, then .data, .bss and .noinit: zero wait states, but only
+ *     the CPU (and MDMA) can reach it. DMA1, DMA2, BDMA and SDMMC1 cannot (RM0433 Table 3).
+ *     The stack grows down, towards the start of DTCM. Below that nothing is mapped (RM0433
+ *     Table 7: reserved from 0x1FF20000 up), so a stack that runs out faults there, rather than
+ *     writing over the variables, as it would growing down into them. The fault handler gives
+ *     itself a fresh stack when that happens (chip/stm32h7/fault.cpp). 32 KiB: the deepest the
+ *     programs go is a few KiB, and every function's frame together comes to 37 KiB in the
+ *     debug build (-fstack-usage).
  *   - .dma_buffers in AXI SRAM: reachable by DMA1, DMA2, MDMA and SDMMC1's own DMA, and always
  *     clocked (SRAM1-3 would need RCC_AHB2ENR.SRAMxEN set first, and SDMMC1 cannot reach them).
  *     Put every buffer a DMA stream or the SD card touches here:
@@ -12,9 +21,10 @@
  *     The section is NOLOAD: the startup code does not zero it, so initialise it in code.
  *     If the D-cache is ever turned on, make this region non-cacheable with the MPU
  *     (it starts at 0x24000000, so a power-of-two MPU region from there covers it).
- *   - .report in the top 4 KiB of DTCM: the page of text a program leaves for the computer to
+ *   - .report in the top 8 KiB of DTCM: the page of text a program leaves for the computer to
  *     read back through the chip's USB loader (report.hpp). Not zeroed or copied, and at a fixed
- *     address, 0x2001F000, which scripts/run-selftest-dfu.sh reads. The stack starts below it.
+ *     address, 0x2001E000, which scripts/run-selftest-dfu.sh reads. (It was the top 4 KiB until
+ *     the self-test's report outgrew that.)
  *   - The last 128 KiB flash sector (bank 2, sector 7) is kept out of FLASH for settings.
  *     It is in bank 2, so it can be erased and written while code runs from bank 1, and so that
  *     saving unlocks only a bank the program isn't in (chip/stm32h7/system.cpp).
@@ -22,18 +32,19 @@
  * Symbols used by ST's startup file (startup_stm32h743xx.s):
  *   _estack, _sidata, _sdata, _edata, _sbss, _ebss
  * Symbols for our code:
- *   __settings_start, __settings_end, __dma_buffers_start, __dma_buffers_end
+ *   __settings_start, __settings_end, __dma_buffers_start, __dma_buffers_end, _sstack (the
+ *   stack's lowest address)
  */
 
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH    (rx) : ORIGIN = 0x08000000, LENGTH = 2048K - 128K
+  FLASH    (rx) : ORIGIN = 0x08000000, LENGTH = 1024K /* bank 1: see the top of this file */
   SETTINGS (r)  : ORIGIN = 0x081E0000, LENGTH = 128K
   ITCM     (rx) : ORIGIN = 0x00000000, LENGTH = 64K   /* unused for now */
-  DTCM     (rw) : ORIGIN = 0x20000000, LENGTH = 128K - 4K
-  REPORT   (rw) : ORIGIN = 0x2001F000, LENGTH = 4K    /* the top of DTCM */
+  DTCM     (rw) : ORIGIN = 0x20000000, LENGTH = 128K - 8K
+  REPORT   (rw) : ORIGIN = 0x2001E000, LENGTH = 8K    /* the top of DTCM */
   AXI_SRAM (rw) : ORIGIN = 0x24000000, LENGTH = 512K
   SRAM1    (rw) : ORIGIN = 0x30000000, LENGTH = 128K  /* unused: needs RCC_AHB2ENR.SRAM1EN */
   SRAM2    (rw) : ORIGIN = 0x30020000, LENGTH = 128K  /* unused: needs RCC_AHB2ENR.SRAM2EN */
@@ -45,13 +56,11 @@ MEMORY
 __settings_start = ORIGIN(SETTINGS);
 __settings_end   = ORIGIN(SETTINGS) + LENGTH(SETTINGS);
 
-/* The stack starts at the top of DTCM, below the report's page, and grows down. */
-_estack = ORIGIN(DTCM) + LENGTH(DTCM);
+/* The stack, at the bottom of DTCM: see the top of this file. */
+_Stack_Size = 32K;
 
-/* Reserved so the link fails if DTCM is too full to leave this much stack.
- * The heap is zero: the firmware does not allocate memory at run time. */
-_Min_Heap_Size  = 0x0;
-_Min_Stack_Size = 0x1000;
+/* The heap is zero: the firmware does not allocate memory at run time. */
+_Min_Heap_Size = 0x0;
 
 SECTIONS
 {
@@ -121,6 +130,17 @@ SECTIONS
     PROVIDE_HIDDEN(__fini_array_end = .);
   } > FLASH
 
+  /* The stack: first in DTCM, so its lowest address is DTCM's. The CPU starts with _estack as
+   * its stack pointer (the first word of the vector table). */
+  .stack (NOLOAD) :
+  {
+    . = ALIGN(8);
+    _sstack = .;
+    . = . + _Stack_Size;
+    . = ALIGN(8);
+    _estack = .;
+  } > DTCM
+
   /* Initialised variables: stored in flash, copied to DTCM by the startup code. */
   _sidata = LOADADDR(.data);
 
@@ -164,15 +184,16 @@ SECTIONS
     . = ALIGN(4);
   } > DTCM
 
-  ._user_heap_stack (NOLOAD) :
+  ._user_heap (NOLOAD) :
   {
     . = ALIGN(8);
     PROVIDE(end = .);
     PROVIDE(_end = .);
     . = . + _Min_Heap_Size;
-    . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } > DTCM
+
+  ASSERT(_sstack == ORIGIN(DTCM), "the stack must be first in DTCM, so that it can't run into anything")
 
   /* The report: see the top of this file. */
   .report (NOLOAD) :

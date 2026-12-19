@@ -41,7 +41,7 @@ can run inside the firmware's control loop.
 | `imu_fault` | The last sample had a NaN or an infinity in it, so the motors got 0 |
 | `gyro_dps` | The gyro after calibration and the filter: what the rate loop sees |
 | `attitude` | The attitude estimate |
-| `command` | The tilt, yaw rate and throttle asked for (in failsafe: level, on the last throttle) |
+| `command` | The tilt, yaw rate and throttle asked for (in failsafe: level, throttle down) |
 | `rate_setpoint_dps`, `pid` | The rates aimed for, and each axis's P, I and D terms |
 | `motors` | The motor commands, as returned |
 
@@ -52,9 +52,11 @@ can run inside the firmware's control loop.
 2. **Keep the quad still at power-up.** The gyro calibrates once it has been still for a
    second, and nothing arms until it has. Disarmed, it calibrates again each second it sits
    still, so give it a second of stillness before arming too.
-3. **Shape roll, pitch and yaw first** with `fc::stick_to_command()` from `rc.hpp`. The
-   simulator and the firmware use a deadband of 0.03 and an expo of 0.7. Throttle isn't
-   shaped, but keep it within 0 to 1: the controller doesn't check.
+3. **Pass roll, pitch and yaw as the radio gives them,** within -1 to +1, and keep the throttle
+   within 0 to 1: the controller doesn't check. The sticks' feel comes from
+   [the rates](3-settings.md#the-rates), in the controller. The simulator and the firmware
+   take out no deadband, as Betaflight doesn't by default. A worn radio whose sticks don't
+   centre can have one with `fc::stick_to_command(raw, deadband, 0)` from `rc.hpp`.
 4. **Clear `link_ok` when the radio link is lost.** [Failsafe](4-arming-and-failsafe.md#failsafe)
    depends on it.
 5. **Tune in flight with `set_config()`.** It takes new rates, angle-loop settings, gyro

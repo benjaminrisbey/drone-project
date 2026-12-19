@@ -3,6 +3,7 @@
 add_executable(
   protocols_tests
   test_crc.cpp
+  test_blackbox.cpp
   test_crsf.cpp
   test_dshot.cpp
   test_msp.cpp

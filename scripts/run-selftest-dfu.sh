@@ -36,8 +36,8 @@ set -euo pipefail
 # shellcheck source=scripts/lib/dfu.sh
 source "$(dirname "$0")/lib/dfu.sh"
 
-readonly report=0x2001F000 # the report's page: .report in bsp/lucid_h7/stm32h743.ld
-readonly report_size=4096
+readonly report=0x2001E000 # the report's page: .report in bsp/lucid_h7/stm32h743.ld
+readonly report_size=8192
 # kSaveRequest in bsp/lucid_h7/selftest.cpp, byte for byte.
 readonly save_request='TRY SAVING: the self-test may erase and write this flash sector.'
 

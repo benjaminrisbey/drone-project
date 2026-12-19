@@ -13,7 +13,51 @@ constexpr std::uint8_t kDeviceConfig = 0x11; // bit 0: soft reset
 constexpr std::uint8_t kIntConfig = 0x14;
 constexpr std::uint8_t kTempData1 = 0x1D; // temperature, then accel X/Y/Z, then gyro X/Y/Z
 constexpr std::uint8_t kIntfConfig0 = 0x4C;
+constexpr std::uint8_t kIntfConfig1 = 0x4D;
 constexpr std::uint8_t kPwrMgmt0 = 0x4E;
+
+// INTF_CONFIG1's top two bits switch the chip's "adaptive full-scale range" (AFSR), which the
+// datasheet doesn't describe. It is on after reset. It moves the gyro between two internal ranges
+// at about 100 deg/s, and at each move the gyro's output stops changing for a millisecond or two.
+// ArduPilot found it caused crashes (its pull request 25332); it and Betaflight
+// (accgyro_spi_icm426xx.c) both write 01 to turn it off.
+constexpr std::uint8_t kAfsrMask = 0xC0;
+constexpr std::uint8_t kAfsrOff = 0x40;
+
+// The anti-alias filters, in banks 1 and 2, before the chip brings its samples down to 1 kHz.
+// From reset they are set higher, so more of the motors' noise above 500 Hz gets through and
+// folds back into the band the controller works in. Betaflight sets both to 258 Hz on this chip
+// (accgyro_spi_icm426xx.c), with the datasheet's numbers for that (its table in 5.3): DELT 6,
+// DELTSQR 36, BITSHIFT 10. The chip's output filter (GYRO_ACCEL_CONFIG0) stays as it is, a
+// 250 Hz first order at 1 kHz: Betaflight turns it down only because it reads the chip at 8 kHz
+// and filters the samples itself.
+constexpr std::uint8_t kGyroConfigStatic3 = 0x0C;  // bank 1: GYRO_AAF_DELT
+constexpr std::uint8_t kGyroConfigStatic4 = 0x0D;  // bank 1: GYRO_AAF_DELTSQR, low 8 bits
+constexpr std::uint8_t kGyroConfigStatic5 = 0x0E;  // bank 1: GYRO_AAF_BITSHIFT, DELTSQR's top 4
+constexpr std::uint8_t kAccelConfigStatic2 = 0x03; // bank 2: ACCEL_AAF_DELT, above ACCEL_AAF_DIS
+constexpr std::uint8_t kAccelConfigStatic3 = 0x04; // bank 2: ACCEL_AAF_DELTSQR, low 8 bits
+constexpr std::uint8_t kAccelConfigStatic4 = 0x05; // bank 2: ACCEL_AAF_BITSHIFT, DELTSQR's top 4
+constexpr std::uint8_t kAafDelt = 6;
+constexpr std::uint16_t kAafDeltSqr = 36;
+constexpr std::uint8_t kAafBitshift = 10;
+constexpr std::uint8_t kAafDeltSqrLow = kAafDeltSqr & 0xFFU;
+constexpr std::uint8_t kAafShiftAndDeltSqrHigh =
+    static_cast<std::uint8_t>((kAafBitshift << 4U) | (kAafDeltSqr >> 8U));
+
+// What the anti-alias registers are to hold: bank, register, value.
+struct BankedRegister {
+    std::uint8_t bank{};
+    std::uint8_t reg{};
+    std::uint8_t value{};
+};
+constexpr std::array<BankedRegister, 6> kAntiAlias{{
+    {1, kGyroConfigStatic3, kAafDelt},
+    {1, kGyroConfigStatic4, kAafDeltSqrLow},
+    {1, kGyroConfigStatic5, kAafShiftAndDeltSqrHigh},
+    {2, kAccelConfigStatic2, static_cast<std::uint8_t>(kAafDelt << 1U)}, // and AAF_DIS 0: on
+    {2, kAccelConfigStatic3, kAafDeltSqrLow},
+    {2, kAccelConfigStatic4, kAafShiftAndDeltSqrHigh},
+}};
 constexpr std::uint8_t kGyroConfig0 = 0x4F;
 constexpr std::uint8_t kAccelConfig0 = 0x50;
 constexpr std::uint8_t kIntConfig1 = 0x64;
@@ -41,6 +85,24 @@ bool Icm42688::init() {
     // SPI only: turn the chip's I2C interface off (bits 1:0 = 11), keeping the data big-endian
     // (bits 5:4, set after reset), so noise on the lines can't be taken for an I2C start.
     (void)spi_.write_reg(kIntfConfig0, 0x33);
+    // AFSR off, the register's other bits kept. While the sensors are still off, as Betaflight
+    // does it.
+    const std::uint8_t intf_config1 = spi_.read_reg(kIntfConfig1);
+    (void)spi_.write_reg(kIntfConfig1,
+                         static_cast<std::uint8_t>((intf_config1 & ~kAfsrMask) | kAfsrOff));
+
+    // The anti-alias filters, also while the sensors are off, and read straight back, so that a
+    // write that didn't arrive fails init(). Bank 0 again after, where everything else is.
+    for (const BankedRegister& r : kAntiAlias) {
+        (void)spi_.write_reg(kBankSel, r.bank);
+        (void)spi_.write_reg(r.reg, r.value);
+    }
+    bool anti_alias_set = true;
+    for (const BankedRegister& r : kAntiAlias) {
+        (void)spi_.write_reg(kBankSel, r.bank);
+        anti_alias_set = anti_alias_set && spi_.read_reg(r.reg) == r.value;
+    }
+    (void)spi_.write_reg(kBankSel, 0);
 
     // INT1: push-pull, active high, a short pulse per sample (not latched until read).
     (void)spi_.write_reg(kIntConfig, 0b011);
@@ -56,10 +118,12 @@ bool Icm42688::init() {
     (void)spi_.write_reg(kPwrMgmt0, 0x0F);
     hal::delay_ms(50);
 
-    // Read two settings back: a wiring fault often passes WHO_AM_I and fails here. Both were
-    // written with values unlike their reset values, so they show the writes arrived
-    // (GYRO_CONFIG0 wouldn't: it holds 0x06 from reset).
-    return spi_.read_reg(kIntSource0) == 0x08 && spi_.read_reg(kPwrMgmt0) == 0x0F;
+    // Read settings back: a wiring fault often passes WHO_AM_I and fails here. Each was written
+    // with a value unlike its reset value, so it shows the write arrived (GYRO_CONFIG0 wouldn't:
+    // it holds 0x06 from reset). AFSR is checked too: left on, the gyro stalls in flight.
+    return anti_alias_set && spi_.read_reg(kIntSource0) == 0x08 &&
+           spi_.read_reg(kPwrMgmt0) == 0x0F &&
+           (spi_.read_reg(kIntfConfig1) & kAfsrMask) == kAfsrOff;
 }
 
 bool Icm42688::read(fw::ImuRaw& raw) {

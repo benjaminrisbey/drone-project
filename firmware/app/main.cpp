@@ -2,17 +2,25 @@
 // its bsp/<board>/board.hpp.
 //
 // Start-up: clocks, timers, motors (stopped), what the fault handler left if the last run
-// crashed, settings from flash, serial ports, the battery's voltage, then the IMU. Then the
+// crashed, settings from flash, serial ports, the battery's voltage, the microSD card, then the
+// IMU. Then the
 // loop, for ever:
 //   - take what the receiver sent (CRSF) and what the settings page asked (MSP, answered at once),
-//     and keep the battery's voltage up to date;
+//     keep the battery's voltage up to date, and now and then send it back through the receiver
+//     for the radio to show (CRSF telemetry);
 //   - when the IMU has a new sample (its data-ready pin interrupts at 1 kHz), run one step:
 //     read the IMU, turn the channels into sticks, FlightController::update, send the motors.
 // With no IMU found, the millisecond tick paces the steps instead and every sample is a sensor
-// fault, so the motors stay stopped but the settings link and the receiver still work. While the
-// settings page's motor test runs (disarmed only), its values go to the motors instead. And the
-// loop ends one way: on a board that has a loader, the settings link can ask for a restart into
-// it (LOADER, disarmed only), for the next program.
+// fault, so the motors stay stopped but the settings link and the receiver still work. The same
+// happens if the IMU stops interrupting later: the steps go on, so the ARM switch and failsafe
+// still work and the motors are told to stop, rather than all of it stopping with the IMU.
+// Disarmed with the radio link lost, the motors beep now and then, to find the quad by
+// (fw/beacon.hpp). From arming to disarming each step is logged, in Betaflight's format, to a
+// file on the microSD card (fw/flight_log.hpp), written in the background by the loop. Each step
+// feeds the chip's watchdog, which restarts the chip if the steps stop for longer than kWatchdogMs.
+// While the settings page's motor test runs (disarmed only), its values go to the motors instead.
+// And the loop ends one way: on a board that has a loader, the settings link can ask for a restart
+// into it (LOADER, disarmed only), for the next program.
 
 #include "board.hpp"
 #include "devices/crsf_receiver.hpp"
@@ -20,6 +28,7 @@
 #include "hal/fault.hpp"
 #include "hal/gpio.hpp"
 #include "hal/motors.hpp"
+#include "hal/sd_card.hpp"
 #include "hal/spi.hpp"
 #include "hal/system.hpp"
 #include "hal/time.hpp"
@@ -27,7 +36,11 @@
 
 #include <fc/flight_controller.hpp>
 #include <fc/version.hpp>
+#include <fw/battery.hpp>
+#include <fw/beacon.hpp>
+#include <fw/fat32.hpp>
 #include <fw/fault_report.hpp>
+#include <fw/flight_log.hpp>
 #include <fw/imu_convert.hpp>
 #include <fw/live_data.hpp>
 #include <fw/motor_direction.hpp>
@@ -35,6 +48,7 @@
 #include <fw/rc_mapping.hpp>
 #include <fw/settings_link.hpp>
 #include <fw/settings_store.hpp>
+#include <proto/crsf.hpp>
 #include <proto/dshot.hpp>
 
 #include <algorithm>
@@ -46,11 +60,12 @@
 
 // For the debugger (docs/firmware/1-building-and-flashing.md, "Seeing what it's doing"), so
 // outside the anonymous namespace where it finds them by name.
-volatile std::uint32_t g_slowest_step_us = 0; // the longest a step has taken
-volatile std::uint32_t g_missed_steps = 0;    // samples that arrived while the last was waiting
-volatile std::uint32_t g_steps = 0;           // steps run since start-up
-volatile std::uint8_t g_imu_who_am_i = 0;     // what the IMU's identity register read
-volatile bool g_imu_ok = false;               // the IMU answered and was set up
+volatile std::uint32_t g_slowest_step_us = 0;  // the longest a step has taken
+volatile std::uint32_t g_missed_steps = 0;     // samples that arrived while the last was waiting
+volatile std::uint32_t g_steps = 0;            // steps run since start-up
+volatile std::uint8_t g_imu_who_am_i = 0;      // what the IMU's identity register read
+volatile bool g_imu_ok = false;                // the IMU answered and was set up
+volatile std::uint32_t g_imu_silent_steps = 0; // steps the tick ran because the IMU had stopped
 
 namespace {
 
@@ -63,6 +78,20 @@ constexpr std::uint32_t kLoaderReplyMs = 100;
 // A step's dt is measured, but held inside this range in case a sample went missing.
 constexpr float kMinDt = 0.0005F;
 constexpr float kMaxDt = 0.004F;
+// Ticks (a millisecond each) with no sample from the IMU before the tick runs the steps itself.
+// The IMU's samples and the tick are both 1 kHz, from different clocks, so up to two ticks can
+// come between two samples; a third means at least two samples have gone missing.
+constexpr std::uint32_t kImuSilentTicks = 3;
+// The watchdog restarts the chip if no step has run for this long. A step comes every
+// millisecond. A save, a second or two, feeds it as it waits for the flash; the 100 ms before a
+// restart into the loader don't need to. Then a restart, and the motors' outputs stop.
+constexpr std::uint32_t kWatchdogMs = 250;
+// The most bytes from the settings link taken in one pass of the loop, so that a computer
+// sending without pause can't hold the steps up.
+constexpr int kSettingsBytesPerPass = 64;
+// The battery goes back to the receiver for the radio at most this often, as Betaflight's does
+// (telemetry/crsf.c: every frame in 100 ms).
+constexpr std::uint32_t kTelemetryEveryMs = 100;
 
 board::SettingsPort g_settings_port; // a serial port, or the board's USB socket
 hal::Uart g_receiver_uart;
@@ -71,18 +100,88 @@ hal::SpiDevice g_imu_spi{g_imu_bus, board::kImuCs};
 board::ImuDriver g_imu{g_imu_spi};
 hal::Motors g_motors;
 hal::Battery g_battery;
+fw::BatteryGauge g_battery_gauge;
 devices::CrsfReceiver g_receiver{g_receiver_uart};
 fc::FlightController g_controller;
 fw::MotorTest g_motor_test;
 fw::MotorDirection g_motor_direction;
+fw::DshotBeacon g_beacon;
 // What the motors were last sent: the flight controller's outputs, or the motor test's values.
 std::array<float, 4> g_motor_commands{};
 // What the fault handler wrote down before the restart that began this run, if any.
 std::optional<fw::FaultReport> g_last_fault;
 
-// Set by the IMU's interrupt (or the tick, with no IMU), cleared by the step it starts.
+// The flight log's buffers, where the card's DMA reaches (the linker script's .dma_buffers): the
+// log's bytes on their way to the card, 128 KiB, three seconds of them, for the card's pauses;
+// a sector for the file system's sectors as they are written; one of scratch for finding the
+// volume and planning a log; and two for reading a log back, which hold what they last read.
+constexpr std::size_t kLogRingSectors = 256;
+alignas(32) [[gnu::section(
+    ".dma_buffers")]] std::array<std::uint8_t, kLogRingSectors * fw::kSector> g_log_ring;
+alignas(32) [[gnu::section(".dma_buffers")]] std::array<std::uint8_t, fw::kSector> g_log_meta;
+alignas(32) [[gnu::section(".dma_buffers")]] std::array<std::uint8_t, fw::kSector> g_card_scratch;
+alignas(32) [[gnu::section(".dma_buffers")]] std::array<std::uint8_t, fw::kSector> g_read_sector;
+alignas(32) [[gnu::section(".dma_buffers")]] std::array<std::uint8_t, fw::kSector> g_read_fat;
+
+hal::SdCard g_card;
+
+// The card, waiting for it: only while disarmed.
+class CardSectors final : public fw::SectorDevice {
+public:
+    bool read(std::uint32_t lba, std::span<std::uint8_t> out) override {
+        hal::watchdog_feed();
+        return g_card.read(lba, out);
+    }
+    bool write(std::uint32_t lba, std::span<const std::uint8_t> data) override {
+        if (!g_card.start_write(lba, data)) {
+            return false;
+        }
+        for (;;) {
+            hal::watchdog_feed();
+            const hal::SdCard::Write w = g_card.poll();
+            if (w != hal::SdCard::Write::Busy) {
+                return w == hal::SdCard::Write::Idle;
+            }
+        }
+    }
+};
+
+// The card written in the background: while flying.
+class CardWrites final : public fw::AsyncSectorDevice {
+public:
+    bool start_write(std::uint32_t lba, std::span<const std::uint8_t> data) override {
+        return g_card.start_write(lba, data);
+    }
+    State poll() override {
+        switch (g_card.poll()) {
+        case hal::SdCard::Write::Idle:
+            return State::Idle;
+        case hal::SdCard::Write::Busy:
+            return State::Busy;
+        case hal::SdCard::Write::Failed:
+            break;
+        }
+        return State::Failed;
+    }
+};
+
+CardSectors g_card_sectors;
+CardWrites g_card_writes;
+std::optional<fw::Fat32> g_volume;
+fw::LogFileWriter g_log_writer{g_log_ring, g_log_meta};
+fw::FlightLog g_flight_log{g_log_writer, fc::version(), board::kName};
+// Where the next log's run of free clusters is looked for from: after the last log.
+std::uint32_t g_log_from_cluster = 2;
+// The log being read back over the settings link, and which it is.
+fw::FileReader g_log_reader;
+std::optional<std::uint32_t> g_log_reader_number;
+
+// Set by the IMU's interrupt (or the tick, with no IMU or one that has stopped), cleared by the
+// step it starts. g_sample_from_imu says which: only the IMU's means there is a reading to take.
 volatile bool g_sample_due = false;
 volatile std::uint32_t g_sample_us = 0;
+volatile bool g_sample_from_imu = false;
+volatile std::uint32_t g_ticks_without_sample = 0; // up to kImuSilentTicks
 
 std::uint32_t g_last_tool_ms = 0;
 bool g_tool_seen = false;
@@ -92,18 +191,40 @@ bool g_arm_hold = false;
 bool g_link_ok = false;
 // The settings link has asked for a restart into the chip's loader, and been told yes.
 bool g_loader_asked = false;
+// The receiver's frames of channels counted when the battery was last looked at for telemetry,
+// and when it was last sent.
+std::uint32_t g_telemetry_frames = 0;
+std::uint32_t g_telemetry_ms = 0;
 
-void on_sample_ready() {
+void sample_due(bool from_imu) {
     if (g_sample_due) {
         g_missed_steps = g_missed_steps + 1;
     }
     g_sample_us = hal::micros();
+    g_sample_from_imu = from_imu;
     g_sample_due = true;
 }
 
+// The IMU's data-ready interrupt.
+void on_sample_ready() {
+    g_ticks_without_sample = 0;
+    sample_due(true);
+}
+
+// The millisecond tick. Its priority is below the IMU's interrupt, which mustn't land between
+// counting and setting the sample due.
 void on_tick() {
     if (!g_imu_ok) {
-        on_sample_ready();
+        sample_due(false);
+        return;
+    }
+    const hal::CriticalSection lock;
+    if (g_ticks_without_sample < kImuSilentTicks) {
+        g_ticks_without_sample = g_ticks_without_sample + 1;
+    }
+    if (g_ticks_without_sample >= kImuSilentTicks) {
+        g_imu_silent_steps = g_imu_silent_steps + 1;
+        sample_due(false);
     }
 }
 
@@ -120,6 +241,28 @@ void send_stop() {
     g_motors.write(g_motor_commands);
     hal::delay_us(200);
     g_motors.write(g_motor_commands);
+}
+
+// Gets the next log ready: where it goes on the card, and the card's sectors it will change.
+// Waits for the card, so only while disarmed: at start-up, and once each log is done.
+void prepare_log() {
+    g_log_reader_number.reset(); // the folder is about to change
+    if (!g_volume) {
+        return;
+    }
+    const std::optional<fw::LogPlan> plan =
+        fw::fat32_plan_log(g_card_sectors, *g_volume, g_log_from_cluster, g_card_scratch);
+    if (plan) {
+        (void)g_log_writer.prepare(g_card_sectors, *g_volume, *plan);
+    }
+}
+
+// The card may be read over the settings link: there is one, the quad is disarmed, and no log is
+// being written.
+bool card_readable() {
+    const fw::LogFileWriter::State w = g_log_writer.state();
+    return g_volume.has_value() && g_controller.state().arm_state == fc::ArmState::Disarmed &&
+           w != fw::LogFileWriter::State::Logging && w != fw::LogFileWriter::State::Ending;
 }
 
 class Host final : public fw::SettingsHost {
@@ -158,8 +301,13 @@ public:
         live.time_ms = now;
         fw::fill_from_state(g_controller.state(), live);
         live.motors = g_motor_commands; // what was sent, the motor test's values included
+        // A connected tool is always talking, so these, which need putting right whatever the
+        // tool does, are shown rather than the tool's hold.
         if (live.state == fc::ArmState::Disarmed && live.arm_block != fw::LiveArmBlock::NoLink &&
-            live.arm_block != fw::LiveArmBlock::Calibrating) {
+            live.arm_block != fw::LiveArmBlock::Calibrating &&
+            live.arm_block != fw::LiveArmBlock::Tilted &&
+            live.arm_block != fw::LiveArmBlock::SensorFault &&
+            live.arm_block != fw::LiveArmBlock::RunawayTakeoff) {
             if (tool_talking(now)) {
                 live.arm_block = fw::LiveArmBlock::ToolTalking;
             } else if (g_arm_hold) {
@@ -167,6 +315,7 @@ public:
             }
         }
         live.battery_mv = g_battery.millivolts(); // 0 on a board that can't measure it
+        live.logging = g_flight_log.logging();
         live.link_up = g_link_ok;
         live.slowest_step_us = g_slowest_step_us;
         live.missed_steps = g_missed_steps;
@@ -180,6 +329,47 @@ public:
 
     [[nodiscard]] std::optional<fw::FaultReport> fault() const override {
         return g_last_fault;
+    }
+
+    std::optional<std::size_t> logs(std::size_t first, std::span<fw::LogFile> out) override {
+        if (!card_readable()) {
+            return std::nullopt;
+        }
+        return fw::fat32_logs(g_card_sectors, *g_volume, out, g_card_scratch, first);
+    }
+
+    std::optional<std::size_t> read_log(std::uint32_t number, std::uint32_t offset,
+                                        std::span<std::uint8_t> out) override {
+        if (!card_readable()) {
+            return std::nullopt;
+        }
+        if (g_log_reader_number != number) {
+            // Found in the folder a page at a time, then read from where it was left.
+            std::optional<fw::LogFile> found;
+            std::array<fw::LogFile, 16> page{};
+            for (std::size_t skip = 0; !found; skip += page.size()) {
+                const auto total =
+                    fw::fat32_logs(g_card_sectors, *g_volume, page, g_card_scratch, skip);
+                if (!total) {
+                    return std::nullopt;
+                }
+                const std::size_t here = *total > skip ? std::min(*total - skip, page.size()) : 0;
+                for (std::size_t i = 0; i < here && !found; ++i) {
+                    if (page[i].number == number) {
+                        found = page[i];
+                    }
+                }
+                if (skip + page.size() >= *total) {
+                    break;
+                }
+            }
+            if (!found) {
+                return std::nullopt;
+            }
+            g_log_reader.open(*g_volume, *found);
+            g_log_reader_number = number;
+        }
+        return g_log_reader.read(g_card_sectors, offset, out, g_read_sector, g_read_fat);
     }
 
     // While a motor's ESC is being told which way to turn, every motor stays stopped: the ESC
@@ -213,6 +403,14 @@ public:
     }
 };
 
+// Leaves the bus, as unplugging would, if the settings link's port is one that can (USB): so the
+// computer sees the device go before the loader comes, rather than taking the two for one.
+template <typename Port> void leave_the_bus(Port& port) {
+    if constexpr (requires { port.disconnect(); }) {
+        port.disconnect();
+    }
+}
+
 // LOADER's second half, with its reply already queued for sending: the firmware stops here, and
 // the chip restarts into its own loader. On a board with no loader this is never reached.
 void leave_for_the_loader() {
@@ -223,17 +421,22 @@ void leave_for_the_loader() {
     g_motor_direction.stop();
     send_stop();
     hal::delay_ms(kLoaderReplyMs);
+    leave_the_bus(g_settings_port);
     board::restart_into_loader();
 }
 
-// One control step, for the sample that arrived at `sample_us`.
-void step(std::uint32_t sample_us, std::uint32_t now_ms) {
+// One control step, for the sample that arrived at `sample_us`: from the IMU, or from the tick
+// standing in for an IMU that isn't there or has stopped.
+void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     static std::uint32_t last_sample_us = 0;
     const std::uint32_t start_us = hal::micros();
+    hal::watchdog_feed();
 
     fc::ImuSample imu{};
     fw::ImuRaw raw;
-    if (g_imu_ok && g_imu.read(raw)) {
+    // The tick's samples aren't read: a stopped IMU's registers hold its last reading, or the
+    // values of one that has reset, and the controller would fly on either.
+    if (g_imu_ok && from_imu && g_imu.read(raw)) {
         imu = fw::imu_sample(raw, fw::kGyroCountsPerDps2000, fw::kAccelCountsPerG16,
                              board::kImuAxes, sample_us);
     } else {
@@ -248,7 +451,9 @@ void step(std::uint32_t sample_us, std::uint32_t now_ms) {
 
     g_link_ok = g_receiver.link_ok(now_ms);
     fc::RcInput rc = fw::rc_from_channels(g_receiver.channels_us(), g_link_ok);
-    const bool talking = tool_talking(now_ms);
+    // A motor's direction being sent counts as the tool still talking: it outlasts the 2 s hold,
+    // and arming would cut it short, perhaps with the ESC turning the new way unsaved.
+    const bool talking = tool_talking(now_ms) || g_motor_direction.busy();
     if (talking) {
         g_arm_hold = true;
     } else if (g_arm_hold && !rc.arm_switch) {
@@ -270,10 +475,26 @@ void step(std::uint32_t sample_us, std::uint32_t now_ms) {
             !g_motors.write_command(change->motor, change->command)) {
             g_motors.write(g_motor_commands);
         }
+    } else if (g_beacon.due(now_ms, disarmed, g_link_ok, talking)) {
+        // The lost-model finder: this step's frame is a beep, to every motor, in place of "stop".
+        g_motor_commands = {};
+        if (!g_motors.write_command_to_all(proto::kDshotBeacon1)) {
+            g_motors.write(g_motor_commands);
+        }
     } else {
         g_motor_commands = g_motor_test.commands(now_ms, disarmed).value_or(outputs.m);
         g_motors.write(g_motor_commands);
     }
+
+    // The flight log: begun by arming, a frame a step, ended by disarming. Into memory only:
+    // the loop puts it on the card.
+    const fw::FlightLogStep log_step{.time_us = sample_us,
+                                     .state = &g_controller.state(),
+                                     .rc = &rc,
+                                     .motors = g_motor_commands,
+                                     .battery_mv = g_battery.millivolts(),
+                                     .link_ok = g_link_ok};
+    g_flight_log.step(log_step, g_controller.config(), now_ms);
 
     g_steps = g_steps + 1;
     const std::uint32_t took_us = hal::micros() - start_us;
@@ -282,11 +503,33 @@ void step(std::uint32_t sample_us, std::uint32_t now_ms) {
     }
 }
 
+// The battery, for the radio to show (docs/protocols/1-crsf.md, "Telemetry"): sent just after a
+// frame of channels has come in, as Betaflight's newer CRSF does, so that on a receiver whose
+// two wires are one it can't clash with the next. None while no frames come.
+void send_telemetry(std::uint32_t now_ms) {
+    const std::uint32_t frames = g_receiver.rc_frames();
+    if (frames == g_telemetry_frames) {
+        return;
+    }
+    g_telemetry_frames = frames;
+    if (now_ms - g_telemetry_ms < kTelemetryEveryMs) {
+        return;
+    }
+    g_telemetry_ms = now_ms;
+    // No current or mAh: the current sensor's scale hasn't been checked on the board.
+    const proto::CrsfBattery battery{
+        .decivolts = static_cast<std::uint16_t>((g_battery_gauge.millivolts() + 50U) / 100U),
+        .remaining_percent = g_battery_gauge.percent()};
+    std::array<std::uint8_t, proto::kCrsfBatteryFrameSize> frame{};
+    const std::size_t size = proto::crsf_pack_battery(battery, frame);
+    (void)g_receiver_uart.write(std::span{frame}.first(size));
+}
+
 // The LED says what state it's in: a slow blink disarmed, on armed, a fast flicker in failsafe,
-// and a double blink with no IMU.
+// and a double blink with no IMU readings, whether there was never an IMU or it has stopped.
 void update_led(std::uint32_t now_ms) {
     bool on = false;
-    if (!g_imu_ok) {
+    if (!g_imu_ok || g_controller.state().imu_fault) {
         const std::uint32_t phase = now_ms % 1000U;
         on = phase < 100U || (phase >= 200U && phase < 300U);
     } else {
@@ -329,6 +572,16 @@ int main() {
     (void)g_receiver_uart.init(board::kReceiverUart);
     (void)g_battery.init();
 
+    // The microSD card, for the flight log: started, its volume found, and the first log readied.
+    // A fifth of a second or so, before the IMU's samples start, which would count as missed.
+    if (g_card.init(board::kSdCard)) {
+        g_volume = fw::fat32_mount(g_card_sectors, g_card_scratch);
+        if (g_volume) {
+            g_log_from_cluster = g_volume->next_free_hint;
+            prepare_log();
+        }
+    }
+
     (void)g_imu_bus.init(board::kImuSpi);
     g_imu_spi.init();
     g_imu_ok = g_imu.init();
@@ -337,15 +590,26 @@ int main() {
         (void)hal::exti_enable(board::kImuInt, true, on_sample_ready, 1);
     }
     hal::set_tick_callback(on_tick);
+    // Last, so that nothing slow at start-up comes into it.
+    hal::watchdog_start(kWatchdogMs);
 
     std::array<std::uint8_t, proto::kMspMaxPacket> reply{};
     for (;;) {
         const std::uint32_t now = hal::millis();
         g_receiver.poll(now);
+        g_log_writer.poll(g_card_writes, now);
+        // A log just finished: the next goes after it, readied now while disarmed.
+        if (g_log_writer.state() == fw::LogFileWriter::State::Done &&
+            g_controller.state().arm_state == fc::ArmState::Disarmed) {
+            g_log_from_cluster = g_log_writer.plan().first_cluster + g_log_writer.clusters_used();
+            prepare_log();
+        }
         g_battery.poll(now);
+        g_battery_gauge.update(g_battery.millivolts(), now);
+        send_telemetry(now);
 
         std::uint8_t byte = 0;
-        while (g_settings_port.read(byte)) {
+        for (int i = 0; i < kSettingsBytesPerPass && g_settings_port.read(byte); ++i) {
             const std::size_t size = link.on_byte(byte, reply);
             if (size > 0) {
                 (void)g_settings_port.write(std::span{reply}.first(size));
@@ -360,15 +624,17 @@ int main() {
         }
 
         if (g_sample_due) {
-            // Take the sample's time and clear the flag together, so an interrupt between the two
-            // can't be lost.
+            // Take the sample and clear the flag together, so an interrupt between the two can't
+            // be lost.
             std::uint32_t sample_us = 0;
+            bool from_imu = false;
             {
                 const hal::CriticalSection lock;
                 sample_us = g_sample_us;
+                from_imu = g_sample_from_imu;
                 g_sample_due = false;
             }
-            step(sample_us, now);
+            step(sample_us, from_imu, now);
         }
 
         update_led(now);

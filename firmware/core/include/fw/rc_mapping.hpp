@@ -1,9 +1,10 @@
 // The radio's channels, in microseconds, into the flight controller's RcInput.
 //
 // Channel order is the Boxer's ELRS default, AETR: 1 roll, 2 pitch, 3 throttle, 4 yaw, then
-// 5 the ARM switch and 6 the mode switch (low acro, middle angle, high angle plus the RTH flag).
-// The sticks get the same deadband and expo as the simulator's radio (sim/core/src/radio.cpp),
-// so the quad feels the same on the bench as in the sim.
+// 5 the ARM switch and 6 the mode switch: down angle mode, middle and up acro, as Betaflight is
+// set up on our Lucid H7 (fc::mode_from_switch). Up also sets the RTH flag.
+// The sticks go on as they are, as the simulator's radio passes them (sim/core/src/radio.cpp):
+// the curve that gives them their feel is the rates', in the flight controller.
 #pragma once
 
 #include <fc/types.hpp>
@@ -26,7 +27,8 @@ struct ChannelMap {
 [[nodiscard]] float channel_to_unit(std::uint16_t us) noexcept;
 
 // The pilot's input from the channels. A channel the radio didn't send counts as centred, except
-// the throttle and the arm switch, which count as low: a missing mode channel means angle mode.
+// the throttle, the arm switch and the mode switch, which count as down: a missing mode channel
+// means angle mode.
 // `link_ok` is passed straight through: the link watchdog decides it.
 [[nodiscard]] fc::RcInput rc_from_channels(std::span<const std::uint16_t> channels_us, bool link_ok,
                                            const ChannelMap& map = {}) noexcept;

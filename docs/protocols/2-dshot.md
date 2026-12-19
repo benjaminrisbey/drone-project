@@ -96,12 +96,14 @@ sent.
 
 ## Commands
 
-The values 1 to 47 aren't throttle: each tells the ESC to do something. We send three, and only
-to change which way a motor turns
-([A motor's direction](../firmware/3-settings-link.md#a-motors-direction)):
+The values 1 to 47 aren't throttle: each tells the ESC to do something. We send four: three to
+change which way a motor turns
+([A motor's direction](../firmware/3-settings-link.md#a-motors-direction)), and one to beep, to
+find a lost quad by ([the lost-model finder](../firmware/index.md#the-lost-model-finder)):
 
 | Value | Tells the ESC | Its frame |
 |---|---|---|
+| 1 | Beep: the first of its five beacon tones | `0x0033` |
 | 7 | Turn the normal way | `0x00FF` |
 | 8 | Turn the reversed way | `0x0110` |
 | 12 | Store its settings, so they outlast a power cut | `0x0198` |
@@ -116,11 +118,13 @@ how the motor's three wires are soldered.
   as turning.
 - **Several times in a row.** AM32 acts on the sixth of the same command running, and a frame
   of anything else starts the count again. So one damaged frame can't change a setting. We send
-  each ten times, a millisecond apart, as Betaflight does.
+  each ten times, a millisecond apart, as Betaflight does. A beacon is the exception, since it
+  changes nothing: AM32 plays it on one frame, and one is what Betaflight and we send.
 - **A command is also a stop:** the ESC takes its throttle as 0.
 
-`Motors::write_command()` sends one motor a command and the other three "stop", in one frame.
-Both boards' self-tests read that frame back from the pins (`DShot command on the pins`).
+`Motors::write_command()` sends one motor a command and the other three "stop", in one frame,
+and `write_command_to_all()` the same command to all four. The self-test reads both back from
+the pins (`DShot command on the pins`, `DShot beacon on the pins`).
 
 What AM32 does with a command is read from its public source (`Src/dshot.c`), not from the
 build TBS put on our ESC. Ours has taken 8 and 12 as that source says: two motors
@@ -131,18 +135,18 @@ build TBS put on our ESC. Ours has taken 8 and 12 as that source says: two motor
 While armed, the mixer keeps every motor at least at the idle, `motor_idle`
 ([Arming](../flight-controller/4-arming-and-failsafe.md#arming)). Its default, 0.055, goes out as
 158, the same value Betaflight sends at its default idle. So the motors keep turning with the
-throttle down, and a correction never has to start a stopped motor in flight. A 0, and so a stop
-frame, goes out only while disarmed, and for a step whose IMU reading was bad
-([A bad sensor reading](../flight-controller/4-arming-and-failsafe.md#a-bad-sensor-reading)).
-That holds while `motor_idle` is above 0: the settings allow 0, which lets an armed motor stop.
+throttle down, and a correction never has to start a stopped motor in flight. With the idle set
+to 0, an armed motor still gets 48, the lowest throttle, as on Betaflight. A 0, and so a stop
+frame, goes out only while disarmed, and while the IMU's readings have been bad for longer than
+20 ms ([A bad sensor reading](../flight-controller/4-arming-and-failsafe.md#a-bad-sensor-reading)).
 
 ## Not done yet
 
 - **Bidirectional DShot.** The ESC can answer every frame on the same wire with its motor's
   speed, which an RPM filter uses to take motor noise out of the gyro. It needs the signal and
   the checksum inverted, and the pin turned round after each frame to hear the answer.
-- **The other commands,** such as beeps, and turning the motors both ways for flying upside
-  down.
+- **The other commands,** such as the other beacon tones, and turning the motors both ways for
+  flying upside down.
 
 ## Worth knowing
 

@@ -47,6 +47,9 @@
 
             # The scripts written in Python (scripts/): they use only what comes with it
             python3
+
+            # scripts/check-flight-log.sh: mkfs.fat and fsck.fat, for the flight log's FAT32
+            dosfstools
           ];
 
           # Libraries CMake finds instead of downloading (see cmake/Dependencies.cmake).

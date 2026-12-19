@@ -117,7 +117,11 @@ void init() noexcept {
 
     // The regulator's highest setting short of the one only revision V has: "voltage scale 1",
     // needed above 300 MHz. It starts at scale 3. Without it the chip must stay as it is.
+    // The flag that says it's ready was set at scale 3 too, and may not have dropped yet when it
+    // is first read: so the register is read back once first, as ST's HAL does
+    // (__HAL_PWR_VOLTAGESCALING_CONFIG: "delay after setting the voltage scaling").
     PWR->D3CR = (PWR->D3CR & ~PWR_D3CR_VOS) | PWR_D3CR_VOS_1 | PWR_D3CR_VOS_0;
+    (void)PWR->D3CR;
     const bool voltage_ready = wait_bits(PWR->D3CR, PWR_D3CR_VOSRDY, PWR_D3CR_VOSRDY, 1'000'000);
 
     // The board's 8 MHz crystal. A crystal takes a few milliseconds to start; if it doesn't,

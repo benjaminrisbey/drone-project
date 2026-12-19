@@ -34,10 +34,34 @@ std::uint16_t saturate_u16(std::uint32_t value) noexcept {
 
 } // namespace
 
+LiveArmBlock live_arm_block(fc::ArmBlock block) noexcept {
+    switch (block) {
+    case fc::ArmBlock::None:
+        return LiveArmBlock::None;
+    case fc::ArmBlock::NoLink:
+        return LiveArmBlock::NoLink;
+    case fc::ArmBlock::NotCalibrated:
+        return LiveArmBlock::Calibrating;
+    case fc::ArmBlock::SwitchOff:
+        return LiveArmBlock::SwitchOff;
+    case fc::ArmBlock::ThrottleHigh:
+        return LiveArmBlock::ThrottleHigh;
+    case fc::ArmBlock::SwitchNotCycled:
+        return LiveArmBlock::SwitchNotCycled;
+    case fc::ArmBlock::Tilted:
+        return LiveArmBlock::Tilted;
+    case fc::ArmBlock::SensorFault:
+        return LiveArmBlock::SensorFault;
+    case fc::ArmBlock::RunawayTakeoff:
+        return LiveArmBlock::RunawayTakeoff;
+    }
+    return LiveArmBlock::NoLink; // can't happen: every reason is listed
+}
+
 void fill_from_state(const fc::State& state, LiveData& live) noexcept {
     constexpr float kDegPerRad = 180.0F / std::numbers::pi_v<float>;
     live.state = state.arm_state;
-    live.arm_block = static_cast<LiveArmBlock>(state.arm_block);
+    live.arm_block = live_arm_block(state.arm_block);
     live.angle_mode = state.mode == fc::Mode::Angle;
     live.sensor_fault = state.imu_fault;
     const fc::Euler euler = fc::to_euler(state.attitude);
@@ -58,6 +82,7 @@ void encode_live(const LiveData& live, proto::ByteWriter& out) noexcept {
     flags |= live.angle_mode ? 0x02U : 0U;
     flags |= live.sensor_fault ? 0x04U : 0U;
     flags |= live.unsaved ? 0x08U : 0U;
+    flags |= live.logging ? 0x10U : 0U;
     out.u8(flags);
     for (const fc::Vec3& v : {live.attitude_deg, live.gyro_dps, live.rate_target_dps}) {
         out.i16(tenths_i16(v.x));

@@ -14,6 +14,9 @@ browser (docs/firmware/3-settings-link.md).
                                             keep it: WAY is normal or reversed. Propellers off.
     settings_link.py PORT watch SECONDS     live data every 100 ms: the board's clock and timings
     settings_link.py PORT raw [SECONDS]     print whatever the board sends unasked
+    settings_link.py PORT logs              the flight logs on the microSD card
+    settings_link.py PORT log N FILE        copy flight log N off the card into FILE, for
+                                            Blackbox Explorer (disarmed only)
 
 PORT is the Lucid's own USB socket: on Linux, /dev/ttyACM0, or the next one up if an ST-Link
 plugged in first took that one. Like any request on the link, each of these stops the quad arming
@@ -34,12 +37,14 @@ import time
 HELLO, LIVE, SETTING, SET, SAVE, RESET = 0x5000, 0x5001, 0x5010, 0x5011, 0x5012, 0x5013
 DIRECTION = 0x5021
 LOADER = 0x5030
+LOGS, LOG_READ = 0x5040, 0x5041
 
 # LIVE's "state" and "why it won't arm" numbers, and the bits of its flags.
 STATES = ["disarmed", "armed", "failsafe"]
 BLOCKS = ["nothing", "no radio link", "gyro calibrating", "ARM switch off", "throttle up",
-          "ARM switch not turned off first", "a tool is talking"]
-FLAGS = ["link up", "angle mode", "sensor fault", "unsaved"]
+          "ARM switch not turned off first", "a tool is talking", "tilted",
+          "sensor fault", "runaway takeoff"]
+FLAGS = ["link up", "angle mode", "sensor fault", "unsaved", "logging"]
 
 
 def crc8(data, crc=0):
@@ -246,6 +251,43 @@ def main():
                 sys.stdout.flush()
     elif command == "watch":
         watch(fd, float(args[0]))
+    elif command == "logs":
+        first, shown = 0, 0
+        while True:
+            direction, d, ms = ask(fd, LOGS, struct.pack("<H", first))
+            if direction != ">":
+                raise SystemExit("LOGS ! refused: no card, armed, or a log still being written")
+            total, here = struct.unpack_from("<HB", d, 0)
+            for i in range(here):
+                number, size = struct.unpack_from("<II", d, 3 + 8 * i)
+                print(f"  LOG{number:05d}.BFL  {size:>10,} bytes")
+            shown += here
+            first += here
+            if here == 0 or first >= total:
+                break
+        print(f"{total} logs")
+    elif command == "log":
+        number, path = int(args[0]), args[1]
+        data = bytearray()
+        start = time.monotonic()
+        while True:
+            direction, d, ms = ask(fd, LOG_READ, struct.pack("<II", number, len(data)))
+            if direction != ">":
+                raise SystemExit(f"LOG_READ ! refused at byte {len(data)}: no such log, no card, "
+                                 f"or armed")
+            offset = struct.unpack_from("<I", d, 0)[0]
+            if offset != len(data):
+                raise SystemExit(f"asked for byte {len(data)}, got byte {offset}")
+            if len(d) == 4:
+                break
+            data += d[4:]
+            if len(data) % (120 * 2000) < 120:
+                print(f"\r  {len(data):,} bytes", end="", flush=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        took = time.monotonic() - start
+        print(f"\rLOG{number:05d}.BFL: {len(data):,} bytes into {path} in {took:.1f} s "
+              f"({len(data) / took / 1000:.0f} kB/s)")
     else:
         raise SystemExit(__doc__)
 

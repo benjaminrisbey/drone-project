@@ -1,4 +1,5 @@
-// Pin interrupts (EXTI), the settings' flash sector and restarting, on the STM32H743.
+// Pin interrupts (EXTI), the settings' flash sector, the watchdog and restarting, on the
+// STM32H743.
 //
 // The H7's EXTI (RM0433, chapter 20): the sixteen pin lines are in the registers numbered 1, and
 // the CPU's mask and pending registers sit apart from the edge selection.
@@ -21,9 +22,14 @@
 //     a board that faults at every start. So the sector is first read with that one fault
 //     ignored (read_flash_word), and a sector with such a word counts as holding nothing. The
 //     next save erases it, which mends it (4.3.10).
+//
+// Its watchdog is IWDG1 (RM0433, chapter 45), counting down on the 32 kHz LSI oscillator, which
+// starting it switches on. A system reset stops it, so the restart into the chip's loader
+// (board.cpp) leaves the loader without one; and ST's loaders feed it anyway (AN2606).
 
 #include "hal/system.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <stm32h7xx.h>
@@ -37,6 +43,16 @@ extern const std::uint8_t __settings_end[];
 namespace {
 
 std::array<hal::EdgeCallback, 16> g_exti_callbacks{}; // by line, which is the pin number
+
+bool g_watchdog_running = false;
+
+// The keys IWDG_KR takes (RM0433, 45.4.1).
+constexpr std::uint32_t kWatchdogStart = 0xCCCCU;
+constexpr std::uint32_t kWatchdogUnlock = 0x5555U;
+constexpr std::uint32_t kWatchdogFeed = 0xAAAAU;
+// The LSI's 32 kHz divided by 32 (PR 3): a count every millisecond, from a reload of 12 bits.
+constexpr std::uint32_t kWatchdogDivideBy32 = 3;
+constexpr std::uint32_t kWatchdogMostCounts = 0xFFF;
 
 void serve_lines(std::uint32_t first, std::uint32_t last) noexcept {
     for (std::uint32_t line = first; line <= last; ++line) {
@@ -108,13 +124,15 @@ bool settings_are_a_bank2_sector() noexcept {
 // revision V of the chip, where BSY can come and go during a write: ST's AN5312), nothing
 // running, and nothing left in the buffer a flash word is collected in. An erase takes 1.1 s,
 // 2.2 s at most (the data sheet, DS12110, table 140); this gives up after some tens of seconds,
-// counted in tries because it must work with no timer running.
+// counted in tries because it must work with no timer running. It feeds the watchdog as it
+// waits, whose timeout is far shorter than an erase.
 bool bank2_idle() noexcept {
     constexpr std::uint32_t kTries = 2'000'000'000U;
     for (std::uint32_t i = 0; i < kTries; ++i) {
         if ((FLASH->SR2 & (FLASH_SR_BSY | FLASH_SR_QW | FLASH_SR_WBNE)) == 0) {
             return true;
         }
+        hal::watchdog_feed();
     }
     return false;
 }
@@ -332,6 +350,29 @@ bool settings_flash_write(std::span<const std::uint8_t> bytes) noexcept {
         ok = read_flash_word(start + offset, found) && found == flash_word_of(bytes, offset);
     }
     return ok;
+}
+
+void watchdog_start(std::uint32_t timeout_ms) noexcept {
+    // Stopped while a debugger holds the CPU, or every breakpoint would restart the chip.
+    DBGMCU->APB4FZ1 |= DBGMCU_APB4FZ1_DBG_IWDG1;
+
+    IWDG1->KR = kWatchdogStart;
+    IWDG1->KR = kWatchdogUnlock;
+    IWDG1->PR = kWatchdogDivideBy32;
+    IWDG1->RLR = std::clamp<std::uint32_t>(timeout_ms, 1U, kWatchdogMostCounts);
+    IWDG1->KR = kWatchdogFeed;
+    g_watchdog_running = true;
+    // Not waited for: the new values reach the watchdog after up to six ticks of its clock as it
+    // was divided before (IWDG_SR's PVU and RVU; ST's HAL allows 48 ms). Coming from the chip's
+    // loader, which sets the slowest division, that measured 40 ms on the board, with the IMU's
+    // interrupt already on: 40 missed steps at every start. Until then the watchdog runs on its
+    // old values, a reload of 4095 at /4 or slower: half a second or more, never less.
+}
+
+void watchdog_feed() noexcept {
+    if (g_watchdog_running) {
+        IWDG1->KR = kWatchdogFeed;
+    }
 }
 
 void system_reset() noexcept {

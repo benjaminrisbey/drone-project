@@ -1,12 +1,26 @@
 #include "fc/rate_controller.hpp"
 
+#include "fc/rc.hpp"
 #include "fc/sticks.hpp"
-#include "fc/vec3.hpp"
 
 namespace fc {
 
-Vec3 rate_setpoint_dps(const RcInput& rc, Vec3 max_rate_dps) noexcept {
-    return elementwise_product(stick_demand(rc), max_rate_dps);
+namespace {
+
+Vec3 through_rates(Vec3 sticks, const RateConfig& cfg) noexcept {
+    return {.x = actual_rate_dps(sticks.x, cfg.center_dps.x, cfg.max_rate_dps.x, cfg.expo.x),
+            .y = actual_rate_dps(sticks.y, cfg.center_dps.y, cfg.max_rate_dps.y, cfg.expo.y),
+            .z = actual_rate_dps(sticks.z, cfg.center_dps.z, cfg.max_rate_dps.z, cfg.expo.z)};
+}
+
+} // namespace
+
+Vec3 rate_setpoint_dps(const RcInput& rc, const RateConfig& cfg) noexcept {
+    return through_rates(stick_demand(rc), cfg);
+}
+
+Vec3 full_stick_rate_dps(const RateConfig& cfg) noexcept {
+    return through_rates({.x = 1.0F, .y = 1.0F, .z = 1.0F}, cfg);
 }
 
 RateController::RateController() noexcept : RateController(RateConfig{}) {}
@@ -26,6 +40,12 @@ Vec3 RateController::update(Vec3 setpoint_dps, Vec3 measured_dps, float throttle
 void RateController::reset() noexcept {
     for (Pid& p : pid_) {
         p.reset();
+    }
+}
+
+void RateController::clear_i() noexcept {
+    for (Pid& p : pid_) {
+        p.clear_i();
     }
 }
 

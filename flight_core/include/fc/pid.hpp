@@ -44,6 +44,9 @@ public:
     // are off.
     void reset() noexcept;
 
+    // Forgets the I term alone. The last measurement and the D filter stay, so D carries on.
+    void clear_i() noexcept;
+
     [[nodiscard]] const PidTerms& terms() const noexcept;
     [[nodiscard]] const PidGains& gains() const noexcept;
 

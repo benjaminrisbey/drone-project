@@ -56,6 +56,21 @@ link:
   - "firmware/tests/settings_link/**"
   - "scripts/check-settings-link.sh"
 
+# The flight log end to end: the libraries it is written with, the simulated flight it logs, and
+# the check that decodes it with Betaflight's own decoder.
+flightlog:
+  - *tooling
+  - "CMakeLists.txt"
+  - "CMakePresets.json"
+  - "cmake/**"
+  - "flight_core/**"
+  - "protocols/**"
+  - "firmware/core/**"
+  - "firmware/tests/flight_log/**"
+  - "sim/core/**"
+  - "scripts/check-flight-log.sh"
+  - "scripts/fat32_extract.py"
+
 # The wiki: its pages and its settings.
 docs:
   - *tooling

@@ -6,8 +6,9 @@
 // draw the scene (scene/) and the HUD over it (hud/). The steps run in a sim::SimRunner
 // (sim_runner.hpp), as they do in Unreal: each is sim::step(), in which a simulated, noisy IMU
 // reads the quad, the flight controller turns that reading and the sticks into motor commands, and
-// the quad's motors and body respond. The MODE switch picks acro, where the sticks set rotation
-// rates, or angle mode, where they set a tilt and the quad levels itself when they are let go. The
+// the quad's motors and body respond. The MODE switch picks angle mode when it's down, where the
+// sticks set a tilt and the quad levels itself when they are let go, or acro in the middle or up,
+// where they set rotation rates: as Betaflight is set up on the real quad. The
 // motors only run once armed: ARM switched off, then on with the throttle down. Losing the radio
 // link levels the quad for a second, then stops the motors. The hoops are solid: the quad bounces
 // off them, as off the ground.

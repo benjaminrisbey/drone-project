@@ -5,6 +5,7 @@
 #include <fc/math.hpp>
 #include <fc/quaternion.hpp>
 #include <fc/rate_controller.hpp>
+#include <fc/rc.hpp>
 #include <fc/vec3.hpp>
 
 #include "flight_helpers.hpp"
@@ -34,6 +35,13 @@ float tilt_deg(const sim::SimState& s) {
 
 // Angle mode's tilt at full stick.
 const float kMaxTiltDeg = fc::AngleConfig{}.max_tilt_deg;
+
+// The tilt a roll or pitch stick asks for: as Betaflight's angle mode, the stick through the
+// default rates (70 x + 600 x |x| deg/s), as a share of full stick's 670, times the limit.
+double tilt_for_stick_deg(float stick) {
+    const auto x = static_cast<double>(stick);
+    return static_cast<double>(kMaxTiltDeg) * ((70.0 * x) + (600.0 * x * std::fabs(x))) / 670.0;
+}
 
 } // namespace
 
@@ -76,7 +84,7 @@ TEST_CASE("angle mode: pitch stick forward tilts the nose down", "[angle mode]")
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.pitch = 0.6F;
     flight_test::run(s, rc, 1.5F);
-    CHECK_THAT(pitch_deg(s), WithinAbs(-0.6 * static_cast<double>(kMaxTiltDeg), 2.0));
+    CHECK_THAT(pitch_deg(s), WithinAbs(-tilt_for_stick_deg(0.6F), 2.0)); // about 21 degrees
 }
 
 TEST_CASE("angle mode: letting go of the sticks levels the quad within a second", "[angle mode]") {
@@ -118,7 +126,7 @@ TEST_CASE("angle mode: it tilts and levels off calmly when the commands reach th
     fc::RcInput rc = flight.take_off(fc::Mode::Angle, 100.0F);
     rc.roll = 0.5F;
     flight.run(rc, 1.0F);
-    CHECK_THAT(roll_deg(flight.s), WithinAbs(static_cast<double>(0.5F * kMaxTiltDeg), 2.0));
+    CHECK_THAT(roll_deg(flight.s), WithinAbs(tilt_for_stick_deg(0.5F), 2.0));
     rc.roll = 0.0F;
     flight.run(rc, 1.0F);
     CHECK(tilt_deg(flight.s) < 2.0F);
@@ -153,7 +161,9 @@ TEST_CASE("angle mode: the yaw stick still sets a rotation rate", "[angle mode]"
     rc.yaw = 0.5F;
     flight_test::run(s, rc, 0.5F);
     // Within 5 %: for the first second yaw's I term carries the rate a few percent past.
-    const double expected = 0.5 * static_cast<double>(fc::RateConfig{}.max_rate_dps.z);
+    const fc::RateConfig rates;
+    const auto expected = static_cast<double>(
+        fc::actual_rate_dps(0.5F, rates.center_dps.z, rates.max_rate_dps.z, rates.expo.z));
     CHECK_THAT(fc::rad_to_deg(s.quad.state().rate_rps.z), WithinAbs(expected, 0.05 * expected));
     CHECK(tilt_deg(s) < 3.0F);
 }
@@ -181,14 +191,13 @@ TEST_CASE("angle mode: the view shows the mode and the command", "[angle mode]")
     rc.roll = 0.4F;
     sim::step(s, rc, flight_test::kDt);
     CHECK(s.controller.state().mode == fc::Mode::Angle);
-    CHECK_THAT(s.controller.state().command.roll_deg,
-               WithinAbs(0.4 * static_cast<double>(fc::AngleConfig{}.max_tilt_deg), 1e-4));
+    CHECK_THAT(s.controller.state().command.roll_deg, WithinAbs(tilt_for_stick_deg(0.4F), 1e-4));
 }
 
 TEST_CASE("angle mode: the MODE switch flips between acro and angle in flight", "[angle mode]") {
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 100.0F);
-    rc.roll = 0.2F; // acro: keep rolling
+    rc.roll = 0.3F; // acro: keep rolling, at 75 dps
     flight_test::run(s, rc, 0.3F);
     REQUIRE(roll_deg(s) > 15.0F);
     rc.roll = 0.0F;

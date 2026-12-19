@@ -76,6 +76,12 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
     case kMsgLoader:
         ok = loader();
         break;
+    case kMsgLogs:
+        ok = logs(in, reply);
+        break;
+    case kMsgLogRead:
+        ok = log_read(in, reply);
+        break;
     default:
         break;
     }
@@ -206,6 +212,44 @@ bool SettingsLink::direction(proto::ByteReader& request, proto::ByteWriter& repl
 
 bool SettingsLink::loader() noexcept {
     return host_.changes_allowed() && host_.restart_into_loader();
+}
+
+// LOGS: u16 the first wanted. Reply: u16 how many there are in all, u8 how many follow, then
+// each one's u32 number and u32 size.
+bool SettingsLink::logs(proto::ByteReader& request, proto::ByteWriter& reply) noexcept {
+    const std::uint16_t first = request.u16();
+    std::array<LogFile, kLogsPerReply> page{};
+    const std::optional<std::size_t> total = request.ok() ? host_.logs(first, page) : std::nullopt;
+    if (!total) {
+        return false;
+    }
+    const std::size_t here =
+        *total > first ? std::min(*total - first, page.size()) : std::size_t{0};
+    reply.u16(static_cast<std::uint16_t>(std::min<std::size_t>(*total, 0xFFFF)));
+    reply.u8(static_cast<std::uint8_t>(here));
+    for (std::size_t i = 0; i < here; ++i) {
+        reply.u32(page[i].number);
+        reply.u32(page[i].size);
+    }
+    return true;
+}
+
+// LOG_READ: u32 the log's number, u32 where in it. Reply: u32 where, then the bytes from there,
+// at most kLogReadBytes: none at its end.
+bool SettingsLink::log_read(proto::ByteReader& request, proto::ByteWriter& reply) noexcept {
+    const std::uint32_t number = request.u32();
+    const std::uint32_t offset = request.u32();
+    std::array<std::uint8_t, kLogReadBytes> bytes{};
+    const std::optional<std::size_t> n =
+        request.ok() ? host_.read_log(number, offset, bytes) : std::nullopt;
+    if (!n) {
+        return false;
+    }
+    reply.u32(offset);
+    for (std::size_t i = 0; i < *n; ++i) {
+        reply.u8(bytes[i]);
+    }
+    return true;
 }
 
 } // namespace fw

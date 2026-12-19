@@ -83,6 +83,21 @@ TEST_CASE("pid I starts unwinding as soon as the error changes sign (no windup)"
     CHECK_THAT(pid.terms().i, WithinAbs(0.3 - 0.1, 1e-6)); // one step of 10 x -10 x 0.001
 }
 
+TEST_CASE("pid clear_i forgets the I term alone: D still compares with the last measurement",
+          "[pid]") {
+    fc::Pid pid({.ki = 10.0F, .kd = 0.01F, .i_limit = 1.0F}); // D unfiltered
+    for (int i = 0; i < 100; ++i) {
+        pid.update(10.0F, 0.0F, kDt);
+    }
+    REQUIRE(pid.terms().i > 0.0F);
+    pid.clear_i();
+    CHECK(pid.terms().i == 0.0F);
+    // The measurement moves by 1 in a step: D is -0.01 x 1 / 0.001. After reset() it would be 0.
+    pid.update(10.0F, 1.0F, kDt, false);
+    CHECK(pid.terms().i == 0.0F);
+    CHECK_THAT(pid.terms().d, WithinAbs(-10.0, 1e-3));
+}
+
 TEST_CASE("pid with integrate off holds its I term rather than clearing it", "[pid]") {
     fc::Pid pid(i_only(1.0F, 10.0F));
     for (int i = 0; i < 100; ++i) {

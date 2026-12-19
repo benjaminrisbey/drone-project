@@ -7,6 +7,7 @@
 #include <sim/motor.hpp>
 #include <sim/simulation.hpp>
 
+#include <fc/rc.hpp>
 #include <fc/types.hpp>
 
 #include <cmath>
@@ -16,6 +17,24 @@
 namespace flight_test {
 
 inline constexpr float kDt = 0.001F; // the simulation's fixed step
+
+// The stick, -1 .. +1, that asks for `rate_dps` through these rates (fc::actual_rate_dps): the
+// curve run backwards, by halving, since it only ever rises.
+inline float stick_for_rate(float rate_dps, float center_dps, float max_dps, float expo) {
+    const float want = std::fabs(rate_dps);
+    float low = 0.0F;
+    float high = 1.0F;
+    for (int i = 0; i < 40; ++i) {
+        const float mid = 0.5F * (low + high);
+        if (fc::actual_rate_dps(mid, center_dps, max_dps, expo) < want) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    const float stick = 0.5F * (low + high);
+    return rate_dps < 0.0F ? -stick : stick;
+}
 
 // Sticks centred, throttle down, ARM off, the radio link up.
 inline fc::RcInput idle(fc::Mode mode = fc::Mode::Acro) {

@@ -17,4 +17,5 @@
 #include "../../../../../../flight_core/src/pid.cpp"
 #include "../../../../../../flight_core/src/rate_controller.cpp"
 #include "../../../../../../flight_core/src/rc.cpp"
+#include "../../../../../../flight_core/src/runaway.cpp"
 #include "../../../../../../flight_core/src/version.cpp"

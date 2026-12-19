@@ -134,6 +134,16 @@ public:
         return false;
     }
 
+    // No card here, and the settings page doesn't ask for logs yet.
+    std::optional<std::size_t> logs(std::size_t /*first*/,
+                                    std::span<fw::LogFile> /*out*/) override {
+        return std::nullopt;
+    }
+    std::optional<std::size_t> read_log(std::uint32_t /*number*/, std::uint32_t /*offset*/,
+                                        std::span<std::uint8_t> /*out*/) override {
+        return std::nullopt;
+    }
+
     fc::Config cfg{};
     fc::ArmState state{fc::ArmState::Disarmed};
     bool save_works{true};

@@ -21,6 +21,10 @@ inline constexpr std::uint16_t kDshotThrottleMax = 2047;
 // send ten, as Betaflight does), so that a single damaged frame can't change a setting. They are
 // sent with the telemetry bit set: BLHeli_S ignores a command without it.
 inline constexpr std::uint16_t kDshotCommandMax = 47;
+// A beep from the motor itself, the first of the ESC's five beacon tones: the lost-model finder.
+// Only this changes no setting, so an ESC plays it at once, on one frame (AM32: "beacons: go on
+// right away").
+inline constexpr std::uint16_t kDshotBeacon1 = 1;
 // Which way the motor turns from now on: the ESC's normal way, or the other. DShot's own list
 // calls these "spin direction 1" and "2". (Its 20 and 21 turn a motor round for the moment,
 // and AM32 never stores those.)

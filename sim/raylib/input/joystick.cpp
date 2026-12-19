@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <span>
 #include <string_view>
 
 namespace sim {
@@ -85,13 +86,19 @@ int first_gamepad() {
     return -1;
 }
 
-// The joystick's axes, -1 .. +1; any it doesn't have read 0.
-std::array<float, kMaxAxes> read_axes(int gamepad) {
-    std::array<float, kMaxAxes> axes{};
-    const int count = std::min(GetGamepadAxisCount(gamepad), kMaxAxes);
+// The joystick's axes, -1 .. +1, and how many it has; the rest read 0.
+struct Axes {
+    std::array<float, kMaxAxes> values{};
+    std::size_t count{};
+};
+
+Axes read_axes(int gamepad) {
+    Axes axes;
+    const int count = std::clamp(GetGamepadAxisCount(gamepad), 0, kMaxAxes);
     for (int i = 0; i < count; ++i) {
-        axes[static_cast<std::size_t>(i)] = GetGamepadAxisMovement(gamepad, i);
+        axes.values[static_cast<std::size_t>(i)] = GetGamepadAxisMovement(gamepad, i);
     }
+    axes.count = static_cast<std::size_t>(count);
     return axes;
 }
 
@@ -111,8 +118,11 @@ RadioReading read_radio() {
     if (gamepad < 0) {
         return reading; // no radio: everything at rest, and the link lost
     }
-    const std::array<float, kMaxAxes> axes = read_axes(gamepad);
-    reading.rc = rc_input_from_axes(axes, kLayout);
+    const Axes read = read_axes(gamepad);
+    const std::array<float, kMaxAxes>& axes = read.values;
+    // Only the axes it has: one it lacks then reads as rc_input_from_axes says, which for the
+    // MODE switch is down, angle mode, not 0, which is acro.
+    reading.rc = rc_input_from_axes(std::span{axes}.first(read.count), kLayout);
     reading.sticks = {.roll = axis(axes, kLayout.roll),
                       .pitch = axis(axes, kLayout.pitch),
                       .yaw = axis(axes, kLayout.yaw),
