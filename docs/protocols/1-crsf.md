@@ -144,10 +144,12 @@ sends only the battery.
   and the parser starts again with the byte after the pause. Counting bytes alone, it would
   finish the frame with the next frame's `0xC8` as its CRC. That passes one time in 256, with
   every channel after the lost byte read 8 bits out: the unit tests have a frame that reads
-  full roll, full throttle and ARM off that way. Betaflight has the same check. It works up
-  to ExpressLRS's 500 Hz; at 1000 Hz the pause between frames is shorter than 0.5 ms. The
-  firmware times each byte when the loop collects it, which can be up to one pass of the
-  loop late, and 0.5 ms leaves room for that.
+  full roll, full throttle and ARM off that way. Betaflight checks for the same thing (a
+  frame must be whole within 1.75 ms of its first byte). Ours works up to ExpressLRS's
+  500 Hz; at 1000 Hz the pause between frames is shorter than 0.5 ms. Each byte is timed by
+  the serial port's interrupt as it arrives (`hal::Uart::read`), not when the loop collects
+  it: a slow pass of the loop would otherwise look like a pause, and a queue of bytes
+  collected in one go would hide one.
 - **A frame of a type we don't read still has its CRC checked,** and is then skipped.
 - **A channels frame shorter than 22 bytes is ignored,** even with a good CRC: its channels
   aren't used, and it doesn't keep the link up.
