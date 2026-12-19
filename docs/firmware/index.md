@@ -50,8 +50,9 @@ Each step feeds the chip's **watchdog**. If no step runs for 250 ms, the watchdo
 chip, which comes back disarmed with the motors stopped. Nothing else feeds it. A save is taken
 a step at a time and never waits for the flash. The loop reads the microSD card for 75 ms a
 pass at most, and refuses a read asked for after that, so a card that is slow, or holds
-something that isn't a file system, can't stop the steps. A watchdog restart leaves no record
-for the settings page yet.
+something that isn't a file system, can't stop the steps. A watchdog restart leaves no
+fault record, but the chip notes what restarted it, and the settings page says so
+([What didn't start](3-settings-link.md#what-didnt-start)).
 
 Interrupt handlers only move bytes and set flags. Each serial port's handler puts received bytes
 in a queue and sends queued bytes, so the loop never waits for a serial port. Everything else
@@ -68,10 +69,12 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    this part and each one below started is kept, for the settings page to ask about
    ([What didn't start](3-settings-link.md#what-didnt-start)).
 4. **What the last run left.** If it ended in a [crash](#when-the-program-crashes), the fault
-   handler's record is taken from RAM, for the settings page to ask about.
+   handler's record is taken from RAM, for the settings page to ask about. And the chip's own
+   note of why it restarted is taken, which is all a watchdog restart leaves.
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
-   a firmware with a different list of settings, or they are damaged, the defaults are used,
-   and which of those it was is kept too.
+   a firmware with none of this list's settings, or they are damaged, the defaults are used.
+   If they were saved from a different list, the settings both have are loaded. Which of those
+   it was is kept too.
 6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
    volume found, and the first log readied, a fifth of a second in all (half a second at most:
    the loop finishes what is left). Then **the IMU:** its
@@ -219,10 +222,13 @@ the radio. Ours has the first, always on.
   second SAVE too, and the quad won't arm. Settings can only be saved while disarmed. Measured
   on the Lucid on 19 December 2026 with `scripts/bench/save_check.py`: a save answered after
   1.0 s, 49 LIVE requests answered in between (the slowest in 0.7 ms), and no step missed.
-- **Saved settings belong to one list of settings.** The record in flash is a marker (`DRST`),
-  a hash of every setting's name in order, the count, the values and a CRC-32
-  (`settings_store.hpp`). Add, remove, rename or reorder a setting and the next firmware ignores
-  what was saved and starts on the defaults: say so in the release notes.
+- **Saved settings go by name.** The record in flash is a marker (`DRS2`), a count, then for
+  each setting a hash of its name and its value, and a CRC-32 (`settings_store.hpp`). A new
+  firmware gives each saved value to the setting of that name, wherever it now is in the list.
+  So a setting that is added starts at its default, one that is taken out is dropped, and the
+  rest keep what was saved; the settings page says when only part was loaded. A setting that is
+  renamed counts as taken out and added: say so in the release notes. The record before this
+  one (`DRST`) went by place, and is still read if it was saved from the very same list.
 - **A tool on the link keeps the quad disarmed.** After each request from the settings page the
   firmware won't arm for 2 s, and then only once the ARM switch has been off. The end of the
   wait can't arm the quad by itself.

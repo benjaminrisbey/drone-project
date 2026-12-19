@@ -620,6 +620,8 @@ int main() {
 
     // If the last run crashed, the fault handler wrote down where: the settings page asks (FAULT).
     g_last_fault = hal::take_fault_report();
+    // And why the chip restarted at all: a watchdog restart leaves nothing else behind.
+    g_start_up.restarted_by = hal::take_reset_cause();
 
     // The saved settings, or the defaults if there are none (or they were for another firmware,
     // or damaged: which, is kept too).

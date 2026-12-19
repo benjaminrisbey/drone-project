@@ -88,6 +88,39 @@ constexpr std::array kRows{
 static_assert(kRows.size() == kSettingCount,
               "kSettingCount (settings.hpp) must be the number of rows in this table");
 
+// FNV-1a, 32 bits: a hash that is a few lines long and spreads short names well.
+constexpr std::uint32_t name_hash(std::string_view name) noexcept {
+    constexpr std::uint32_t kFnvOffset = 2166136261U;
+    constexpr std::uint32_t kFnvPrime = 16777619U;
+    std::uint32_t hash = kFnvOffset;
+    for (const char ch : name) {
+        hash = (hash ^ static_cast<std::uint8_t>(ch)) * kFnvPrime;
+    }
+    return hash;
+}
+
+constexpr std::array<std::uint32_t, kSettingCount> kNameHashes = [] {
+    std::array<std::uint32_t, kSettingCount> hashes{};
+    for (std::size_t i = 0; i < kSettingCount; ++i) {
+        hashes[i] = name_hash(kRows[i].info.name);
+    }
+    return hashes;
+}();
+
+// A saved value is given to the setting whose name has its hash, so two names with one hash
+// would swap or lose values. If a new name ever collides, this stops the build: pick another.
+constexpr bool hashes_differ() noexcept {
+    for (std::size_t i = 0; i < kSettingCount; ++i) {
+        for (std::size_t j = i + 1; j < kSettingCount; ++j) {
+            if (kNameHashes[i] == kNameHashes[j]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+static_assert(hashes_differ(), "two settings' names have the same hash: rename one");
+
 constexpr fc::Config kDefaults{};
 
 } // namespace
@@ -122,6 +155,18 @@ std::optional<float> set_setting(fc::Config& cfg, std::size_t index, float value
     const float kept = std::clamp(value, row.info.lowest, row.info.highest);
     row.field(cfg) = kept;
     return kept;
+}
+
+std::uint32_t setting_name_hash(std::size_t index) noexcept {
+    return index < kNameHashes.size() ? kNameHashes[index] : 0U;
+}
+
+std::optional<std::size_t> setting_with_name_hash(std::uint32_t hash) noexcept {
+    const auto* const found = std::ranges::find(kNameHashes, hash);
+    if (found == kNameHashes.end()) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(found - kNameHashes.begin());
 }
 
 bool same_settings(const fc::Config& a, const fc::Config& b) noexcept {

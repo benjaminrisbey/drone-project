@@ -59,8 +59,12 @@ export const NO_FAULT: FaultReport = {
   bfar: 0,
 }
 
-/** What STARTUP says when every part started and the saved settings were loaded. */
-export const STARTED_WELL: StartUp = { failed: [], savedSettings: 'loaded' }
+/** What STARTUP says when power came on, every part started and the saved settings loaded. */
+export const STARTED_WELL: StartUp = {
+  failed: [],
+  savedSettings: 'loaded',
+  restartedBy: 'power on',
+}
 
 export class PretendFlightController implements Transport {
   /** Unless it is disarmed it refuses every change, as the firmware does. */

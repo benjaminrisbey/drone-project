@@ -4,8 +4,8 @@ browser (docs/firmware/3-settings-link.md).
 
     settings_link.py PORT hello             who's there: versions, how many settings, the board
     settings_link.py PORT live              one sample of live data
-    settings_link.py PORT startup           which parts of the board didn't start, and what
-                                            became of the saved settings
+    settings_link.py PORT startup           why the chip restarted, which parts of the board
+                                            didn't start, and what became of the saved settings
     settings_link.py PORT list              every setting: value, limits, default
     settings_link.py PORT get N             setting number N
     settings_link.py PORT set N VALUE       change setting N, in memory
@@ -51,7 +51,9 @@ BLOCKS = ["nothing", "no radio link", "gyro calibrating", "ARM switch off", "thr
 # STARTUP's parts, in the order of its bits, and what became of the saved settings.
 PARTS = ["motor outputs", "settings port", "receiver's port", "battery measurement", "IMU's bus",
          "IMU", "IMU's data-ready pin"]
-SAVED_SETTINGS = ["loaded", "nothing saved", "for another settings list", "damaged"]
+SAVED_SETTINGS = ["loaded", "nothing saved", "for another settings list", "damaged",
+                  "partly loaded"]
+RESTARTED_BY = ["unknown", "power on", "reset pin", "the firmware", "watchdog", "brown-out"]
 FLAGS = ["link up", "angle mode", "sensor fault", "unsaved", "logging"]
 
 
@@ -152,9 +154,10 @@ def startup(fd):
     if direction != ">":
         print(f"STARTUP {direction} refused: a firmware from before list version 3?")
         return
-    bits, saved = struct.unpack_from("<HB", d, 0)
+    bits, saved, cause = struct.unpack_from("<HBB", d, 0)
     failed = [part for bit, part in enumerate(PARTS) if bits & (1 << bit)]
-    print(f"STARTUP {direction} didn't start: {', '.join(failed) or 'nothing'} (0x{bits:04X}); "
+    print(f"STARTUP {direction} restarted by: {RESTARTED_BY[cause]}; didn't start: "
+          f"{', '.join(failed) or 'nothing'} (0x{bits:04X}); "
           f"saved settings: {SAVED_SETTINGS[saved]}  [{ms:.1f} ms]")
 
 

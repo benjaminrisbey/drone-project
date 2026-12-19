@@ -6,7 +6,7 @@
 //   settings_link_bridge [--armed | --failsafe] [--no-save] [--changed]
 //                        [--live-example-1 | --live-example-2 | --live-example-3]
 //                        [--fault-undefined-instruction | --fault-bus-error]
-//                        [--startup-failures]
+//                        [--startup-failures | --startup-partly]
 
 #include <fw/fault_report.hpp>
 #include <fw/live_data.hpp>
@@ -175,6 +175,7 @@ private:
 int main(int argc, char** argv) {
     Host host;
     host.started.saved_settings = fw::SettingsLoad::Loaded;
+    host.started.restarted_by = fw::ResetCause::PowerOn;
     for (const std::string_view arg : std::span{argv, static_cast<std::size_t>(argc)}.subspan(1)) {
         if (arg == "--armed") {
             host.state = fc::ArmState::Armed;
@@ -198,6 +199,10 @@ int main(int argc, char** argv) {
             host.started.note(fw::StartUpPart::Motors, false);
             host.started.note(fw::StartUpPart::Battery, false);
             host.started.saved_settings = fw::SettingsLoad::OtherList;
+            host.started.restarted_by = fw::ResetCause::Watchdog;
+        } else if (arg == "--startup-partly") { // packets.txt's "startup reply partly"
+            host.started.saved_settings = fw::SettingsLoad::Partly;
+            host.started.restarted_by = fw::ResetCause::Software;
         } else {
             std::fputs("settings_link_bridge: unknown argument\n", stderr);
             return 2;

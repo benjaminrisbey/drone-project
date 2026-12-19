@@ -3,6 +3,8 @@
 
 #include "hal/gpio.hpp"
 
+#include <fw/start_up.hpp>
+
 #include <cstdint>
 #include <span>
 
@@ -49,6 +51,10 @@ void watchdog_start(std::uint32_t timeout_ms) noexcept;
 void watchdog_feed() noexcept;
 
 [[noreturn]] void system_reset() noexcept;
+
+// Why the chip last restarted, as the chip noted it. Taking it clears the chip's note, so the
+// next start tells only of its own reset: call it once, at start-up.
+[[nodiscard]] fw::ResetCause take_reset_cause() noexcept;
 
 // Interrupts off for as long as it lives, then back to how they were: for reading two variables
 // an interrupt handler writes, as one. Keep it to a few instructions. Every Cortex-M has PRIMASK.

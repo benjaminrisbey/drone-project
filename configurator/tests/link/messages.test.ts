@@ -40,6 +40,7 @@ import {
   UNDEFINED_INSTRUCTION_FIELDS,
 } from '../helpers/faults.ts'
 import {
+  PARTLY_LOADED_FIELDS,
   START_UP_FAILURES_FIELDS,
   STARTED_WELL_FIELDS,
 } from '../helpers/start-up.ts'
@@ -203,28 +204,32 @@ describe('the example packets', () => {
   it.each([
     ['startup reply', STARTED_WELL_FIELDS],
     ['startup reply failures', START_UP_FAILURES_FIELDS],
+    ['startup reply partly', PARTLY_LOADED_FIELDS],
   ])('%s: both ways', (name, fields) => {
     expect(parseStartUp(exampleData(name))).toEqual(fields)
     expect(encodeStartUp(fields)).toEqual(exampleData(name))
   })
 
   it('startup: every part has a bit, in the firmware’s order', () => {
-    const all = parseStartUp(new Uint8Array([0x7f, 0x00, 0x03]))
+    const all = parseStartUp(new Uint8Array([0x7f, 0x00, 0x03, 0x05]))
     expect(all.failed).toEqual([...START_UP_PARTS])
     expect(all.savedSettings).toBe('damaged')
-    expect(parseStartUp(new Uint8Array([0x40, 0x00, 0x01]))).toEqual({
+    expect(all.restartedBy).toBe('brown-out')
+    expect(parseStartUp(new Uint8Array([0x40, 0x00, 0x01, 0x02]))).toEqual({
       failed: ["IMU's data-ready pin"],
       savedSettings: 'nothing saved',
+      restartedBy: 'reset pin',
     })
   })
 
-  it('startup: a part or a fate this page does not know is an error', () => {
-    expect(() => parseStartUp(new Uint8Array([0x80, 0x00, 0x00]))).toThrow(
-      RangeError,
-    )
-    expect(() => parseStartUp(new Uint8Array([0x00, 0x00, 0x04]))).toThrow(
-      RangeError,
-    )
+  it('startup: a part, a fate or a cause this page does not know is an error', () => {
+    for (const data of [
+      [0x80, 0x00, 0x00, 0x01],
+      [0x00, 0x00, 0x05, 0x01],
+      [0x00, 0x00, 0x00, 0x06],
+    ]) {
+      expect(() => parseStartUp(new Uint8Array(data))).toThrow(RangeError)
+    }
   })
 
   it('live: the reason not to arm can be a part that did not start', () => {

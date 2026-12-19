@@ -46,3 +46,40 @@ TEST_CASE("Only the motor outputs block arming by themselves") {
         CHECK(started.blocks_arming() == (part == 0));
     }
 }
+
+TEST_CASE("With nothing noted, the cause of the restart is unknown") {
+    CHECK(fw::StartUp{}.restarted_by == fw::ResetCause::Unknown);
+    CHECK(fw::reset_cause({}) == fw::ResetCause::Unknown);
+}
+
+TEST_CASE("Each of the chip's reset flags alone is its own cause") {
+    CHECK(fw::reset_cause({.power_on = true}) == fw::ResetCause::PowerOn);
+    CHECK(fw::reset_cause({.brown_out = true}) == fw::ResetCause::BrownOut);
+    CHECK(fw::reset_cause({.pin = true}) == fw::ResetCause::ResetPin);
+    CHECK(fw::reset_cause({.software = true}) == fw::ResetCause::Software);
+    CHECK(fw::reset_cause({.watchdog = true}) == fw::ResetCause::Watchdog);
+}
+
+TEST_CASE("With several flags set, the one that says the most is the cause") {
+    // As the chip sets them: every reset pulls the pin, and power coming on ends a brown-out.
+    CHECK(fw::reset_cause({.power_on = true, .brown_out = true, .pin = true}) ==
+          fw::ResetCause::PowerOn);
+    CHECK(fw::reset_cause({.brown_out = true, .pin = true}) == fw::ResetCause::BrownOut);
+    CHECK(fw::reset_cause({.pin = true, .software = true}) == fw::ResetCause::Software);
+    CHECK(fw::reset_cause({.pin = true, .watchdog = true}) == fw::ResetCause::Watchdog);
+    // Flags left from resets before, never cleared: the watchdog's is the one to hear of.
+    CHECK(fw::reset_cause({.power_on = true,
+                           .brown_out = true,
+                           .pin = true,
+                           .software = true,
+                           .watchdog = true}) == fw::ResetCause::Watchdog);
+}
+
+TEST_CASE("The causes have the numbers the settings link's page gives them") {
+    CHECK(static_cast<int>(fw::ResetCause::Unknown) == 0);
+    CHECK(static_cast<int>(fw::ResetCause::PowerOn) == 1);
+    CHECK(static_cast<int>(fw::ResetCause::ResetPin) == 2);
+    CHECK(static_cast<int>(fw::ResetCause::Software) == 3);
+    CHECK(static_cast<int>(fw::ResetCause::Watchdog) == 4);
+    CHECK(static_cast<int>(fw::ResetCause::BrownOut) == 5);
+}

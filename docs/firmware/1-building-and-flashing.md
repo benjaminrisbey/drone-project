@@ -136,5 +136,6 @@ Before tagging:
 
 - **Set the version** in the top `CMakeLists.txt` (`project(... VERSION 0.1.0)`) to match the
   tag. That's the version HELLO and the self-test report, not the tag's.
-- **If the list of settings changed,** say in the release notes that saved settings go back to
-  their defaults ([why](index.md#worth-knowing)).
+- **If a setting was renamed or taken out,** say in the release notes that its saved value is
+  dropped. Settings that are only added, moved or kept need no note: saved values go by name
+  ([Worth knowing](index.md#worth-knowing)).

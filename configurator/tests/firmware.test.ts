@@ -159,6 +159,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
     it.each([
       ['startup reply', []],
       ['startup reply failures', ['--startup-failures']],
+      ['startup reply partly', ['--startup-partly']],
     ])(
       '%s: the firmware sends the same report as the same bytes',
       async (name, bridgeArguments) => {

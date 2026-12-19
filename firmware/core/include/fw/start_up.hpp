@@ -2,6 +2,10 @@
 // says whether that worked, and the settings link passes the answers on (STARTUP,
 // docs/firmware/3-settings-link.md). Without this a part that failed to start shows only as what
 // then doesn't work.
+//
+// And why the chip restarted, which the chip itself notes. A crash leaves the fault handler's
+// record (fw/fault_report.hpp), but a watchdog restart, which is what a loop that has stopped
+// going round ends in, would otherwise leave no trace at all.
 #pragma once
 
 #include "fw/settings_store.hpp"
@@ -21,6 +25,44 @@ enum class StartUpPart : std::uint8_t {
     ImuInterrupt = 6, // the IMU's data-ready pin can't call the firmware
 };
 inline constexpr std::uint8_t kStartUpParts = 7;
+
+// Why the chip restarted, numbered as STARTUP sends it.
+enum class ResetCause : std::uint8_t {
+    Unknown = 0,  // the chip named no cause: so it is when its own loader started the program
+    PowerOn = 1,  // power was applied
+    ResetPin = 2, // its reset pin was pulled, by a button or a debugger
+    Software = 3, // the program asked: after a crash, or on its way to the loader
+    Watchdog = 4, // no control step ran for the watchdog's time, and it restarted the chip
+    BrownOut = 5, // the supply fell too low to run on, without going off
+};
+
+// What the chip notes about its last reset, a flag for each cause. More than one can be set:
+// every reset pulls the reset pin, and power coming on is a brown-out ending too.
+struct ResetFlags {
+    bool power_on{};
+    bool brown_out{};
+    bool pin{};
+    bool software{};
+    bool watchdog{};
+};
+
+// The one cause to tell of: the flag that says the most. A watchdog or the program asking also
+// sets the pin's; power coming on also sets the brown-out's and the pin's.
+[[nodiscard]] constexpr ResetCause reset_cause(const ResetFlags& flags) noexcept {
+    if (flags.watchdog) {
+        return ResetCause::Watchdog;
+    }
+    if (flags.software) {
+        return ResetCause::Software;
+    }
+    if (flags.power_on) {
+        return ResetCause::PowerOn;
+    }
+    if (flags.brown_out) {
+        return ResetCause::BrownOut;
+    }
+    return flags.pin ? ResetCause::ResetPin : ResetCause::Unknown;
+}
 
 class StartUp {
 public:
@@ -50,6 +92,8 @@ public:
 
     // What became of the settings kept in flash.
     SettingsLoad saved_settings{SettingsLoad::Nothing};
+    // Why the chip restarted into this run.
+    ResetCause restarted_by{ResetCause::Unknown};
 
 private:
     [[nodiscard]] static constexpr std::uint16_t bit(StartUpPart part) noexcept {
