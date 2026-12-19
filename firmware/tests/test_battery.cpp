@@ -362,7 +362,7 @@ TEST_CASE("Readings: with none for half a second the voltage is 0, until one com
 TEST_CASE("Readings: a converter that refuses is asked again every 10 ms, not every pass") {
     Readings r;
     r.converter.refusing = true;
-    std::uint32_t now = run(r.readings, 0, 1005);
+    const std::uint32_t now = run(r.readings, 0, 1005);
     CHECK(r.converter.asked == 100);
     CHECK(r.readings.failed() == 100);
     CHECK(r.readings.millivolts() == 0);
