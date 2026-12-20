@@ -43,12 +43,18 @@ export function showLive(list: HTMLElement, live: Live): void {
   })
 }
 
-/** Where the log is, in words, and how many frames it has had to leave out, if any. */
+/**
+ * Where the log is, in words, and what it has had to put up with, if anything: frames it left
+ * out, and writes the card had to be sent again.
+ */
 function flightLog(live: Live): string {
-  const leftOut =
-    live.logFramesDropped > 0
+  const trouble =
+    (live.logFramesDropped > 0
       ? `, ${live.logFramesDropped} frames left out`
-      : ''
+      : '') +
+    (live.logWriteRetries > 0
+      ? `, ${live.logWriteRetries} writes sent again`
+      : '')
   switch (live.flightLog) {
     case 'getting ready':
       // Arming starts a log only once one is ready.
@@ -58,12 +64,14 @@ function flightLog(live: Live): string {
     case 'card unreadable or full':
       return 'none until a restart: the card is unreadable or full'
     case 'card failed':
-      return `none until a restart: the card failed${leftOut}`
+      return `stopped early: the card failed${trouble}`
+    case 'full':
+      return `full: this log has used up its room on the card${trouble}`
     case 'no card':
     case 'ready':
     case 'writing':
     case 'finishing':
-      return live.flightLog + leftOut
+      return live.flightLog + trouble
   }
 }
 

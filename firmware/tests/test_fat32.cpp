@@ -221,6 +221,82 @@ TEST_CASE("FAT32: a run of free clusters skips taken ones and short gaps") {
     CHECK(plan->run_clusters == fw::kMostRunClusters);
 }
 
+namespace {
+
+// Marks clusters `first` .. `last` as taken.
+void take_all(MemoryCard& card, const Volume& v, std::uint32_t first, std::uint32_t last) {
+    for (std::uint32_t c = first; c <= last; ++c) {
+        take(card, v, c);
+    }
+}
+
+} // namespace
+
+TEST_CASE("FAT32: room far from where the looking starts is found, however much is taken first") {
+    // As a card is that Betaflight has logged to: one file of 4 GiB holds its first 131 Ki
+    // clusters, and the room is after it.
+    MemoryCard card;
+    const Volume v = format(card, 0, 200'000);
+    take_all(card, v, 3, 140'000);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, 3, b.sector);
+    REQUIRE(plan);
+    CHECK(plan->first_cluster == 140'001);
+    CHECK(plan->run_clusters == fw::kMostRunClusters);
+}
+
+TEST_CASE("FAT32: a scrap of free clusters is passed over for a run that is long enough") {
+    MemoryCard card;
+    const Volume v = format(card, 0, 200'000);
+    // Free: 10 .. 49, shorter than kLeastRunClusters; then nothing until past 140 000.
+    take_all(card, v, 3, 9);
+    take_all(card, v, 50, 140'000);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, 3, b.sector);
+    REQUIRE(plan);
+    CHECK(plan->first_cluster == 140'001);
+    CHECK(plan->run_clusters == fw::kMostRunClusters);
+}
+
+TEST_CASE("FAT32: with no run long enough on the card, the longest there is is taken") {
+    // Wherever the looking starts: before them all, between them, or after the last.
+    const std::uint32_t from = GENERATE(3U, 30'000U, 61'000U);
+    MemoryCard card;
+    const Volume v = format(card);
+    // Free: 10 .. 19, 100 .. 139, and the longest, 60 000 .. 60 099.
+    take_all(card, v, 3, 9);
+    take_all(card, v, 20, 99);
+    take_all(card, v, 140, 59'999);
+    take_all(card, v, 60'100, v.clusters + 1);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, from, b.sector);
+    REQUIRE(plan);
+    CHECK(plan->first_cluster == 60'000);
+    CHECK(plan->run_clusters == 100);
+}
+
+TEST_CASE("FAT32: a card with no cluster free has no plan, and its FAT is read through once") {
+    const std::uint32_t from = GENERATE(3U, 30'000U);
+    MemoryCard card;
+    const Volume v = format(card);
+    take_all(card, v, 3, v.clusters + 1);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    card.reads = 0;
+    CHECK_FALSE(fw::fat32_plan_log(card, *fs, from, b.sector));
+    // The folder's sector and its FAT entry; then every sector of the FAT, and the one the
+    // looking began in a second time.
+    CHECK(card.reads <= static_cast<int>(v.fat_size) + 3);
+    CHECK(card.reads >= static_cast<int>(v.fat_size));
+}
+
 TEST_CASE("FAT32: a log written in the background reads back whole, and the FAT and the folder "
           "match it") {
     MemoryCard card;
@@ -344,9 +420,35 @@ TEST_CASE("FAT32: a log stops taking bytes at the end of its run") {
     REQUIRE(w.prepare(card, *fs, *plan));
     w.begin(0);
     CHECK(w.room() == 4 * 512);
+    CHECK(w.file_room() == 4 * 512);
     w.append(pattern(3000, 5));
     CHECK(w.taken() == 2048);
     CHECK(w.room() == 0);
+    CHECK(w.file_room() == 0);
+}
+
+TEST_CASE("FAT32: the room a file has left is its run's, whatever the ring holds, and only while "
+          "it is being written") {
+    MemoryCard card;
+    (void)format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
+    REQUIRE(plan);
+    fw::LogFileWriter w{b.ring, b.meta};
+    CHECK(w.file_room() == 0);
+    REQUIRE(w.prepare(card, *fs, *plan));
+    CHECK(w.file_room() == 0); // ready, not begun
+    w.begin(0);
+    const std::uint64_t whole = std::uint64_t{fw::kMostRunClusters} * fs->cluster_bytes();
+    CHECK(w.file_room() == whole);
+    // The ring fills, with no card taking it: the file's room is still what the run has left.
+    w.append(pattern(b.ring.size() + 100, 6));
+    CHECK(w.room() == 0);
+    CHECK(w.file_room() == whole - b.ring.size());
+    w.end();
+    CHECK(w.file_room() == 0);
 }
 
 TEST_CASE("FAT32: a log that is never begun leaves the card as it was") {
@@ -659,4 +761,226 @@ TEST_CASE("FAT32: closing a finished log makes room for the next, and only a fin
     w.close();
     CHECK(w.state() == fw::LogFileWriter::State::Off);
     CHECK(w.clusters_used() == 6); // still known, for where the next log goes
+}
+
+namespace {
+
+// write_log(), but with a card that may fail: stops when the log is done or has failed, and
+// reports how many of `bytes` the writer took.
+struct Written {
+    fw::LogFileWriter writer;
+    std::size_t taken{};
+};
+
+Written write_what_it_can(Planned& p, SlowCard& slow, const std::vector<std::uint8_t>& bytes,
+                          const fw::LogPlan& plan) {
+    using State = fw::LogFileWriter::State;
+    Written out{.writer = fw::LogFileWriter{p.b.ring, p.b.meta}};
+    fw::LogFileWriter& w = out.writer;
+    REQUIRE(w.prepare(p.card, p.fs, plan));
+    std::uint32_t now = 1000;
+    w.begin(now);
+    // 50 bytes a millisecond, as a flight's log comes, and whatever doesn't fit is left out.
+    for (std::size_t at = 0; at < bytes.size() && w.state() == State::Logging; at += 50) {
+        const std::size_t n = std::min<std::size_t>(50, bytes.size() - at);
+        if (w.room() >= n) {
+            w.append(std::span{bytes}.subspan(at, n));
+            out.taken += n;
+        }
+        for (int i = 0; i < 4; ++i) {
+            w.poll(slow, now);
+        }
+        ++now;
+    }
+    w.end();
+    for (int i = 0; i < 100'000 && w.state() == State::Ending; ++i) {
+        w.poll(slow, now++);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("FAT32: a write the card doesn't take is sent again, and the log is whole") {
+    Planned p;
+    SlowCard slow{p.card, 2};
+    slow.fail_next = 1; // the very first write: the log's first sectors
+    const auto bytes = pattern(40'000, 21);
+    const Written log = write_what_it_can(p, slow, bytes, p.plan);
+    REQUIRE(log.writer.state() == fw::LogFileWriter::State::Done);
+    CHECK(log.taken == bytes.size());
+    CHECK(slow.failed == 1);
+    CHECK(log.writer.retries() == 1);
+
+    std::array<fw::LogFile, 2> logs{};
+    REQUIRE(fw::fat32_logs(p.card, p.fs, logs, p.b.sector) == std::optional<std::size_t>{1});
+    CHECK(logs[0].size == bytes.size());
+    CHECK(read_back(p.card, p.fs, logs[0], p.b) == bytes);
+}
+
+TEST_CASE("FAT32: a failed write that left its first sectors on the card is sent again whole") {
+    Planned p;
+    SlowCard slow{p.card, 2};
+    slow.fail_next = 1;
+    slow.kept_of_failed = 5; // the card stored five sectors of it, then gave up
+    const auto bytes = pattern(40'000, 22);
+    const Written log = write_what_it_can(p, slow, bytes, p.plan);
+    REQUIRE(log.writer.state() == fw::LogFileWriter::State::Done);
+    std::array<fw::LogFile, 2> logs{};
+    REQUIRE(fw::fat32_logs(p.card, p.fs, logs, p.b.sector) == std::optional<std::size_t>{1});
+    CHECK(read_back(p.card, p.fs, logs[0], p.b) == bytes);
+}
+
+TEST_CASE("FAT32: with every third write failing, the log, the FAT and the folder still agree") {
+    // Every third write, so the log's bytes, both copies of the FAT, the folder and FSInfo
+    // each have writes that fail.
+    Planned p;
+    SlowCard slow{p.card, 1};
+    slow.fail_every = 3;
+    const auto bytes = pattern(150'000, 23); // three seconds: three records and the last
+    const Written log = write_what_it_can(p, slow, bytes, p.plan);
+    REQUIRE(log.writer.state() == fw::LogFileWriter::State::Done);
+    CHECK(log.taken == bytes.size());
+    CHECK(slow.failed >= 5);
+    CHECK(log.writer.retries() == static_cast<std::uint32_t>(slow.failed));
+
+    std::array<fw::LogFile, 2> logs{};
+    REQUIRE(fw::fat32_logs(p.card, p.fs, logs, p.b.sector) == std::optional<std::size_t>{1});
+    CHECK(logs[0].size == bytes.size());
+    CHECK(read_back(p.card, p.fs, logs[0], p.b) == bytes);
+    CHECK(log.writer.clusters_used() == (bytes.size() + 511U) / 512U);
+}
+
+TEST_CASE("FAT32: three failures in a row are got over, and a good write starts the count again") {
+    Planned p;
+    SlowCard slow{p.card, 1};
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    REQUIRE(w.prepare(p.card, p.fs, p.plan));
+    w.begin(0);
+    const auto bytes = pattern(60 * fw::kSector, 24);
+    std::uint32_t now = 0;
+    const auto run = [&](int polls) {
+        for (int i = 0; i < polls; ++i) {
+            w.poll(slow, now++);
+        }
+    };
+
+    w.append(std::span{bytes}.first(20 * fw::kSector));
+    slow.fail_next = 3;
+    run(50);
+    CHECK(slow.failed == 3);
+    CHECK(w.state() == fw::LogFileWriter::State::Logging);
+    CHECK(w.retries() == 3);
+
+    // Three more, after one that worked: still not too many in a row.
+    w.append(std::span{bytes}.subspan(20 * fw::kSector, 20 * fw::kSector));
+    slow.fail_next = 3;
+    run(50);
+    CHECK(slow.failed == 6);
+    CHECK(w.state() == fw::LogFileWriter::State::Logging);
+    CHECK(w.retries() == 6);
+}
+
+namespace {
+
+// A log that went well for two seconds, so that the FAT and the folder have recorded part of
+// it, and then had every write fail until it was given up. `bytes` is what it was fed.
+fw::LogFileWriter failed_log(Planned& p, SlowCard& slow, const std::vector<std::uint8_t>& bytes) {
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    REQUIRE(w.prepare(p.card, p.fs, p.plan));
+    w.begin(0);
+    const std::size_t sent = feed(w, slow, bytes, 2000);
+    REQUIRE(w.state() == fw::LogFileWriter::State::Logging);
+    REQUIRE(w.recorded() > 0);
+
+    slow.fail_next = 100;
+    std::uint32_t now = 2000;
+    for (std::size_t at = sent; w.state() == fw::LogFileWriter::State::Logging; at += 20) {
+        REQUIRE(at + 20 <= bytes.size());
+        w.append(std::span{bytes}.subspan(at, 20));
+        w.poll(slow, now++);
+    }
+    slow.fail_next = 0;
+    return w;
+}
+
+} // namespace
+
+TEST_CASE("FAT32: after four failures in a row the log has failed, and the card is left alone") {
+    Planned p;
+    SlowCard slow{p.card, 1};
+    fw::LogFileWriter w = failed_log(p, slow, pattern(150'000, 25));
+    CHECK(w.state() == fw::LogFileWriter::State::Failed);
+    CHECK(slow.failed == 4); // the write, and it sent again three times
+    CHECK(w.retries() == 3);
+    CHECK(w.room() == 0);
+
+    // Nothing more is asked of the card.
+    const int writes = slow.writes;
+    for (std::uint32_t now = 5000; now < 5100; ++now) {
+        w.poll(slow, now);
+    }
+    w.end();
+    w.poll(slow, 5100);
+    CHECK(slow.writes == writes);
+    CHECK(w.state() == fw::LogFileWriter::State::Failed);
+}
+
+TEST_CASE("FAT32: a log that failed is a shorter log that the FAT and the folder agree on") {
+    Planned p;
+    SlowCard slow{p.card, 1};
+    const auto bytes = pattern(150'000, 25);
+    const fw::LogFileWriter w = failed_log(p, slow, bytes);
+
+    std::array<fw::LogFile, 2> logs{};
+    REQUIRE(fw::fat32_logs(p.card, p.fs, logs, p.b.sector) == std::optional<std::size_t>{1});
+    CHECK(logs[0].size == w.recorded());
+    CHECK(logs[0].size > 15'000);
+    const auto got = read_back(p.card, p.fs, logs[0], p.b);
+    REQUIRE(got.size() == logs[0].size);
+    CHECK(std::equal(got.begin(), got.end(), bytes.begin()));
+}
+
+TEST_CASE("FAT32: a card that takes no write at all fails the log, at once") {
+    Planned p;
+    SlowCard slow{p.card, 1};
+    slow.refusing = true;
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    REQUIRE(w.prepare(p.card, p.fs, p.plan));
+    w.begin(0);
+    w.append(pattern(20 * fw::kSector, 26));
+    for (std::uint32_t now = 0; now < 10; ++now) {
+        w.poll(slow, now);
+    }
+    CHECK(w.state() == fw::LogFileWriter::State::Failed);
+    CHECK(slow.refused == 4);
+}
+
+TEST_CASE("FAT32: after a log that failed, the next is got ready past it, and is whole") {
+    Planned p;
+    SlowCard slow{p.card, 1};
+    const auto first = pattern(150'000, 27);
+    fw::LogFileWriter w = failed_log(p, slow, first);
+    const std::uint32_t kept = w.recorded();
+
+    // As the firmware's loop does once disarmed: closed, and the next planned after it.
+    const std::uint32_t from = p.plan.first_cluster + w.clusters_used();
+    w.close();
+    REQUIRE(w.state() == fw::LogFileWriter::State::Off);
+    const auto plan2 = fw::fat32_plan_log(p.card, p.fs, from, p.b.sector);
+    REQUIRE(plan2);
+    CHECK(plan2->number == 2);
+    CHECK(plan2->first_cluster == from);
+
+    const auto second = pattern(30'000, 28);
+    const Written log = write_what_it_can(p, slow, second, *plan2);
+    REQUIRE(log.writer.state() == fw::LogFileWriter::State::Done);
+    CHECK(log.writer.retries() == 0);
+
+    std::array<fw::LogFile, 4> logs{};
+    REQUIRE(fw::fat32_logs(p.card, p.fs, logs, p.b.sector) == std::optional<std::size_t>{2});
+    CHECK(logs[0].size == kept);
+    const auto got = read_back(p.card, p.fs, logs[0], p.b);
+    CHECK(std::equal(got.begin(), got.end(), first.begin()));
+    CHECK(read_back(p.card, p.fs, logs[1], p.b) == second);
 }

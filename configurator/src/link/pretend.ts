@@ -281,6 +281,7 @@ export class PretendFlightController implements Transport {
       slowestStepUs: 180,
       missedSteps: 0,
       logFramesDropped: 0,
+      logWriteRetries: 0,
       motorFramesSkipped: 0,
       motorRestarts: 0,
       channelsUs: [1500, 1500, 1000, 1500, 1000, 1000, 1500, 1500],

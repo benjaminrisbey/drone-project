@@ -58,7 +58,8 @@ LiveArmBlock live_arm_block(fc::ArmBlock block) noexcept {
     return LiveArmBlock::NoLink; // can't happen: every reason is listed
 }
 
-LiveLog live_log(bool card, LogPlanner::State planner, LogFileWriter::State writer) noexcept {
+LiveLog live_log(bool card, LogPlanner::State planner, LogFileWriter::State writer,
+                 bool full) noexcept {
     if (!card) {
         return LiveLog::NoCard;
     }
@@ -68,7 +69,7 @@ LiveLog live_log(bool card, LogPlanner::State planner, LogFileWriter::State writ
     case LogFileWriter::State::Ready:
         return LiveLog::Ready;
     case LogFileWriter::State::Logging:
-        return LiveLog::Logging;
+        return full ? LiveLog::Full : LiveLog::Logging;
     case LogFileWriter::State::Ending:
     case LogFileWriter::State::Done:
         return LiveLog::Finishing;
@@ -120,6 +121,7 @@ void encode_live(const LiveData& live, proto::ByteWriter& out) noexcept {
     out.u16(saturate_u16(live.missed_steps));
     out.u8(static_cast<std::uint8_t>(live.log));
     out.u16(saturate_u16(live.log_frames_dropped));
+    out.u16(saturate_u16(live.log_write_retries));
     out.u16(saturate_u16(live.motor_frames_skipped));
     out.u16(saturate_u16(live.motor_restarts));
     const std::size_t count = std::min(live.channel_count, kLiveMaxChannels);

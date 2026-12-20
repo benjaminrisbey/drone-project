@@ -14,8 +14,6 @@ constexpr std::uint32_t kClusterMask = 0x0FFFFFFF; // the top four bits are rese
 constexpr std::uint32_t kUnknown = 0xFFFFFFFF;     // FSInfo: not known
 // The most clusters a FAT32 volume has: entries from 0x0FFFFFF7 up mean something else.
 constexpr std::uint32_t kMostClusters = 0x0FFFFFF5;
-// The most FAT sectors a plan reads looking for free clusters: 128 Ki clusters.
-constexpr std::uint32_t kMostFatSectorsScanned = 1024;
 // No date: 1 January 1980, FAT's first day (day 1, month 1, year 0).
 constexpr std::uint16_t kNoDate = 0x0021;
 
@@ -335,7 +333,6 @@ void LogPlanner::start(const Fat32& fs, std::uint32_t from_cluster) noexcept {
     round_ = false;
     next_ = first_;
     end_ = fs.clusters + 2U; // one past the last
-    fat_sectors_read_ = 0;
     run_start_ = 0;
     run_length_ = 0;
     best_start_ = 0;
@@ -417,7 +414,9 @@ bool LogPlanner::take(std::uint32_t cluster, std::uint32_t entry) noexcept {
 
 // A run of free clusters: the first at least kLeastRunClusters long, from `first_` to the last
 // cluster and then round from the first up to `first_`; or the longest seen. One sector of the
-// FAT a step.
+// FAT a step, and every cluster looked at once at most: so it ends, on any card, after a sector
+// more than a FAT has. A card whose first free room is far from `first_` takes that long to
+// plan for: stopping short instead called a card with room full, or took a scrap of it.
 void LogPlanner::run_step(SectorDevice& dev, SectorBuffer buffer) noexcept {
     while (next_ >= end_) {
         // This round's clusters are all looked at. A run that is free up to the last cluster
@@ -436,13 +435,12 @@ void LogPlanner::run_step(SectorDevice& dev, SectorBuffer buffer) noexcept {
         state_ = State::Failed;
         return;
     }
-    ++fat_sectors_read_;
     const std::uint32_t stop = std::min(end_, (fat_sector + 1U) * kEntriesPerFatSector);
     for (; next_ < stop; ++next_) {
         const std::uint32_t entry =
             le32(buffer, static_cast<std::size_t>(next_ % kEntriesPerFatSector) * 4U) &
             kClusterMask;
-        if (take(next_, entry) || fat_sectors_read_ >= kMostFatSectorsScanned) {
+        if (take(next_, entry)) {
             run_done();
             return;
         }
@@ -547,6 +545,8 @@ void LogFileWriter::begin(std::uint32_t now_ms) noexcept {
     stage_ = Stage::None;
     in_flight_ = false;
     fsinfo_marked_ = false;
+    failed_in_a_row_ = 0;
+    retries_ = 0;
     state_ = State::Logging;
 }
 
@@ -559,18 +559,23 @@ std::uint32_t LogFileWriter::clusters_used() const noexcept {
     return recorded_clusters_;
 }
 
+std::uint64_t LogFileWriter::file_room() const noexcept {
+    if (state_ != State::Logging) {
+        return 0;
+    }
+    // Files hold at most 4 GiB less a byte; a log stops well short of it.
+    const std::uint64_t most = std::min<std::uint64_t>(
+        static_cast<std::uint64_t>(plan_.run_clusters) * fs_.cluster_bytes(), 0xFFFF0000ULL);
+    return most - std::min(head_, most);
+}
+
 std::size_t LogFileWriter::room() const noexcept {
     if (state_ != State::Logging) {
         return 0;
     }
     const std::uint64_t in_ring = head_ - tail_;
     const std::uint64_t ring_room = ring_.size() - in_ring;
-    const std::uint64_t run_bytes =
-        static_cast<std::uint64_t>(plan_.run_clusters) * fs_.cluster_bytes();
-    // Files hold at most 4 GiB less a byte; a log stops well short of it.
-    const std::uint64_t file_room =
-        std::min<std::uint64_t>(run_bytes, 0xFFFF0000ULL) - std::min(head_, run_bytes);
-    return static_cast<std::size_t>(std::min(ring_room, file_room));
+    return static_cast<std::size_t>(std::min(ring_room, file_room()));
 }
 
 void LogFileWriter::append(std::span<const std::uint8_t> bytes) noexcept {
@@ -594,9 +599,19 @@ void LogFileWriter::end() noexcept {
 }
 
 void LogFileWriter::close() noexcept {
-    if (state_ == State::Done) {
+    if (state_ == State::Done || state_ == State::Failed) {
         state_ = State::Off;
     }
+}
+
+void LogFileWriter::write_failed() noexcept {
+    in_flight_ = false;
+    if (failed_in_a_row_ >= kMostRetries) {
+        state_ = State::Failed;
+        return;
+    }
+    ++failed_in_a_row_;
+    ++retries_;
 }
 
 void LogFileWriter::start_record(bool final) noexcept {
@@ -695,7 +710,7 @@ bool LogFileWriter::start_meta(AsyncSectorDevice& dev) noexcept {
         return true;
     }
     if (!dev.start_write(lba, meta_)) {
-        state_ = State::Failed;
+        write_failed();
         return false;
     }
     in_flight_ = true;
@@ -710,9 +725,12 @@ bool LogFileWriter::finish_write(AsyncSectorDevice& dev) noexcept {
     }
     in_flight_ = false;
     if (st == AsyncSectorDevice::State::Failed) {
-        state_ = State::Failed;
+        // The bytes are still in the ring, and the record's sector is built again from what
+        // it was built from: nothing has moved on, so the next poll() sends the same.
+        write_failed();
         return false;
     }
+    failed_in_a_row_ = 0;
     if (in_flight_data_) {
         tail_ += in_flight_sectors_ * kSector;
     } else {
@@ -775,7 +793,7 @@ bool LogFileWriter::start_data(AsyncSectorDevice& dev, std::uint32_t now_ms) noe
     const auto lba =
         static_cast<std::uint32_t>(fs_.cluster_lba(plan_.first_cluster) + (tail_ / kSector));
     if (!dev.start_write(lba, ring_.subspan(first * kSector, n * kSector))) {
-        state_ = State::Failed;
+        write_failed();
         return true;
     }
     in_flight_ = true;

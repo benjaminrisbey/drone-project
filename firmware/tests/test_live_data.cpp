@@ -47,6 +47,7 @@ TEST_CASE("The armed example encodes as given") {
     s.missed_steps = 3;
     s.log = fw::LiveLog::Logging; // which sets the "writing a flight log" flag too
     s.log_frames_dropped = 7;
+    s.log_write_retries = 4;
     s.motor_frames_skipped = 2;
     s.motor_restarts = 1;
     CHECK(encode(s) == data_of(test::packet("live reply armed")));
@@ -63,6 +64,7 @@ TEST_CASE("The failsafe example encodes as given, with counts stopped at 65535")
     s.missed_steps = 70'000;
     s.log = fw::LiveLog::Failed;
     s.log_frames_dropped = 70'000;
+    s.log_write_retries = 70'000;
     s.motor_frames_skipped = 70'000;
     s.motor_restarts = 4'000'000'000U;
     s.channels_us[0] = 988;
@@ -116,7 +118,7 @@ TEST_CASE("The \"writing a flight log\" flag is set only while the log's state i
         s.log = static_cast<fw::LiveLog>(state);
         const std::vector<std::uint8_t> data = encode(s);
         CHECK(((data[6] & 0x10U) != 0) == (s.log == fw::LiveLog::Logging));
-        CHECK(data[39] == state); // after the missed steps, before the three counts
+        CHECK(data[39] == state); // after the missed steps, before the four counts
     }
 }
 
@@ -128,13 +130,24 @@ TEST_CASE("The flight log's state goes on the link as the wiki numbers it") {
     CHECK(static_cast<int>(fw::LiveLog::Finishing) == 4);
     CHECK(static_cast<int>(fw::LiveLog::Unusable) == 5);
     CHECK(static_cast<int>(fw::LiveLog::Failed) == 6);
+    CHECK(static_cast<int>(fw::LiveLog::Full) == 7);
+}
+
+TEST_CASE("A log that is full says so while it is being written, and at no other time") {
+    using Planner = fw::LogPlanner::State;
+    using Writer = fw::LogFileWriter::State;
+    CHECK(fw::live_log(true, Planner::Done, Writer::Logging, true) == fw::LiveLog::Full);
+    // Ended, it is finishing as any log is; and without a card there is nothing to be full.
+    CHECK(fw::live_log(true, Planner::Done, Writer::Ending, true) == fw::LiveLog::Finishing);
+    CHECK(fw::live_log(true, Planner::Done, Writer::Ready, true) == fw::LiveLog::Ready);
+    CHECK(fw::live_log(false, Planner::Done, Writer::Logging, true) == fw::LiveLog::NoCard);
 }
 
 TEST_CASE("With no card's volume there is no log, whatever else") {
     using Planner = fw::LogPlanner::State;
     using Writer = fw::LogFileWriter::State;
-    CHECK(fw::live_log(false, Planner::Idle, Writer::Off) == fw::LiveLog::NoCard);
-    CHECK(fw::live_log(false, Planner::Working, Writer::Ready) == fw::LiveLog::NoCard);
+    CHECK(fw::live_log(false, Planner::Idle, Writer::Off, false) == fw::LiveLog::NoCard);
+    CHECK(fw::live_log(false, Planner::Working, Writer::Ready, false) == fw::LiveLog::NoCard);
 }
 
 TEST_CASE("The flight log's state follows the writer, once it has a log") {
@@ -148,16 +161,16 @@ TEST_CASE("The flight log's state follows the writer, once it has a log") {
         {Writer::Done, fw::LiveLog::Finishing},
         {Writer::Failed, fw::LiveLog::Failed},
     }));
-    CHECK(fw::live_log(true, Planner::Done, writer) == log);
-    CHECK(fw::live_log(true, Planner::Idle, writer) == log);
+    CHECK(fw::live_log(true, Planner::Done, writer, false) == log);
+    CHECK(fw::live_log(true, Planner::Idle, writer, false) == log);
 }
 
 TEST_CASE("With the writer off, the planner says whether a log is coming") {
     using Planner = fw::LogPlanner::State;
     using Writer = fw::LogFileWriter::State;
-    CHECK(fw::live_log(true, Planner::Working, Writer::Off) == fw::LiveLog::GettingReady);
+    CHECK(fw::live_log(true, Planner::Working, Writer::Off, false) == fw::LiveLog::GettingReady);
     // No plan, or a plan the writer couldn't take up: the card couldn't be read, or is full.
-    CHECK(fw::live_log(true, Planner::Failed, Writer::Off) == fw::LiveLog::Unusable);
-    CHECK(fw::live_log(true, Planner::Done, Writer::Off) == fw::LiveLog::Unusable);
-    CHECK(fw::live_log(true, Planner::Idle, Writer::Off) == fw::LiveLog::Unusable);
+    CHECK(fw::live_log(true, Planner::Failed, Writer::Off, false) == fw::LiveLog::Unusable);
+    CHECK(fw::live_log(true, Planner::Done, Writer::Off, false) == fw::LiveLog::Unusable);
+    CHECK(fw::live_log(true, Planner::Idle, Writer::Off, false) == fw::LiveLog::Unusable);
 }

@@ -111,8 +111,9 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Battery | `u16` | mV |
 | Slowest step | `u16` | µs |
 | Missed steps | `u16` | steps |
-| Flight log | `u8` | 0 no card, 1 getting ready, 2 ready, 3 writing, 4 finishing, 5 the card couldn't be read or has no room, 6 the card failed. From version 3 of the list, as the three fields below are |
+| Flight log | `u8` | 0 no card, 1 getting ready, 2 ready, 3 writing, 4 finishing, 5 the card couldn't be read or has no room, 6 the card failed, 7 the log is full. From version 3 of the list, as the four fields below are |
 | Log frames left out | `u16` | frames |
+| Log writes sent again | `u16` | writes |
 | Motor frames skipped | `u16` | frames |
 | Motor output restarts | `u16` | times |
 | Channel count | `u8` | how many follow |
@@ -122,7 +123,8 @@ A field the board can't measure is 0: the battery's on a board with no way to me
 the Lucid if its converter didn't start. It is also 0 while the converter's readings have
 stopped coming, for half a second or more: the firmware goes on asking, and the voltage comes
 back when a reading does. The radio is sent 0 V for as long. Slowest step, missed steps and
-the three counts after the flight log count from start-up and stop at 65 535. The channel count
+the two motor counts count from start-up, the log's two counts from the start of a log, and all
+stop at 65 535. The channel count
 is 0 until the first channels frame arrives from the receiver.
 
 The flight log field says where the log on the microSD card is:
@@ -135,10 +137,14 @@ The flight log field says where the log on the microSD card is:
 | 3 | A log is being written |
 | 4 | Disarmed, and what is left of the log is being written |
 | 5 | The card couldn't be read, its top folder is full, or it has no room. No log until a restart |
-| 6 | The card failed while a log was being written. No log until a restart. What was written before that is on the card |
+| 6 | The card failed while a log was being written: a write went wrong four times in a row. That log has ended, and holds what its folder entry says. The next is got ready once the quad is disarmed |
+| 7 | The log being written is full: it has used up the room it was given on the card, and takes no more frames. It is ended on disarming as any log is, and the next is got ready |
 
 "Log frames left out" counts the frames the log being written, or the last one, went without:
-the card was too slow to make room for them, or had failed. The two motor counts are the
+the card was too slow to make room for them, had failed, or the log was full. "Log writes sent again" counts the
+writes the card didn't take, each of which was sent again
+([the flight log](index.md#the-flight-log)): a card that makes this count is on its way out, or
+loose in its slot. The two motor counts are the
 DShot output's ([DShot](../protocols/2-dshot.md)). A frame is skipped when it is asked for while
 the one before is still going out, which the firmware's loop never does. The outputs are started
 afresh when a frame is still going out long after it should have ended, because the DMA or its
@@ -149,8 +155,19 @@ Checked on the Lucid on 19 December 2026, on USB alone, with a build made to go 
 Its converter was switched off from 8 s to 11 s after start-up: the battery read 0 from 8.5 s
 and its voltage again at 11.2 s. And one frame's DMA stream was left with nothing asking it for
 a word, 9 s after start-up: within a few steps the restart count was 1, no frame was skipped,
-and no step was missed through either. The flight log read "ready" with the card in. The log's
-other states, and a count of frames left out, haven't been seen on the board: they need it armed.
+and no step was missed through either. The flight log read "ready" with the card in.
+
+The flight log's states were seen on the Lucid on 20 December 2026, on USB alone, armed from the
+radio with nothing on the motor outputs. Twelve logs written by the firmware as it is read back
+and went through Betaflight's `blackbox_decode` with no frame missing. One had been given 42
+clusters, all that an earlier firmware found on a card whose first 4 GiB was taken, and stopped
+taking frames 38 s in. A build made to cut card writes off then wrote two more. The 5th write
+was cut off once: it was sent again and the log went on. The 40th was cut off four times: the
+state went to 6 with 4 writes sent again, that log kept its first 4.9 s whole, and after a
+disarm the next log was readied and written whole. No step was missed. And a build that gave a
+log half a MiB of room: the state went to 7 after 14.4 s of frames, the count of frames left
+out rose from there, and on disarming the log ended as any other (524 112 bytes, read back
+whole) and the next was readied.
 
 The page stops with an error on a state, a "why it won't arm" or a flight log number it doesn't
 know, so a new one needs both sides changed, and a new

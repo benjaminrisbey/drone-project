@@ -55,9 +55,16 @@ public:
     [[nodiscard]] bool logging() const noexcept {
         return logging_;
     }
-    // Frames left out because the writer had no room: the card stalled for too long.
+    // Frames left out because the writer had no room: the card stalled for too long, or the
+    // log is full.
     [[nodiscard]] std::uint32_t dropped() const noexcept {
         return dropped_;
+    }
+    // Whether the log being written has used up its room on the card: no frame fits any more,
+    // and each from here on is left out. It is still ended, as any log is, on disarming.
+    [[nodiscard]] bool full() const noexcept {
+        return writer_.state() == LogFileWriter::State::Logging &&
+               writer_.file_room() < proto::kBlackboxMaxFrame;
     }
 
 private:

@@ -51,7 +51,11 @@ public:
 };
 
 // The same card written in the background: busy for `polls` polls, and the data taken only when
-// the write is done, so a writer that changed its buffer meanwhile would be caught.
+// the write is done, so a writer that changed its buffer meanwhile would be caught. It can be
+// told to fail writes: `fail_next` of them, or every `fail_every`th, each after its polls, with
+// none of that write's data kept, or with its first sectors kept (`kept_of_failed`), as a card cut
+// off part-way keeps them. And to refuse them (`refusing`), as a card that has stopped answering
+// does.
 class SlowCard final : public fw::AsyncSectorDevice {
 public:
     explicit SlowCard(MemoryCard& card, int polls) : card_{card}, polls_{polls} {}
@@ -59,6 +63,10 @@ public:
     bool start_write(std::uint32_t lba, std::span<const std::uint8_t> data) override {
         REQUIRE(!busy_);
         REQUIRE(data.size() % fw::kSector == 0);
+        if (refusing) {
+            ++refused;
+            return false;
+        }
         lba_ = lba;
         data_ = data;
         left_ = polls_;
@@ -73,11 +81,25 @@ public:
         if (left_-- > 0) {
             return State::Busy;
         }
-        (void)card_.write(lba_, data_);
         busy_ = false;
+        const bool its_turn = fail_every > 0 && writes % fail_every == 0;
+        if (fail_next > 0 || its_turn) {
+            fail_next = std::max(fail_next - 1, 0);
+            ++failed;
+            const std::size_t kept = std::min(kept_of_failed * fw::kSector, data_.size());
+            (void)card_.write(lba_, data_.first(kept));
+            return State::Failed;
+        }
+        (void)card_.write(lba_, data_);
         return State::Idle;
     }
     int writes{};
+    int fail_next{};              // how many of the next writes fail
+    int fail_every{};             // and every write whose number this divides, if not 0
+    std::size_t kept_of_failed{}; // sectors of a failed write the card kept all the same
+    int failed{};
+    bool refusing{};
+    int refused{};
 
 private:
     MemoryCard& card_;

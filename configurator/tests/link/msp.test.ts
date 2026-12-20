@@ -74,7 +74,7 @@ describe('PacketReader', () => {
     )
 
     expect(packets).toHaveLength(1)
-    expect(packets[0]?.data).toHaveLength(55)
+    expect(packets[0]?.data).toHaveLength(57)
   })
 
   it('reads several packets that arrive together', () => {
