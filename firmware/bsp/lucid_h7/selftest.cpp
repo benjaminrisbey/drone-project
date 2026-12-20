@@ -1262,6 +1262,63 @@ bool check_sd_card() {
     return true;
 }
 
+// The card started a second time, a step at a time, as the firmware's loop starts one that has
+// stopped answering: how long the loop would wait at each step, and that the card is the same
+// card afterwards. Read only.
+bool check_sd_card_again() {
+    hal::SdCard card;
+    const std::span<std::uint8_t> before = std::span{g_sd_buffer}.first(hal::kSdBlock);
+    const std::span<std::uint8_t> after =
+        std::span{g_sd_buffer}.subspan(hal::kSdBlock, hal::kSdBlock);
+    if (!card.init(board::kSdCard) || !card.read(0, before)) {
+        put("no card to start again");
+        return false;
+    }
+    if (!card.answers()) {
+        put("the card, started, doesn't answer when asked its state");
+        return false;
+    }
+
+    card.begin(board::kSdCard);
+    if (card.ready() || card.answers()) {
+        put("the card is still called ready with its start-up only begun");
+        return false;
+    }
+    const std::uint32_t start_ms = hal::millis();
+    std::uint32_t longest_us = 0;
+    std::uint32_t commands = 0; // steps that sent one: the others only looked at the time
+    hal::SdCard::Start start = hal::SdCard::Start::Working;
+    while (start == hal::SdCard::Start::Working && hal::millis() - start_ms < 3000U) {
+        const std::uint32_t step_us = hal::micros();
+        start = card.step();
+        const std::uint32_t took = hal::micros() - step_us;
+        longest_us = std::max(longest_us, took);
+        commands += took >= 50U ? 1U : 0U;
+    }
+    put("started again in ");
+    put_u32(hal::millis() - start_ms);
+    put(" ms, a step at a time: ");
+    put_u32(commands);
+    put(" steps sent a command, and the longest took ");
+    put_u32(longest_us);
+    put(" us");
+    if (start != hal::SdCard::Start::Ready || !card.ready()) {
+        put("; but it didn't start");
+        return false;
+    }
+    if (!card.answers() || !card.read(0, after)) {
+        put("; but then it wouldn't answer, or read");
+        return false;
+    }
+    if (!std::ranges::equal(before, after)) {
+        put("; but its first block reads differently");
+        return false;
+    }
+    put("; it answers, and its first block reads as before");
+    // A step is one command, or two: a millisecond at the very most at 400 kHz.
+    return longest_us < 2000U;
+}
+
 // The sector, read only: nothing is erased or written here.
 bool check_settings_flash() {
     // How long the firmware spends on this as it starts: every flash word is read once, with
@@ -1888,6 +1945,7 @@ constexpr std::array kChecks{
     Check{.name = "DShot, a frame that never ends", .run = check_dshot_restart},
     Check{.name = "PWM", .run = check_pwm},
     Check{.name = "SD card", .run = check_sd_card},
+    Check{.name = "SD card, started again", .run = check_sd_card_again},
     Check{.name = "settings flash", .run = check_settings_flash},
     Check{.name = "USB", .run = check_usb},
 };

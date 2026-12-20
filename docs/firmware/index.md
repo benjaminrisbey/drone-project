@@ -196,9 +196,16 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
   ([Live data](3-settings-link.md#live-data)).
 - **A log ends when the quad disarms,** and the next is readied once it is on the card, a moment
   later. A quad armed again within that moment flies without a log. After a log that was given
-  up the next is readied all the same. A card that has stopped answering altogether (pulled
-  out, or one that lost its power for a moment) is not started again: there is then no log
-  until a restart, and the page says so.
+  up the next is readied all the same.
+- **A card that stops answering is started again.** A card pulled out says nothing, and so
+  does one whose supply dipped for a moment: it starts over by itself and forgets the address
+  it was given. While disarmed, once a second, the card is asked its state. One that doesn't
+  answer, twice, is lost, and the page says "no card". Its start-up is then begun again, at
+  once and every two seconds for as long as it fails, a command each time round the loop, so
+  the loop never waits the second a card may take to start. Once it has, its volume is found
+  and the next log readied. A card put in after start-up is found the same way. The page
+  counts the restarts (`fw/card_watch.hpp`). While armed none of this runs: a card that goes
+  in flight ends that flight's log, and is started again after the disarm.
 
 ## The lost-model finder
 

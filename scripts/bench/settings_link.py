@@ -172,8 +172,9 @@ def live(fd, quiet=False):
     target = struct.unpack_from("<3h", d, 19)
     motors = struct.unpack_from("<4H", d, 25)
     battery, slowest, missed = struct.unpack_from("<HHH", d, 33)
-    log, dropped, retries, skipped, restarts, nch = struct.unpack_from("<BHHHHB", d, 39)
-    channels = struct.unpack_from(f"<{nch}H", d, 49)
+    log, dropped, retries, card_starts, skipped, restarts, nch = struct.unpack_from(
+        "<BHHHHHB", d, 39)
+    channels = struct.unpack_from(f"<{nch}H", d, 51)
     flag_names = [name for bit, name in enumerate(FLAGS) if flags & (1 << bit)]
     if not quiet:
         print(f"LIVE {direction} t={t} ms, {STATES[state]}, won't arm: {BLOCKS[block]}, "
@@ -183,9 +184,10 @@ def live(fd, quiet=False):
         print(f"  motors {[m / 10 for m in motors]} %, battery {battery} mV, "
               f"slowest step {slowest} us, missed {missed}, channels {list(channels)}")
         print(f"  flight log: {LOG_STATES[log]}, {dropped} frames left out, {retries} writes sent "
-              f"again; motor frames skipped {skipped}, motor output restarts {restarts}")
+              f"again, card restarts {card_starts}; motor frames skipped {skipped}, motor output "
+              f"restarts {restarts}")
     return dict(t=t, state=state, block=block, flags=flags, slowest=slowest, missed=missed, ms=ms,
-                battery=battery, log=LOG_STATES[log], dropped=dropped, retries=retries,
+                battery=battery, log=LOG_STATES[log], dropped=dropped, retries=retries, card_starts=card_starts,
                 skipped=skipped, link=bool(flags & 1), channels=list(channels),
                 restarts=restarts)
 

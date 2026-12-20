@@ -111,9 +111,10 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Battery | `u16` | mV |
 | Slowest step | `u16` | µs |
 | Missed steps | `u16` | steps |
-| Flight log | `u8` | 0 no card, 1 getting ready, 2 ready, 3 writing, 4 finishing, 5 the card couldn't be read or has no room, 6 the card failed, 7 the log is full. From version 3 of the list, as the four fields below are |
+| Flight log | `u8` | 0 no card, 1 getting ready, 2 ready, 3 writing, 4 finishing, 5 the card couldn't be read or has no room, 6 the card failed, 7 the log is full. From version 3 of the list, as the five fields below are |
 | Log frames left out | `u16` | frames |
 | Log writes sent again | `u16` | writes |
+| Card restarts | `u16` | times the card was started again |
 | Motor frames skipped | `u16` | frames |
 | Motor output restarts | `u16` | times |
 | Channel count | `u8` | how many follow |
@@ -123,7 +124,8 @@ A field the board can't measure is 0: the battery's on a board with no way to me
 the Lucid if its converter didn't start. It is also 0 while the converter's readings have
 stopped coming, for half a second or more: the firmware goes on asking, and the voltage comes
 back when a reading does. The radio is sent 0 V for as long. Slowest step, missed steps and
-the two motor counts count from start-up, the log's two counts from the start of a log, and all
+the card's restarts and the two motor counts count from start-up, the log's two counts from the
+start of a log, and all
 stop at 65 535. The channel count
 is 0 until the first channels frame arrives from the receiver.
 
@@ -131,12 +133,12 @@ The flight log field says where the log on the microSD card is:
 
 | Value | Meaning |
 |---|---|
-| 0 | No card, or no FAT32 volume on it |
+| 0 | No card, or no FAT32 volume on it. While disarmed the firmware tries to start a card every two seconds, so one put in is found |
 | 1 | The next log's place on the card is being found, a sector each time round the loop. Arming now flies without a log |
 | 2 | Ready: arming starts a log |
 | 3 | A log is being written |
 | 4 | Disarmed, and what is left of the log is being written |
-| 5 | The card couldn't be read, its top folder is full, or it has no room. No log until a restart |
+| 5 | The card couldn't be read, its top folder is full, or it has no room. No log on this card: until a restart, or another card is put in |
 | 6 | The card failed while a log was being written: a write went wrong four times in a row. That log has ended, and holds what its folder entry says. The next is got ready once the quad is disarmed |
 | 7 | The log being written is full: it has used up the room it was given on the card, and takes no more frames. It is ended on disarming as any log is, and the next is got ready |
 
@@ -144,7 +146,9 @@ The flight log field says where the log on the microSD card is:
 the card was too slow to make room for them, had failed, or the log was full. "Log writes sent again" counts the
 writes the card didn't take, each of which was sent again
 ([the flight log](index.md#the-flight-log)): a card that makes this count is on its way out, or
-loose in its slot. The two motor counts are the
+loose in its slot. "Card restarts" counts the times the firmware has started the card again
+since its own start-up, because the card had stopped answering or wasn't in: 0 unless a card
+was put in, taken out, or lost its supply for a moment. The two motor counts are the
 DShot output's ([DShot](../protocols/2-dshot.md)). A frame is skipped when it is asked for while
 the one before is still going out, which the firmware's loop never does. The outputs are started
 afresh when a frame is still going out long after it should have ended, because the DMA or its
@@ -168,6 +172,18 @@ disarm the next log was readied and written whole. No step was missed. And a bui
 log half a MiB of room: the state went to 7 after 14.4 s of frames, the count of frames left
 out rose from there, and on disarming the log ended as any other (524 112 bytes, read back
 whole) and the next was readied.
+
+The card's restarts were seen the same day, with the card pulled out of its slot by hand.
+Disarmed: the state went to 0 within a second, no step was missed in the 14 s the card was out,
+and 30 ms after it was back and started the state was 2, with 1 restart counted. Armed and
+writing a log, twice: the state went to 6 a second after the card was pulled, with 3 writes
+sent again and no step missed; after the disarm it went to 0; and with the card back in, to 2.
+Each of the two logs cut off that way holds its frames up to the second before the pull, none
+missing (6.9 s and 22.9 s of them), the logs already on the card read back byte for byte as
+before, and the two logs armed for afterwards are whole. Finding the volume and the next
+log's place again costs two or three missed steps, as any reading of the card does while
+disarmed. The self-test's `SD card, started again` started the card a second time, a step at a
+time, in 14 ms: 9 steps sent a command, and the longest took 583 µs.
 
 The page stops with an error on a state, a "why it won't arm" or a flight log number it doesn't
 know, so a new one needs both sides changed, and a new

@@ -31,8 +31,8 @@ def read(fd):
     if direction != ">":
         return None
     t, state, block, flags = struct.unpack_from("<IBBB", d, 0)
-    nch = d[48]  # after the flight log's state and the four counts
-    channels = struct.unpack_from(f"<{nch}H", d, 49)
+    nch = d[50]  # after the flight log's state and the five counts
+    channels = struct.unpack_from(f"<{nch}H", d, 51)
     return t, state, block, flags, channels
 
 

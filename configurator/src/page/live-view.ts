@@ -19,6 +19,7 @@ export function liveRows(live: Live): [label: string, text: string][] {
     ['Battery', `${live.batteryV.toFixed(2)} V`],
     ['Slowest step', `${live.slowestStepUs} us`],
     ['Missed steps', String(live.missedSteps)],
+    ['Card restarts', String(live.cardStarts)],
     ['Motor frames skipped', String(live.motorFramesSkipped)],
     ['Motor output restarts', String(live.motorRestarts)],
     [
@@ -62,7 +63,7 @@ function flightLog(live: Live): string {
         ? 'getting ready'
         : 'none for this flight: it armed before one was ready'
     case 'card unreadable or full':
-      return 'none until a restart: the card is unreadable or full'
+      return 'none: the card is unreadable or full'
     case 'card failed':
       return `stopped early: the card failed${trouble}`
     case 'full':

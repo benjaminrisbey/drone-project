@@ -218,6 +218,10 @@ public:
     void start(const Fat32& fs, std::uint32_t from_cluster) noexcept;
     // Moves the planning on by one sector, if it is Working. Returns the new state.
     State step(SectorDevice& dev, SectorBuffer buffer) noexcept;
+    // Nothing asked for any more, whatever it was doing: Idle. For when the card has gone.
+    void stop() noexcept {
+        state_ = State::Idle;
+    }
 
     [[nodiscard]] State state() const noexcept {
         return state_;
@@ -293,6 +297,9 @@ public:
     void begin(std::uint32_t now_ms) noexcept;
     // Finished with a log that is Done or Failed: Off again, for the next.
     void close() noexcept;
+    // Gives up a log that is being got ready or is Ready, when its card has gone: Off. Nothing
+    // of it is on the card, which is written only from begin() on.
+    void abandon() noexcept;
 
     // How many more bytes append() takes now: what the ring has room for, and no more than the
     // run of clusters holds.

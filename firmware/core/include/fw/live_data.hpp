@@ -77,6 +77,9 @@ struct LiveData {
     std::uint32_t log_frames_dropped{};
     // Of the same log: writes sent to the card again because it didn't take them.
     std::uint32_t log_write_retries{};
+    // Times the card has been started again since start-up: it had stopped answering, or
+    // wasn't in.
+    std::uint32_t card_starts{};
     // The motor outputs' two counts (hal/motors.hpp): frames skipped because the one before was
     // still going out, and times the outputs were started afresh because one never finished.
     std::uint32_t motor_frames_skipped{};

@@ -7,6 +7,7 @@ add_executable(
   test_battery.cpp
   test_beacon.cpp
   test_betaflight_tune.cpp
+  test_card_watch.cpp
   test_fat32.cpp
   test_fault_report.cpp
   test_flight_log.cpp

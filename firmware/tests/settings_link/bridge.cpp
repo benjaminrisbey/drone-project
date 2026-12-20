@@ -69,6 +69,7 @@ fw::LiveData example_sample(int which) {
         d.log = fw::LiveLog::Logging;
         d.log_frames_dropped = 7;
         d.log_write_retries = 4;
+        d.card_starts = 3;
         d.motor_frames_skipped = 2;
         d.motor_restarts = 1;
     } else { // "live reply failsafe": every counter is past what its field can carry
@@ -82,6 +83,7 @@ fw::LiveData example_sample(int which) {
         d.log = fw::LiveLog::Failed;
         d.log_frames_dropped = 70000;
         d.log_write_retries = 70000;
+        d.card_starts = 70000;
         d.motor_frames_skipped = 70000;
         d.motor_restarts = 70000;
         d.channels_us = {988};
