@@ -21,11 +21,40 @@
 // code in it. A restart switches it off again, which is how the jump to the chip's loader, at
 // the top of init(), finds it.
 //
-// The data cache stays off for now: it needs care with DMA (see the linker script).
+// The data cache goes on after it, and holds what the CPU reads from flash: the constants, and
+// the numbers the compiler keeps beside the code. Nothing else of ours is in memory it caches.
+// The variables and the stack are in DTCM, which no cache stands in front of. And the two
+// places that change without the CPU writing them through the cache are first marked, with the
+// memory protection unit, as never to be cached (keep_out_of_data_cache()):
+//
+//   - AXI SRAM, where the buffers are that a DMA stream or the card's controller reads and
+//     writes (.dma_buffers in the linker script). Cached, the CPU would read what was there
+//     before the card's data arrived, and the DMA would send what was there before the CPU
+//     wrote.
+//   - The settings' sector of flash, which a save erases and writes. Cached, the check after a
+//     save would read the sector as it was.
+//
+// That is the whole plan: no driver cleans or empties the cache round a transfer, because no
+// memory that needs it is ever in the cache. (Betaflight switches both caches on too, after
+// setting up its regions, and leaves its AXI SRAM buffers cached, each user doing its own
+// cache maintenance: memprot_stm32h7xx.c.)
+//
+// The settings' sector is kept out for a second reason. Flash is written by storing to its
+// addresses, and the Cortex-M7 in this chip can lose a store to cached "write-through" memory
+// (ST's errata sheet ES0392, 2.1.1; Arm's 1259864). With the sector never cached, no store goes
+// to cached memory at all, however the chip's own map would cache flash.
 
 #include "board.hpp"
 
 #include <stm32h7xx.h>
+
+extern "C" {
+// From the linker script: the buffers DMA reads and writes, and the settings' flash sector.
+extern std::uint8_t __dma_buffers_start[];
+extern std::uint8_t __dma_buffers_end[];
+extern const std::uint8_t __settings_start[];
+extern const std::uint8_t __settings_end[];
+}
 
 namespace board {
 
@@ -59,6 +88,47 @@ constexpr std::uint32_t kLoaderRequest = 0xB007104DU;
 [[gnu::naked, noreturn]] void start_program(std::uint32_t /*stack*/, std::uint32_t /*entry*/) {
     asm volatile("msr msp, r0\n"
                  "bx r1\n");
+}
+
+// The two stretches of memory the data cache must never hold (the top of this file). A region
+// of the memory protection unit is a power of two in size and starts on a multiple of it: all
+// of AXI SRAM, which holds nothing but .dma_buffers, and the settings' sector.
+constexpr std::uintptr_t kAxiSram = 0x24000000U;
+constexpr std::uint32_t kAxiSramBytes = 512U * 1024U;
+constexpr std::uintptr_t kSettingsSector = 0x081E0000U;
+constexpr std::uint32_t kSettingsSectorBytes = 128U * 1024U;
+static_assert(kAxiSram % kAxiSramBytes == 0 && kSettingsSector % kSettingsSectorBytes == 0);
+
+// Whether the linker put them where those regions are. If it didn't, the data cache stays off.
+bool uncached_regions_cover_them() noexcept {
+    const auto buffers = reinterpret_cast<std::uintptr_t>(__dma_buffers_start);
+    const auto buffers_end = reinterpret_cast<std::uintptr_t>(__dma_buffers_end);
+    const auto settings = reinterpret_cast<std::uintptr_t>(__settings_start);
+    const auto settings_end = reinterpret_cast<std::uintptr_t>(__settings_end);
+    return buffers >= kAxiSram && buffers_end <= kAxiSram + kAxiSramBytes &&
+           settings == kSettingsSector && settings_end == kSettingsSector + kSettingsSectorBytes;
+}
+
+// One region of the memory protection unit: ordinary memory that is never cached, read and
+// written as before, and never run as code.
+void never_cached(std::uint32_t region, std::uintptr_t start, std::uint32_t size_field) noexcept {
+    MPU->RNR = region;
+    MPU->RBAR = start;
+    MPU->RASR = ARM_MPU_RASR_EX(
+        1U, ARM_MPU_AP_FULL,
+        ARM_MPU_ACCESS_NORMAL(ARM_MPU_CACHEP_NOCACHE, ARM_MPU_CACHEP_NOCACHE, 0U), 0U, size_field);
+}
+
+// Marks them, and switches the unit on. Everywhere else keeps the chip's own map (PRIVDEFENA),
+// and the regions hold in the fault handlers too (HFNMIENA), so that memory is the same kind
+// of memory wherever it is read from. Which faults are raised, and how, is left as it was.
+void keep_out_of_data_cache() noexcept {
+    MPU->CTRL = 0;
+    never_cached(0, kAxiSram, ARM_MPU_REGION_SIZE_512KB);
+    never_cached(1, kSettingsSector, ARM_MPU_REGION_SIZE_128KB);
+    MPU->CTRL = MPU_CTRL_PRIVDEFENA_Msk | MPU_CTRL_HFNMIENA_Msk | MPU_CTRL_ENABLE_Msk;
+    __DSB();
+    __ISB();
 }
 
 // Spins until (reg & mask) == want, for at most `loops` reads. Returns false on the timeout.
@@ -188,6 +258,12 @@ void init() noexcept {
     // Last, so that the waits above, which are counted in passes of a loop, take as long as
     // they always have.
     SCB_EnableICache();
+
+    // Then the data cache, once what it mustn't hold is marked.
+    if (uncached_regions_cover_them()) {
+        keep_out_of_data_cache();
+        SCB_EnableDCache();
+    }
 }
 
 bool clock_from_hse() noexcept {

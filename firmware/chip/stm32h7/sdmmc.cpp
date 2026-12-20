@@ -41,6 +41,12 @@
 #include <algorithm>
 #include <stm32h7xx.h>
 
+extern "C" {
+// From the linker script: the memory kept for buffers that DMA reads and writes.
+extern std::uint8_t __dma_buffers_start[];
+extern std::uint8_t __dma_buffers_end[];
+}
+
 namespace hal {
 
 namespace {
@@ -240,6 +246,17 @@ void end_data() noexcept {
 
 bool whole_blocks(std::size_t bytes) noexcept {
     return bytes > 0 && bytes % kSdBlock == 0;
+}
+
+// Whether `data` is where the controller's DMA may be pointed: all of it in .dma_buffers, which
+// the DMA reaches and the data cache never holds, and starting on a word, as IDMABASE0 must.
+// Anywhere else the transfer would fail (DTCM, which this DMA can't reach), or work on memory
+// the CPU sees through its cache, and hand over or store something else.
+bool dma_may_use(std::span<const std::uint8_t> data) noexcept {
+    const auto first = reinterpret_cast<std::uintptr_t>(data.data());
+    const auto start = reinterpret_cast<std::uintptr_t>(__dma_buffers_start);
+    const auto end = reinterpret_cast<std::uintptr_t>(__dma_buffers_end);
+    return first % 4U == 0 && first >= start && first <= end && data.size() <= end - first;
 }
 
 // A write is going, or one that went wrong is being stopped: nothing else may use the card.
@@ -451,7 +468,7 @@ std::array<std::uint32_t, 4> SdCard::cid() const noexcept {
 }
 
 bool SdCard::read(std::uint32_t lba, std::span<std::uint8_t> out) noexcept {
-    if (!g_card.ready || busy() || !whole_blocks(out.size())) {
+    if (!g_card.ready || busy() || !whole_blocks(out.size()) || !dma_may_use(out)) {
         return false;
     }
     const bool multiple = out.size() > kSdBlock;
@@ -483,7 +500,8 @@ bool SdCard::read(std::uint32_t lba, std::span<std::uint8_t> out) noexcept {
 }
 
 bool SdCard::start_write(std::uint32_t lba, std::span<const std::uint8_t> data) noexcept {
-    if (!g_card.ready || busy() || g_card.step == Step::Gone || !whole_blocks(data.size())) {
+    if (!g_card.ready || busy() || g_card.step == Step::Gone || !whole_blocks(data.size()) ||
+        !dma_may_use(data)) {
         return false;
     }
     g_card.multiple = data.size() > kSdBlock;
