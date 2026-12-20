@@ -38,6 +38,8 @@ mkfs.fat -F 32 -s 8 -n LOGTEST "$work/card.img" >/dev/null
 
 "$example" "$work/card.img" 20
 "$example" "$work/card.img" 5
+# And one flown at 8 steps a millisecond, as our board flies: a frame every eighth step.
+"$example" "$work/card.img" 5 8
 fsck.fat -n "$work/card.img"
 python3 scripts/fat32_extract.py "$work/card.img" "$work/logs"
 
@@ -64,4 +66,14 @@ check_log() {
 # Each logs from arming, 1.5 s in, to disarming: the climb's second, its hover, half a second.
 check_log "$work/logs/LOG00001.BFL" 21500
 check_log "$work/logs/LOG00002.BFL" 6500
+check_log "$work/logs/LOG00003.BFL" 6500
+# In the third, the decoder must have worked each frame's loop count out as eight on from the
+# last, from the header's "P interval:1/8", with a millisecond between them.
+if ! awk -F, 'NR > 2 { if ($1 - loop != 8 || $2 - time != 1000) bad++ } NR > 1 { loop = $1; time = $2 }
+        END { exit !(NR > 6000 && bad == 0) }' "$work/logs/LOG00003.01.csv"; then
+    echo "error: LOG00003: its frames aren't 8 steps and 1000 us apart" >&2
+    fail=1
+fi
+grep -a -m1 "^H looptime:" "$work/logs/LOG00003.BFL"
+grep -a -m1 "^H P interval:" "$work/logs/LOG00003.BFL"
 exit $fail

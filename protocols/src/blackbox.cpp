@@ -235,11 +235,17 @@ void BlackboxHeader::line_hex(std::string_view name, std::uint32_t value) noexce
     line(name, std::string_view{s.data(), s.size()});
 }
 
-void BlackboxHeader::start() noexcept {
+void BlackboxHeader::start(std::uint32_t steps_a_frame) noexcept {
     line("Product", "Blackbox flight data recorder by Nicholas Sherlock");
     line("Data version", 2);
-    line("I interval", static_cast<std::int32_t>(kBlackboxIInterval));
-    line("P interval", "1/1"); // every step is logged
+    // Both count control steps, as Betaflight's do: an I frame every kBlackboxIInterval frames
+    // is one every that many times steps_a_frame steps, and of the steps between, one in
+    // steps_a_frame has a frame.
+    const std::uint32_t every = steps_a_frame == 0 ? 1 : steps_a_frame;
+    line("I interval", static_cast<std::int32_t>(kBlackboxIInterval * every));
+    text("H P interval:1/");
+    number(every);
+    text("\n");
 
     // The main fields: names, then signedness, then each frame's predictors and encodings.
     const auto each = [this](std::string_view name, auto value_of) {

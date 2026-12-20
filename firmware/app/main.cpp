@@ -8,16 +8,21 @@
 //   - take what the receiver sent (CRSF) and what the settings page asked (MSP, answered at once),
 //     keep the battery's voltage up to date, and now and then send it back through the receiver
 //     for the radio to show (CRSF telemetry);
-//   - when the IMU has a new sample (its data-ready pin interrupts at 1 kHz), run one step:
-//     read the IMU, turn the channels into sticks, FlightController::update, send the motors.
+//   - when the IMU has a new sample (its data-ready pin interrupts once for each: 8000 times a
+//     second on our board, the rate its driver sets and names as kSampleHz), run one step: read
+//     the IMU, turn the channels into sticks, FlightController::update, send the motors.
+// A step is then 125 us, of which the step itself takes 50, and the loop goes round at least
+// once between two. So nothing in the loop may take long: what would (reading the card, a save)
+// is done a little each time round, or only while disarmed, when a late step costs nothing.
 // With no IMU found, the millisecond tick paces the steps instead and every sample is a sensor
 // fault, so the motors stay stopped but the settings link and the receiver still work. The same
 // happens if the IMU stops interrupting later: the steps go on, so the ARM switch and failsafe
 // still work and the motors are told to stop, rather than all of it stopping with the IMU.
 // Disarmed with the radio link lost, the motors beep now and then, to find the quad by
-// (fw/beacon.hpp). From arming to disarming each step is logged, in Betaflight's format, to a
-// file on the microSD card (fw/flight_log.hpp), written in the background by the loop; the next
-// log is got ready while disarmed, a sector of the card each time round. Each step feeds the
+// (fw/beacon.hpp). From arming to disarming the steps are logged, a thousand of them a second,
+// in Betaflight's format, to a file on the microSD card (fw/flight_log.hpp), written in the
+// background by the loop; the next log is got ready while disarmed, a sector of the card each
+// time round, and its header built then too. Each step feeds the
 // chip's watchdog, which restarts the chip if the steps stop for longer than kWatchdogMs.
 // While the settings page's motor test runs (disarmed only), its values go to the motors instead.
 // And the loop ends one way: on a board that has a loader, the settings link can ask for a restart
@@ -77,15 +82,27 @@ constexpr std::uint32_t kToolHoldMs = 2000;
 // How long LOADER's reply is given to reach the computer before the restart. It is nine bytes,
 // and the computer collects it within a millisecond or two of asking.
 constexpr std::uint32_t kLoaderReplyMs = 100;
-// A step's dt is measured, but held inside this range in case a sample went missing.
-constexpr float kMinDt = 0.0005F;
+// A step a sample of the IMU's: the control loop's rate is the rate the IMU's driver set the
+// chip up for.
+constexpr std::uint32_t kStepHz = board::ImuDriver::kSampleHz;
+constexpr float kStepDt = 1.0F / static_cast<float>(kStepHz);
+// What is done a thousand times a second whatever the rate (a frame of the flight log, a frame
+// of a motor's direction) is done every this many steps.
+constexpr std::uint32_t kStepsAMs = kStepHz / 1000U;
+static_assert(kStepHz >= 1000U && kStepHz % 1000U == 0, "a whole number of steps a millisecond");
+// A step's dt is measured, but held inside this range: no shorter than half a step, and, in
+// case samples went missing or the loop was kept from a step (it is, by a card read, while
+// disarmed), no longer than this.
+constexpr float kMinDt = 0.5F * kStepDt;
 constexpr float kMaxDt = 0.004F;
 // Ticks (a millisecond each) with no sample from the IMU before the tick runs the steps itself.
-// The IMU's samples and the tick are both 1 kHz, from different clocks, so up to two ticks can
-// come between two samples; a third means at least two samples have gone missing.
+// The IMU samples at least as often as the tick, on a different clock, so two ticks can come
+// with at most one sample between them missing; a third means the IMU has stopped. The tick's
+// steps are a millisecond apart whatever the IMU's rate was: they read nothing, and only keep
+// the radio, the watchdog and "motors stop" going.
 constexpr std::uint32_t kImuSilentTicks = 3;
 // The watchdog restarts the chip if no step has run for this long. A step comes every
-// millisecond. A save, a second or two, feeds it as it waits for the flash; the 100 ms before a
+// 125 us. A save, a second or two, feeds it as it waits for the flash; the 100 ms before a
 // restart into the loader don't need to. Then a restart, and the motors' outputs stop.
 constexpr std::uint32_t kWatchdogMs = 250;
 // The most time one pass of the loop spends reading the card, for the settings page's requests
@@ -117,7 +134,14 @@ hal::Motors g_motors;
 hal::Battery g_battery;
 fw::BatteryGauge g_battery_gauge;
 devices::CrsfReceiver g_receiver{g_receiver_uart};
-fc::FlightController g_controller;
+// The controller, told the step it will be given and how many gyro readings make the second
+// its calibration averages. The saved settings are put in at start-up (main()).
+fc::FlightController g_controller{[] {
+    fc::Config cfg;
+    cfg.loop_dt = kStepDt;
+    cfg.calibration.samples = kStepHz;
+    return cfg;
+}()};
 fw::MotorTest g_motor_test;
 fw::MotorDirection g_motor_direction;
 fw::DshotBeacon g_beacon;
@@ -216,7 +240,7 @@ fw::CardWatch g_card_watch;
 std::optional<fw::Fat32> g_volume;
 fw::LogPlanner g_log_planner;
 fw::LogFileWriter g_log_writer{g_log_ring, g_log_meta};
-fw::FlightLog g_flight_log{g_log_writer, fc::version(), board::kName};
+fw::FlightLog g_flight_log{g_log_writer, fc::version(), board::kName, kStepsAMs};
 // Where the next log's run of free clusters is looked for from: after the last log.
 std::uint32_t g_log_from_cluster = 2;
 // The log being read back over the settings link, and which it is.
@@ -573,7 +597,7 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
         imu.t_us = sample_us;
     }
 
-    float dt = g_steps == 0 ? 0.001F : static_cast<float>(sample_us - last_sample_us) * 1e-6F;
+    float dt = g_steps == 0 ? kStepDt : static_cast<float>(sample_us - last_sample_us) * 1e-6F;
     dt = std::clamp(dt, kMinDt, kMaxDt);
     last_sample_us = sample_us;
 
@@ -600,9 +624,14 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     // While the motor test runs, its values instead. It runs only while disarmed, when the
     // outputs are all stopped anyway, and it ends itself if the quad arms.
     const bool disarmed = g_controller.state().arm_state == fc::ArmState::Disarmed;
-    if (const auto change = g_motor_direction.next(disarmed)) {
-        // A motor's ESC is being told which way to turn: this step's frame is the change's, with
-        // every motor stopped. It too runs only while disarmed.
+    if (g_motor_direction.busy() && disarmed && g_steps % kStepsAMs != 0) {
+        // A motor's ESC is being told which way to turn, a frame a millisecond: that is the
+        // pace the ESC took the change at on the bench, and this step is between two of its
+        // frames. Nothing is sent.
+        g_motor_commands = {};
+    } else if (const auto change = g_motor_direction.next(disarmed)) {
+        // This step's frame is the change's, with every motor stopped. It too runs only while
+        // disarmed.
         g_motor_commands = {};
         if (change->command == proto::kDshotStop ||
             !g_motors.write_command(change->motor, change->command)) {
@@ -626,7 +655,8 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
                                      .rc = &rc,
                                      .motors = g_motor_commands,
                                      .battery_mv = g_battery.millivolts(),
-                                     .link_ok = g_link_ok};
+                                     .link_ok = g_link_ok,
+                                     .config_version = g_controller.config_version()};
     g_flight_log.step(log_step, g_controller.config(), now_ms);
 
     g_steps = g_steps + 1;
@@ -706,6 +736,8 @@ int main() {
     fc::Config cfg = g_controller.config();
     g_start_up.saved_settings = fw::load_settings(hal::settings_flash(), cfg);
     g_controller.set_config(cfg);
+    // The first log's header, while no step can be late for it (the loop builds the later ones).
+    g_flight_log.prepare(g_controller.config(), g_controller.config_version());
     static Host host;
     static fw::SettingsLink link{host, fc::version(), board::kName, cfg};
 
@@ -784,6 +816,13 @@ int main() {
         // A save under way is moved on a step; when it has ended, this is SAVE's answer.
         if (const std::size_t size = link.poll(reply); size > 0) {
             (void)g_settings_port.write(std::span{reply}.first(size));
+        }
+
+        // The next log's header, built here and not by the step that arms: it is a tenth of a
+        // millisecond's work, most of a step. After the settings link's bytes above, so that a
+        // setting just changed is in it before any step can arm.
+        if (disarmed && !g_flight_log.prepared_for(g_controller.config_version())) {
+            g_flight_log.prepare(g_controller.config(), g_controller.config_version());
         }
 
         if (g_sample_due) {

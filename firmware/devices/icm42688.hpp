@@ -24,6 +24,9 @@ public:
     static constexpr std::uint8_t kWhoAmI = 0x47;
     // On our Lucid H7 and on the breadboard (docs/firmware/5-lucid-h7.md, "Step 3").
     static constexpr bool kHasRunOnAChip = true;
+    // Samples a second, gyro and accelerometer both, as init() sets the chip up: Betaflight's
+    // rate for it. The data-ready pin pulses once for each.
+    static constexpr std::uint32_t kSampleHz = 8000;
     // The ranges init() sets (GYRO_CONFIG0 and ACCEL_CONFIG0, bits 7:5).
     static constexpr ImuRange kGyroRange{.select = 0b000, .counts_per_unit = 16.4F}; // +-2000 deg/s
     static constexpr ImuRange kAccelRange{.select = 0b000, .counts_per_unit = 2048.0F}; // +-16 g

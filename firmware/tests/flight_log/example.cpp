@@ -2,12 +2,14 @@
 // file: for scripts/check-flight-log.sh, which checks the image with fsck.fat, reads the log back
 // with a FAT reader of its own, and decodes it with Betaflight's blackbox_decode.
 //
-//   flight_log_example IMAGE SECONDS
+//   flight_log_example IMAGE SECONDS [STEPS_A_MS]
 //
 // IMAGE is a FAT32 volume (mkfs.fat makes one). One log is added to it, as the next LOGnnnnn.BFL:
 // a second and a half on the ground for the gyro, armed, a climb, then SECONDS of hovering with
 // the sticks going round in circles, and disarmed. The card's writes take a while, as a real
-// card's do. It prints the log's number and size.
+// card's do. It prints the log's number and size. STEPS_A_MS is how many control steps the flight
+// is flown at each millisecond: 1 unless given, 8 for the rate our board flies at. The log has a
+// frame a millisecond either way.
 
 #include <fw/fat32.hpp>
 #include <fw/flight_log.hpp>
@@ -73,8 +75,8 @@ private:
 
 int main(int argc, char** argv) {
     const std::span args{argv, static_cast<std::size_t>(argc)};
-    if (args.size() != 3) {
-        std::fputs("usage: flight_log_example IMAGE SECONDS\n", stderr);
+    if (args.size() != 3 && args.size() != 4) {
+        std::fputs("usage: flight_log_example IMAGE SECONDS [STEPS_A_MS]\n", stderr);
         return 2;
     }
     std::FILE* f = std::fopen(args[1], "r+b");
@@ -110,16 +112,29 @@ int main(int argc, char** argv) {
         std::fputs("no room for a log\n", stderr);
         return 1;
     }
-    fw::FlightLog log{writer, "0.1.0", "TBS-LUCID-H7"};
+    const std::uint32_t steps_a_ms =
+        args.size() > 3 ? static_cast<std::uint32_t>(std::strtoul(args[3], nullptr, 10)) : 1U;
+    if (steps_a_ms < 1 || steps_a_ms > 32) {
+        std::fputs("STEPS_A_MS must be 1 to 32\n", stderr);
+        return 1;
+    }
+    const float dt = 0.001F / static_cast<float>(steps_a_ms);
+    fw::FlightLog log{writer, "0.1.0", "TBS-LUCID-H7", steps_a_ms};
 
     sim::SimState s;
+    // The controller as the firmware sets it up for that rate (app/main.cpp).
+    fc::Config cfg;
+    cfg.loop_dt = dt;
+    cfg.calibration.samples = 1000U * steps_a_ms;
+    s.controller = fc::FlightController{cfg};
     fc::RcInput rc;
     rc.link_ok = true;
     rc.mode = fc::Mode::Acro;
     const auto hover = sim::hover_command(s.quad.params());
-    const int steps = static_cast<int>((2.5F + seconds + 1.0F) * 1000.0F);
+    const int steps =
+        static_cast<int>((2.5F + seconds + 1.0F) * 1000.0F) * static_cast<int>(steps_a_ms);
     for (int i = 0; i < steps; ++i) {
-        const float t = static_cast<float>(i) * 0.001F;
+        const float t = static_cast<float>(i) * dt;
         if (t >= 1.5F) {
             rc.arm_switch = true;
         }
@@ -136,21 +151,22 @@ int main(int argc, char** argv) {
             rc.throttle = 0.0F;
             rc.arm_switch = t < 2.5F + seconds + 0.5F;
         }
-        (void)sim::step(s, rc, 0.001F);
+        (void)sim::step(s, rc, dt);
         const fc::State& st = s.controller.state();
         const fw::FlightLogStep step{.time_us = static_cast<std::uint32_t>(s.time_us),
                                      .state = &st,
                                      .rc = &rc,
                                      .motors = st.motors.m,
                                      .battery_mv = 25000,
-                                     .link_ok = true};
-        const auto now_ms = static_cast<std::uint32_t>(i);
+                                     .link_ok = true,
+                                     .config_version = s.controller.config_version()};
+        const auto now_ms = static_cast<std::uint32_t>(i) / steps_a_ms;
         log.step(step, s.controller.config(), now_ms);
         for (int p = 0; p < 4; ++p) {
             writer.poll(slow, now_ms);
         }
     }
-    for (auto now = static_cast<std::uint32_t>(steps);
+    for (auto now = static_cast<std::uint32_t>(steps) / steps_a_ms;
          writer.state() == fw::LogFileWriter::State::Ending; ++now) {
         writer.poll(slow, now);
     }

@@ -200,6 +200,86 @@ TEST_CASE("Flight log: arming begins a log, each armed step adds a frame, disarm
     CHECK(log.dropped() == 0);
 }
 
+TEST_CASE("Flight log: at eight steps a frame, seven steps in eight add nothing, and the header "
+          "says so") {
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7", 8};
+    fc::State s;
+    const fc::RcInput rc;
+    const fc::Config cfg;
+    log.step(step_of(s, rc), cfg, 0);
+    s.arm_state = fc::ArmState::Armed;
+    // The step that arms: the header and the first frame. Then a frame at every eighth.
+    int frames = 0;
+    std::uint32_t taken = 0;
+    for (std::uint32_t i = 0; i < 80; ++i) {
+        log.step(step_of(s, rc, 125 * i), cfg, i / 8);
+        if (c.writer.taken() != taken) {
+            CHECK(i % 8 == 0);
+            ++frames;
+        }
+        taken = c.writer.taken();
+    }
+    CHECK(frames == 10);
+    s.arm_state = fc::ArmState::Disarmed;
+    s.arm_block = fc::ArmBlock::SwitchOff;
+    log.step(step_of(s, rc, 125 * 80), cfg, 10);
+    const std::string file = c.finish();
+    CHECK(file.find("H I interval:256\nH P interval:1/8\n") != std::string::npos);
+    CHECK(disarm_reason(file) == 4);
+    CHECK(log.dropped() == 0);
+}
+
+TEST_CASE("Flight log: a header built ahead makes the same log as one built by the arming step") {
+    const fc::RcInput rc;
+    std::string built_ahead;
+    {
+        Card c;
+        fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+        CHECK_FALSE(log.prepared_for(0));
+        log.prepare(fc::Config{}, 0);
+        CHECK(log.prepared_for(0));
+        CHECK_FALSE(log.prepared_for(1));
+        fc::State s;
+        fly(log, s, rc, 50, fc::ArmState::Armed);
+        built_ahead = c.finish();
+    }
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    fc::State s;
+    fly(log, s, rc, 50, fc::ArmState::Armed);
+    CHECK(log.prepared_for(0)); // the arming step built it
+    const std::string built_then = c.finish();
+    CHECK(built_ahead == built_then);
+    // The battery's line, the one that can't be built ahead, is there, as it was on arming.
+    CHECK(built_ahead.find("H vbatref:2500\n") != std::string::npos);
+}
+
+TEST_CASE("Flight log: a header built for other settings isn't used") {
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    fc::Config before;
+    before.gyro_cutoff_hz = 60.0F;
+    log.prepare(before, 3);
+    // A setting is changed, and the controller counts it: its config_version goes from 3 to 4.
+    fc::Config now = before;
+    now.gyro_cutoff_hz = 90.0F;
+    fc::State s;
+    const fc::RcInput rc;
+    auto step = step_of(s, rc);
+    step.config_version = 4;
+    log.step(step, now, 0);
+    s.arm_state = fc::ArmState::Armed;
+    log.step(step, now, 1);
+    CHECK(log.prepared_for(4));
+    s.arm_state = fc::ArmState::Disarmed;
+    s.arm_block = fc::ArmBlock::SwitchOff;
+    log.step(step, now, 2);
+    const std::string file = c.finish();
+    CHECK(file.find("H gyro_lpf1_static_hz:90\n") != std::string::npos);
+    CHECK(file.find("H gyro_lpf1_static_hz:60\n") == std::string::npos);
+}
+
 TEST_CASE("Flight log: why it disarmed: failsafe, or runaway takeoff") {
     const fc::RcInput rc;
     {

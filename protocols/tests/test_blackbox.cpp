@@ -118,6 +118,27 @@ TEST_CASE("Blackbox: a log starts with the lines a reader looks for, then the fi
                     "rxFlightChannelsValid\n") != std::string::npos);
 }
 
+TEST_CASE("Blackbox: a log with a frame every eighth step says so, in steps, as Betaflight does") {
+    std::array<std::uint8_t, 4096> out{};
+    proto::BlackboxHeader h{out};
+    h.start(8);
+    REQUIRE(h.ok());
+    // An I frame every 32 frames is one every 256 steps; of the steps, one in 8 has a frame.
+    CHECK(as_text(std::span{out}.first(h.size()))
+              .starts_with("H Product:Blackbox flight data recorder by Nicholas Sherlock\n"
+                           "H Data version:2\n"
+                           "H I interval:256\n"
+                           "H P interval:1/8\n"
+                           "H Field I name:loopIteration,"));
+    // None is taken as every step, not as a division by nothing in the reader.
+    std::array<std::uint8_t, 4096> other{};
+    proto::BlackboxHeader every{other};
+    every.start(0);
+    CHECK(
+        as_text(std::span{other}.first(every.size())).find("H I interval:32\nH P interval:1/1\n") !=
+        std::string::npos);
+}
+
 TEST_CASE("Blackbox: header lines of text, numbers, lists and hex") {
     std::array<std::uint8_t, 256> out{};
     proto::BlackboxHeader h{out};

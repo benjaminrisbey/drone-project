@@ -2,7 +2,7 @@
 
 The ESC (electronic speed controller) turns each motor at the speed the flight controller asks
 for, and DShot is how it asks: a digital frame on each motor's signal wire, once a control step,
-so 1000 times a second.
+so 8000 times a second on our board.
 
 Older ESCs read a pulse whose length was the throttle, 1000 to 2000 µs ("PWM"). Each measured it
 a little differently, so each had to be calibrated. A DShot frame is a number with a checksum:
@@ -159,8 +159,8 @@ frame, goes out only while disarmed, and while the IMU's readings have been bad 
   [change of direction](#commands) aside). An ESC won't turn a motor until it has had a steady
   run of them.
 - **One frame per step.** If the last frame is still going out, the new one is skipped and
-  counted (`Motors::skipped()`). A DShot600 frame takes under 40 µs, so in a 1 ms step it
-  shouldn't happen.
+  counted (`Motors::skipped()`). A DShot600 frame is on the wire for 27 µs, so in a 125 µs
+  step it shouldn't happen (DShot300's 53 µs fits too).
 - **A frame that never ends doesn't end the frames.** The DMA streams switch themselves off as
   a frame ends, and a new frame waits for that. If they are still on 500 µs after a frame
   began, it isn't going out any more: the DMA or its timer has stopped. The driver then sets

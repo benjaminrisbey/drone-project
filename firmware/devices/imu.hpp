@@ -1,8 +1,10 @@
 // What the firmware needs from an IMU chip, whichever it is: the ICM-42688 on the breadboard
 // and on our Lucid, or the MPU6000 on other Lucids. Each driver checks the chip is there, sets it
-// up for +-2000 deg/s and +-16 g at 1 kHz with its data-ready pin pulsing once a sample, and reads
-// one sample in a single burst. Each also says what its counts are worth, as kGyroRange and
-// kAccelRange: the firmware turns counts into units with the driver's own numbers.
+// up for +-2000 deg/s and +-16 g with its data-ready pin pulsing once a sample, and reads one
+// sample in a single burst. Each says how many samples a second it set the chip up for, as
+// kSampleHz, a whole number of thousands: the control loop runs a step a sample, and takes its
+// rate from there. Each also says what its counts are worth, as kGyroRange and kAccelRange: the
+// firmware turns counts into units with the driver's own numbers.
 //
 // And each says, as kHasRunOnAChip, whether it has ever been run on the chip it is for. A board
 // checks that as it compiles, so a driver that was only ever written can't be picked for a board

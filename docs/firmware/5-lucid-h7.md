@@ -234,6 +234,52 @@ block into a buffer the CPU had just filled, to see that the block shows at once
 Betaflight switches both caches on as well, after setting up its regions, and leaves its AXI
 SRAM buffers cached, each user doing its own cache maintenance (`memprot_stm32h7xx.c`).
 
+### The control loop runs at 8 kHz
+
+Since 20 December 2026 the gyro chip gives a sample 8000 times a second, not 1000, and the
+firmware runs a whole control step for each: read the IMU, the flight controller, the motors'
+frame. It is the rate Betaflight runs this chip and its own loop at on an H7.
+
+- **The chip is set up as Betaflight sets it up** (`accgyro_spi_icm426xx.c`): gyro and
+  accelerometer both at 8 kHz, the chip's last filter at "low latency", the 258 Hz anti-alias
+  filters as before, and the data-ready pulse 8 µs long with nothing holding the pin off
+  after it, which the datasheet asks for at 4 kHz and above. The driver reads each back, the
+  rate among them: a chip left at 1 kHz would be flown eight times too slowly.
+- **The rate has one home,** the IMU driver's `kSampleHz`. The loop takes its step from it,
+  tells the flight controller (`loop_dt`, and 8000 readings for the second its gyro
+  calibration averages), and nothing in the flight controller counts steps for time.
+- **What was once a step is still once a millisecond:** a frame of the flight log (every
+  eighth step, and the log's header says so, as Betaflight's does: `P interval:1/8`), and a
+  frame of a motor's direction change, which the ESC took at that pace on the bench.
+- **A step is 125 µs, and takes 49.** The loop goes round at least once between two steps,
+  so nothing in it may take long. The log's header, a tenth of a millisecond of text, was
+  built by the step that armed; it is now built ahead, between steps, while disarmed.
+- **The filters are where they were:** the gyro's at 60 Hz, D's at 50 Hz. Betaflight's are
+  higher, with notch filters beside them that we don't have. Raising ours waits for a flight
+  log, which records the gyro before its filter, to show what the motors put on it.
+
+Measured on the board that day, on USB, nothing on the motor outputs:
+
+| | |
+|---|---|
+| Data-ready pulses in 200 ms (self-test) | 1591: 7955 a second, the chip's own clock being 0.6 % slow |
+| Control steps a second, from an armed log's loop count and times | 7955 |
+| A step | 49 µs at most disarmed; 70 µs the step that arms (155 µs at 1 kHz, building the header) |
+| Steps missed in 20 s disarmed, the settings link being asked ten times a second | 0 of 160 000 |
+| An armed log of 21 s | 20 978 frames, each 8 steps and 1005 or 1006 µs after the last: no step late |
+| Motor frames skipped in those 21 s, a frame a step | 0 of 168 000 |
+| DShot600 frames 125 µs apart (self-test) | 16 000, each high for exactly its bits |
+
+- **Disarmed, reading the card holds the steps up,** as it always has: a read waits a
+  millisecond or two for the card, which was a step or two and is now ten. Listing the logs
+  missed 10 steps, reading a 420 KB log back 862, and getting the next log ready after a
+  flight about 100. None of it happens armed, and the settings page's count of missed steps
+  now counts them.
+- **Not proven:** how it flies. The simulator flies the same controller at 1 kHz and at 8 kHz
+  and can't tell them apart (a 200 °/s roll reads 208.0 and 207.8 °/s after 0.3 s), which says
+  the controller doesn't care what the step is, and nothing about a real quad's motors and
+  noise.
+
 ## Step 2: the self-test, over USB
 
 No battery; propellers off. Nothing to solder.
@@ -359,7 +405,7 @@ was made with the drone lying right side down:
 
 ```text
 IMU 1: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: accelerometer 0.99, -0.13, 0.05 g (1.00 g in all), gyro -0.54, 0.97, 0.13 deg/s. As forward, right, down: -0.13, -0.99, 0.05 g (level and still it should read 0, 0, -1)  [PASS]
-IMU 1 interrupt: 199 data-ready pulses in 200 ms (200 at 1 kHz)  [PASS]
+IMU 1 interrupt: 1591 data-ready pulses in 200 ms (1600 at 8000 a second)  [PASS]
 IMU 2: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: accelerometer 0.12, 0.99, 0.11 g (1.00 g in all), gyro -0.93, -0.70, 0.24 deg/s. As forward, right, down: -0.12, -0.99, 0.11 g (level and still it should read 0, 0, -1)  [PASS]
 ```
 
@@ -380,9 +426,9 @@ IMU 2: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: acce
   the setting back, so if it doesn't hold, the IMU lines fail and the firmware won't arm. Run
   on the board the same day: both IMU lines pass ([after the audit](#after-the-audit)).
 - **And sets the chip's anti-alias filters to 258 Hz** (18 December 2026), as Betaflight does.
-  The chip samples far faster than the 1 kHz it hands out, and these filters come before it
-  brings the samples down, so less of the motors' noise above 500 Hz folds back to look like
-  slow movement. The driver reads all six registers back. Both IMU lines pass with them.
+  The chip samples far faster than it hands samples out, and these filters come before it
+  brings the samples down, so less of the motors' noise folds back to look like slow
+  movement. The driver reads all six registers back. Both IMU lines pass with them.
 
 ### Which way round the IMUs sit
 

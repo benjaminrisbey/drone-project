@@ -2,6 +2,9 @@
 
 #include <fc/arming.hpp>
 #include <fc/flight_controller.hpp>
+#include <fc/math.hpp>
+#include <fc/quaternion.hpp>
+#include <fc/rate_controller.hpp>
 #include <fc/types.hpp>
 
 #include "flight_helpers.hpp"
@@ -9,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -87,4 +91,94 @@ TEST_CASE("controller in the sim: the simulation's motor commands are exactly up
     CHECK(saw_angle);
     CHECK(saw_failsafe);
     CHECK(hard_hits == 0); // nothing a real quad wouldn't have survived
+}
+
+// ---------------------------------------------------------------------------
+// The same controller at 8 kHz, the rate our board's firmware flies it at
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// The simulation with its controller set up as the firmware sets it up (app/main.cpp): told the
+// step it will be given, and how many gyro readings make the second its calibration averages.
+sim::SimState set_up_for(float dt) {
+    sim::SimState s;
+    fc::Config cfg;
+    cfg.loop_dt = dt;
+    cfg.calibration.samples = static_cast<std::uint32_t>(std::lround(1.0F / dt));
+    s.controller = fc::FlightController{cfg};
+    return s;
+}
+
+int run_at(sim::SimState& s, const fc::RcInput& rc, float seconds, float dt) {
+    int hard_hits = 0;
+    const int steps = static_cast<int>(std::lround(seconds / dt));
+    for (int i = 0; i < steps; ++i) {
+        hard_hits += sim::step(s, rc, dt) ? 1 : 0;
+    }
+    return hard_hits;
+}
+
+struct FlownAt {
+    bool calibrated_early{}; // 0.9 s after power-up
+    bool calibrated{};       // 1.1 s after
+    float hover_tilt_deg{};  // the most, over 5 s of hovering hands-off in angle mode
+    float roll_rate_dps{};   // 0.3 s into a 200 deg/s roll, in acro
+    int hard_hits{};
+};
+
+// The careful pilot's start (flight_helpers.hpp), a hover in angle mode, then a roll in acro, all
+// at one step.
+FlownAt fly_at(float dt) {
+    FlownAt out;
+    sim::SimState s = set_up_for(dt);
+    fc::RcInput rc = flight_test::idle(fc::Mode::Angle);
+    out.hard_hits += run_at(s, rc, 0.9F, dt);
+    out.calibrated_early = s.controller.state().calibrated;
+    out.hard_hits += run_at(s, rc, 0.2F, dt);
+    out.calibrated = s.controller.state().calibrated;
+    out.hard_hits += run_at(s, rc, 0.4F, dt);
+    rc.arm_switch = true;
+    out.hard_hits += run_at(s, rc, 0.01F, dt);
+    s.quad.state().position_m.z = -100.0F;
+    s.quad.state().on_ground = false;
+    rc.throttle = flight_test::hover_throttle(s);
+    const int steps = static_cast<int>(std::lround(5.0F / dt));
+    for (int i = 0; i < steps; ++i) {
+        out.hard_hits += sim::step(s, rc, dt) ? 1 : 0;
+        out.hover_tilt_deg =
+            std::max(out.hover_tilt_deg, fc::rad_to_deg(fc::tilt_rad(s.quad.state().attitude)));
+    }
+    const fc::RateConfig r;
+    rc.mode = fc::Mode::Acro;
+    rc.roll = flight_test::stick_for_rate(200.0F, r.center_dps.x, r.max_rate_dps.x, r.expo.x);
+    out.hard_hits += run_at(s, rc, 0.3F, dt);
+    out.roll_rate_dps = fc::rad_to_deg(s.quad.state().rate_rps.x);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("controller in the sim: at 8 kHz the gyro's calibration still takes a second",
+          "[controller in sim]") {
+    const FlownAt fast = fly_at(0.000125F);
+    CHECK_FALSE(fast.calibrated_early);
+    CHECK(fast.calibrated);
+}
+
+TEST_CASE("controller in the sim: flown at 8 kHz it hovers and rolls as it does at 1 kHz",
+          "[controller in sim]") {
+    // Nothing in the controller counts steps for time: every filter and timer is given the
+    // step. So the same settings fly the same at either rate.
+    const FlownAt slow = fly_at(0.001F);
+    const FlownAt fast = fly_at(0.000125F);
+    INFO("1 kHz: tilt " << slow.hover_tilt_deg << " deg, roll " << slow.roll_rate_dps << " dps");
+    INFO("8 kHz: tilt " << fast.hover_tilt_deg << " deg, roll " << fast.roll_rate_dps << " dps");
+    CHECK(slow.hard_hits == 0);
+    CHECK(fast.hard_hits == 0);
+    CHECK(slow.hover_tilt_deg < 1.0F);
+    CHECK(fast.hover_tilt_deg < 1.0F);
+    CHECK(std::fabs(slow.roll_rate_dps - 200.0F) < 20.0F);
+    CHECK(std::fabs(fast.roll_rate_dps - 200.0F) < 20.0F);
+    CHECK(std::fabs(fast.roll_rate_dps - slow.roll_rate_dps) < 5.0F);
 }
