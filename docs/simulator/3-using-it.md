@@ -31,7 +31,7 @@ frame's hardest [hard hit](2-what-it-hits.md#hard-hits), if any, and whether the
 
 ## The fixed step
 
-`StepClock` (`step_clock.hpp`) hands each frame the whole 1 ms steps its time pays for; the
+`StepClock` (`step_clock.hpp`) hands each frame the whole steps (125 µs each, 8,000 a second) its time pays for; the
 leftover waits for the next frame. A frame counts for at most 0.25 s, so a slow frame or a
 breakpoint can't pile up steps. Paused, frames run no steps.
 

@@ -16,7 +16,7 @@ same drone.
 | `flight_core/` | Flight control that knows nothing about hardware: stabilisation, mixer, filters. Builds for the PC and the microcontroller | C++20 | here |
 | `sim/` | The simulator: the quad's physics as a plain library (`core/`), a simple window to fly it in and tune the controller (`raylib/`), and the good-looking Unreal Engine version (`unreal/`) | C++20 | here |
 | `protocols/` | The formats on the wires, with no hardware code: CRSF from the radio receiver, MSP to the settings page, DShot to the ESC | C++20 | here |
-| `firmware/` | The firmware for the microcontroller: it reads the IMU and the receiver, runs `flight_core` a thousand times a second, drives the ESC and answers the settings page. On the drone's Lucid H7, on the bench | C++20 | here |
+| `firmware/` | The firmware for the microcontroller: it reads the IMU and the receiver, runs `flight_core` eight thousand times a second, drives the ESC and answers the settings page. On the drone's Lucid H7, on the bench | C++20 | here |
 | `configurator/` | The settings page: plain HTML and TypeScript. It talks to our firmware over USB, or to a pretend flight controller with nothing plugged in | TypeScript | here (new: the old 3D site stays in the old repository) |
 | `docs/` | The wiki: short pages on what we're building and how | Markdown | here, being written |
 

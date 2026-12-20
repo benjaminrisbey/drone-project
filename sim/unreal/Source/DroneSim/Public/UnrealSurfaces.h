@@ -77,7 +77,7 @@ public:
 
 private:
     TWeakObjectPtr<const UWorld> World;
-    // Kept between calls, so the steps (1000 a second) don't allocate.
+    // Kept between calls, so the steps (8000 a second) don't allocate.
     mutable TArray<FOverlapResult> Hits;
     mutable TArray<sim::Contact> Contacts;
 

@@ -2,8 +2,8 @@
 // controller out quickly. Flat ground and a few hoops, seen from the quad's own camera, and the
 // numbers the controller works with on screen.
 //
-// Every frame: read the radio (input/), run as many fixed 1 ms steps as the frame paid for, then
-// draw the scene (scene/) and the HUD over it (hud/). The steps run in a sim::SimRunner
+// Every frame: read the radio (input/), run as many fixed steps (125 us each) as the frame paid
+// for, then draw the scene (scene/) and the HUD over it (hud/). The steps run in a sim::SimRunner
 // (sim_runner.hpp), as they do in Unreal: each is sim::step(), in which a simulated, noisy IMU
 // reads the quad, the flight controller turns that reading and the sticks into motor commands, and
 // the quad's motors and body respond. The MODE switch picks angle mode when it's down, where the

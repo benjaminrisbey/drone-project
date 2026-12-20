@@ -53,19 +53,21 @@ private:
     fc::Config config_{};
 };
 
-// Calibrate and arm, climb, roll, lose the link: sticks for each millisecond of a short flight.
+// Calibrate and arm, climb, roll, lose the link: the sticks at each step of a short flight, 3.5 s.
+constexpr float kFlightS = 3.5F;
 fc::RcInput sticks_at(int step, float hover_throttle) {
+    const float t = static_cast<float>(step) * flight_test::kDt;
     fc::RcInput rc = flight_test::idle(fc::Mode::Acro);
-    if (step >= 1500) {
+    if (t >= 1.5F) {
         rc.arm_switch = true;
     }
-    if (step >= 1700) {
+    if (t >= 1.7F) {
         rc.throttle = hover_throttle + 0.1F;
     }
-    if (step >= 2500) {
+    if (t >= 2.5F) {
         rc.roll = 0.3F;
     }
-    if (step >= 2800) {
+    if (t >= 2.8F) {
         rc.link_ok = false;
     }
     return rc;
@@ -80,7 +82,7 @@ TEST_CASE("fc link: the in-process link sends exactly the controller's own comma
     sim::InProcessLink link(s.controller);
     const float hover = flight_test::hover_throttle(s);
     bool saw_armed = false;
-    for (int i = 0; i < 3500; ++i) {
+    for (int i = 0; i < flight_test::steps_in(kFlightS); ++i) {
         const fc::RcInput rc = sticks_at(i, hover);
         sim::step(s, link, rc, flight_test::kDt);
         const fc::MotorOutputs expected = direct.update(s.imu_sample, rc, flight_test::kDt);
@@ -114,10 +116,11 @@ TEST_CASE("fc link: a step flies the controller at the other end of its link and
     FakeLink link(1.0F);
     fc::RcInput rc = flight_test::idle(fc::Mode::Angle);
     rc.roll = 0.25F;
-    for (int i = 0; i < 500; ++i) {
+    const int steps = flight_test::steps_in(0.5F);
+    for (int i = 0; i < steps; ++i) {
         sim::step(s, link, rc, flight_test::kDt);
     }
-    CHECK(link.updates == 500);
+    CHECK(link.updates == steps);
     CHECK(s.quad.state().position_m.z < -0.5F);
     CHECK(s.controller.state().arm_state == fc::ArmState::Disarmed);
     CHECK_FALSE(s.controller.state().calibrated);
@@ -132,7 +135,7 @@ TEST_CASE("fc link: a step sends the link the IMU sample, the sticks and the ste
     sim::step(s, link, rc, flight_test::kDt);
     sim::step(s, link, rc, flight_test::kDt);
     // The sample is the one the step took, stamped with the simulated time before the step.
-    CHECK(link.last_imu.t_us == 1000);
+    CHECK(link.last_imu.t_us == 125); // one step in
     CHECK(link.last_imu.gyro_dps.x == s.imu_sample.gyro_dps.x);
     CHECK(link.last_imu.accel_g.z == s.imu_sample.accel_g.z);
     CHECK(link.last_rc.pitch == rc.pitch);
@@ -149,7 +152,7 @@ TEST_CASE("fc link: a step without a link flies the SimState's own controller, i
     sim::SimState b;
     sim::InProcessLink link(b.controller);
     const float hover = flight_test::hover_throttle(a);
-    for (int i = 0; i < 3500; ++i) {
+    for (int i = 0; i < flight_test::steps_in(kFlightS); ++i) {
         const fc::RcInput rc = sticks_at(i, hover);
         sim::step(a, rc, flight_test::kDt);
         sim::step(b, link, rc, flight_test::kDt);

@@ -53,7 +53,7 @@ double motor_noise(bool noise_on, bool filters_on) {
     }
     const fc::RcInput rc = flight_test::take_off(s);
     Spread motor;
-    for (int i = 0; i < 1000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(1.0F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         motor.add(static_cast<double>(s.controller.state().motors.m[0]));
     }
@@ -70,7 +70,7 @@ fc::Vec3 d_term_noise(bool filters_on) {
     Spread roll;
     Spread pitch;
     Spread yaw;
-    for (int i = 0; i < 500; ++i) {
+    for (int i = 0; i < flight_test::steps_in(0.5F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         roll.add(static_cast<double>(s.controller.state().pid[0].d));
         pitch.add(static_cast<double>(s.controller.state().pid[1].d));
@@ -101,12 +101,13 @@ TEST_CASE("filtered loop: filtering makes the noisy motor commands at least 5 ti
 
 TEST_CASE("filtered loop: the rate loop measures the gyro smoothed", "[filtered loop]") {
     // Against the quad's true rate, the measured rate wanders much less than the raw gyro: a
-    // 60 Hz first-order filter sampled at 1 kHz shrinks white noise to about 0.43 of itself.
+    // 60 Hz first-order filter shrinks noise drawn 1000 times a second (imu_model.hpp) to about
+    // 0.43 of itself.
     sim::SimState s;
     const fc::RcInput rc = flight_test::take_off(s);
     Spread raw_error;
     Spread measured_error;
-    for (int i = 0; i < 1000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(1.0F); ++i) {
         const float truth_dps = fc::rad_to_deg(s.quad.state().rate_rps.x); // what this step samples
         sim::step(s, rc, flight_test::kDt);
         raw_error.add(static_cast<double>(s.imu_sample.gyro_dps.x - truth_dps));
@@ -125,7 +126,7 @@ TEST_CASE("filtered loop: with the filters off the rate loop measures the gyro a
     filters_off(s);
     const fc::RcInput rc = flight_test::take_off(s);
     Spread difference;
-    for (int i = 0; i < 500; ++i) {
+    for (int i = 0; i < flight_test::steps_in(0.5F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         difference.add(
             static_cast<double>(s.controller.state().gyro_dps.x - s.imu_sample.gyro_dps.x));

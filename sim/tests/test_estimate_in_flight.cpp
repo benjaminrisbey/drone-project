@@ -65,7 +65,7 @@ TEST_CASE("estimate in flight: the rate loop measures the gyro with its bias tak
     sim::SimState s;
     const fc::RcInput rc = flight_test::take_off(s);
     double measured_off = 0.0;
-    const int n = 1000;
+    const int n = flight_test::steps_in(1.0F);
     for (int i = 0; i < n; ++i) {
         const float truth_dps = fc::rad_to_deg(s.quad.state().rate_rps.y);
         sim::step(s, rc, flight_test::kDt);
@@ -87,7 +87,8 @@ TEST_CASE("estimate in flight: within 2 degrees of the truth through 20 s of acr
     const fc::RateConfig r;
     double worst = 0.0;
     int hard_hits = 0;
-    for (int i = 0; i < 20000; ++i) {
+    const int steps = flight_test::steps_in(20.0F);
+    for (int i = 0; i < steps; ++i) {
         const float t = static_cast<float>(i) * flight_test::kDt;
         const float two_pi = 2.0F * std::numbers::pi_v<float>;
         rc.roll = flight_test::stick_for_rate(90.0F * std::cos(two_pi * 0.5F * t), r.center_dps.x,
@@ -110,7 +111,7 @@ namespace {
 // The accelerometer's trust, averaged over 10 s of hovering in angle mode, with the motors
 // shaking it `vibration_g` at full prop speed and the estimator's filter at `cutoff_hz`.
 double hover_trust(float vibration_g, float cutoff_hz) {
-    fc::Config cfg{.loop_dt = flight_test::kDt};
+    fc::Config cfg = sim::controller_config();
     cfg.attitude.accel_cutoff_hz = cutoff_hz;
     sim::SimState s;
     s.controller = fc::FlightController{cfg};
@@ -119,7 +120,7 @@ double hover_trust(float vibration_g, float cutoff_hz) {
     s.imu = sim::ImuModel{noise};
     const fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     double trust = 0.0;
-    const int n = 10000;
+    const int n = flight_test::steps_in(10.0F);
     for (int i = 0; i < n; ++i) {
         sim::step(s, rc, flight_test::kDt);
         trust += static_cast<double>(s.controller.state().accel_trust) / n;

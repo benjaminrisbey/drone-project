@@ -84,7 +84,7 @@ TEST_CASE("the rate counter shows a slow frame as a low rate", "[rate_counter]")
     CHECK_THAT(counter.rate(), WithinAbs(125.0, 1e-3));
 }
 
-TEST_CASE("the rate counter measures 1000 steps a second from the step clock at any frame rate",
+TEST_CASE("the rate counter measures the step clock's 8000 steps a second at any frame rate",
           "[rate_counter]") {
     // Checked without a window: the clock and the counter fed as the windows feed them, each
     // frame's steps and its length, for three seconds at each frame rate.
@@ -96,6 +96,6 @@ TEST_CASE("the rate counter measures 1000 steps a second from the step clock at 
             counter.add(clock.advance(frame_time), frame_time);
         }
         CAPTURE(fps, counter.rate());
-        CHECK_THAT(counter.rate(), WithinAbs(1000.0, 2.0));
+        CHECK_THAT(counter.rate(), WithinAbs(static_cast<double>(sim::kStepHz), 16.0));
     }
 }

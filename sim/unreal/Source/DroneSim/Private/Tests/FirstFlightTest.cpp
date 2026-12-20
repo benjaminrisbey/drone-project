@@ -27,6 +27,7 @@ THIRD_PARTY_INCLUDES_START
 #include <fc/quad_layout.hpp>
 #include <fc/quaternion.hpp>
 #include <fc/types.hpp>
+#include <sim/step_clock.hpp>
 THIRD_PARTY_INCLUDES_END
 
 #include <cmath>
@@ -325,7 +326,7 @@ void PressKey(const FRunRef& Run, const FKey& Key) {
 
 using namespace DroneSimFirstFlightTest;
 
-// --- 1000 steps a second at any frame rate ------------------------------------------------------
+// --- 8000 steps a second at any frame rate ------------------------------------------------------
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStepsPerSecondTest, "DroneSim.FirstFlight.StepsPerSecond",
                                  EAutomationTestFlags::EditorContext |
@@ -363,7 +364,8 @@ bool FStepsPerSecondTest::RunTest(const FString& Parameters) {
             const double FramesPerS = (Simulation()->GetFrames() - Window->StartFrames) / Seconds;
             AddInfo(FString::Printf(TEXT("%s: %.1f frames/s, %.1f steps/s."), *At, FramesPerS,
                                     StepsPerS));
-            TestNearlyEqual(At + TEXT(", steps a second"), StepsPerS, 1000.0, 15.0);
+            TestNearlyEqual(At + TEXT(", steps a second"), StepsPerS,
+                            static_cast<double>(sim::kStepHz), 0.015 * sim::kStepHz);
         });
     }
     // Not a step of the run, which a failure stops: the editor gets its own limit back whatever

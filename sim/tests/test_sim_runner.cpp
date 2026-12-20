@@ -116,7 +116,8 @@ TEST_CASE("sim runner: a new runner has the quad on the pad, disarmed, with noth
     CHECK_FALSE(s.events.left_map);
 }
 
-TEST_CASE("sim runner: a second of frames runs 1000 steps at any frame rate", "[sim_runner]") {
+TEST_CASE("sim runner: a second of frames runs a second of steps at any frame rate",
+          "[sim_runner]") {
     const float fps = GENERATE(30.0F, 60.0F, 144.0F);
     CAPTURE(fps);
     sim::SimRunner runner;
@@ -124,22 +125,23 @@ TEST_CASE("sim runner: a second of frames runs 1000 steps at any frame rate", "[
     for (int frame = 0; frame < static_cast<int>(fps); ++frame) {
         steps += runner.advance(1.0F / fps, flight_test::idle(), {}).steps;
     }
-    CHECK(steps >= 999);
-    CHECK(steps <= 1001);
+    CHECK(steps >= sim::kStepHz - 1);
+    CHECK(steps <= sim::kStepHz + 1);
     const sim::SimSnapshot s = runner.snapshot();
     CHECK(s.total_steps == steps);
-    CHECK(s.time_us == static_cast<std::uint64_t>(steps) * 1000U);
+    CHECK(s.time_us == static_cast<std::uint64_t>(steps) * 125U); // a step is 125 us
 }
 
 TEST_CASE("sim runner: a slow frame adds at most a quarter of a second of steps", "[sim_runner]") {
     sim::SimRunner runner;
     const sim::SimSnapshot s = runner.advance(2.0F, flight_test::idle(), {});
-    CHECK(s.steps >= 249); // 0.25 s, give or take a step of float rounding (step_clock.hpp)
-    CHECK(s.steps <= 250);
-    // And the next frame is back to normal.
+    // 0.25 s, give or take a step of float rounding (step_clock.hpp).
+    CHECK(s.steps >= (sim::kStepHz / 4) - 1);
+    CHECK(s.steps <= sim::kStepHz / 4);
+    // And the next frame is back to normal: a sixtieth of a second's steps, 133.3.
     const sim::SimSnapshot next = runner.advance(k60Fps, flight_test::idle(), {});
-    CHECK(next.steps >= 16);
-    CHECK(next.steps <= 17);
+    CHECK(next.steps >= sim::kStepHz / 60);
+    CHECK(next.steps <= (sim::kStepHz / 60) + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -158,7 +160,7 @@ TEST_CASE("sim runner: paused, frames run no steps until it resumes", "[sim_runn
 
     const Flight resumed = fly(runner, flight_test::idle(), 0.5F, {.toggle_pause = true});
     CHECK_FALSE(resumed.last.paused);
-    CHECK(resumed.steps >= 499);
+    CHECK(resumed.steps >= (sim::kStepHz / 2) - 1);
 }
 
 TEST_CASE("sim runner: a reset puts the quad back on the pad, disarmed, and keeps the settings",

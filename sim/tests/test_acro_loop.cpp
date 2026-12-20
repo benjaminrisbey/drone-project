@@ -75,14 +75,15 @@ struct Hover {
     fc::Vec3 demand{};
 };
 
-// Flies `params` to a hover with the commands late_steps late, and measures a second of it.
-Hover hover_late(const sim::QuadParams& params, int late_steps) {
-    flight_test::LateFlight flight(params, late_steps);
+// Flies `params` to a hover with the commands late_ms milliseconds late, and measures a second
+// of it.
+Hover hover_late(const sim::QuadParams& params, int late_ms) {
+    flight_test::LateFlight flight(params, late_ms);
     const fc::RcInput rc = flight.take_off();
     std::array<double, 3> rate_squares{};
     std::array<double, 3> demand_squares{};
-    constexpr int kSteps = 1000;
-    for (int i = 0; i < kSteps; ++i) {
+    const int steps = flight_test::steps_in(1.0F);
+    for (int i = 0; i < steps; ++i) {
         flight.step(rc);
         const fc::Vec3 rate_dps = flight.s.quad.state().rate_rps * fc::kDegPerRad;
         for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -92,39 +93,39 @@ Hover hover_late(const sim::QuadParams& params, int late_steps) {
             demand_squares[axis] += demand * demand;
         }
     }
-    const auto rms = [](const std::array<double, 3>& squares) {
-        return fc::Vec3{.x = static_cast<float>(std::sqrt(squares[0] / kSteps)),
-                        .y = static_cast<float>(std::sqrt(squares[1] / kSteps)),
-                        .z = static_cast<float>(std::sqrt(squares[2] / kSteps))};
+    const auto rms = [steps](const std::array<double, 3>& squares) {
+        return fc::Vec3{.x = static_cast<float>(std::sqrt(squares[0] / steps)),
+                        .y = static_cast<float>(std::sqrt(squares[1] / steps)),
+                        .z = static_cast<float>(std::sqrt(squares[2] / steps))};
     };
     return {.rate_dps = rms(rate_squares), .demand = rms(demand_squares)};
 }
 
-// Flies `params` to a hover with the commands late_steps late, opens the throttle to `throttle`,
+// Flies `params` to a hover with the commands late_ms late, opens the throttle to `throttle`,
 // and measures the roll and pitch rates (rms, in x and y) from 0.1 s to 0.5 s after: before the
 // climb's own wind takes the props' thrust, and the loop's gain with it, back down.
-fc::Vec3 climb_late(const sim::QuadParams& params, int late_steps, float throttle) {
-    flight_test::LateFlight flight(params, late_steps);
+fc::Vec3 climb_late(const sim::QuadParams& params, int late_ms, float throttle) {
+    flight_test::LateFlight flight(params, late_ms);
     fc::RcInput rc = flight.take_off(fc::Mode::Acro, 500.0F);
     rc.throttle = throttle;
     flight.run(rc, 0.1F);
     double roll_squares = 0.0;
     double pitch_squares = 0.0;
-    constexpr int kSteps = 400;
-    for (int i = 0; i < kSteps; ++i) {
+    const int steps = flight_test::steps_in(0.4F);
+    for (int i = 0; i < steps; ++i) {
         flight.step(rc);
         const fc::Vec3 rate_dps = flight.s.quad.state().rate_rps * fc::kDegPerRad;
         roll_squares += static_cast<double>(rate_dps.x * rate_dps.x);
         pitch_squares += static_cast<double>(rate_dps.y * rate_dps.y);
     }
-    return {.x = static_cast<float>(std::sqrt(roll_squares / kSteps)),
-            .y = static_cast<float>(std::sqrt(pitch_squares / kSteps)),
+    return {.x = static_cast<float>(std::sqrt(roll_squares / steps)),
+            .y = static_cast<float>(std::sqrt(pitch_squares / steps)),
             .z = 0.0F};
 }
 
-// flight_test::step_response, with the commands late_steps late.
-StepResponse late_step_response(int axis, float target_dps, int late_steps) {
-    flight_test::LateFlight flight(sim::QuadParams{}, late_steps);
+// flight_test::step_response, with the commands late_ms late.
+StepResponse late_step_response(int axis, float target_dps, int late_ms) {
+    flight_test::LateFlight flight(sim::QuadParams{}, late_ms);
     fc::RcInput rc = flight.take_off();
     const fc::RateConfig rates;
     if (axis == 0) {
@@ -142,7 +143,8 @@ StepResponse late_step_response(int axis, float target_dps, int late_steps) {
     const float size = std::fabs(target_dps);
     float peak = 0.0F;
     int last_outside = -1;
-    for (int i = 0; i < 500; ++i) {
+    const int steps = flight_test::steps_in(0.5F);
+    for (int i = 0; i < steps; ++i) {
         flight.step(rc);
         const float r = sign * about_axis(flight.s.quad.state().rate_rps * fc::kDegPerRad, axis);
         peak = std::max(peak, r);
@@ -360,7 +362,8 @@ TEST_CASE("acro: armed on the ground, the motors only idle until the throttle is
     // Full roll and yaw stick, the throttle down: nothing answers them, and nothing winds up.
     rc.roll = 1.0F;
     rc.yaw = 1.0F;
-    for (int i = 0; i < 2000; ++i) {
+    const int steps = flight_test::steps_in(2.0F);
+    for (int i = 0; i < steps; ++i) {
         sim::step(s, rc, flight_test::kDt);
         for (const float m : s.controller.state().motors.m) {
             REQUIRE(m == fc::Config{}.motor_idle);

@@ -5,13 +5,18 @@
 #include <fc/quaternion.hpp>
 #include <fc/vec3.hpp>
 
+#include <fc/filter.hpp>
 #include <sim/imu_model.hpp>
 #include <sim/quad.hpp>
+#include <sim/step_clock.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
 
 // Expected values come from the model in imu_model.hpp (16-bit readings of +-2000 dps and +-16 g)
 // and from what a real accelerometer reads: 1 g up at rest, nothing in free fall.
@@ -157,4 +162,97 @@ TEST_CASE("imu gyro bias wanders slowly", "[imu]") {
     // A random walk of 0.1 dps per root second moves about 0.1 x sqrt(10 s) x sqrt(3 axes) = 0.55.
     CHECK(moved > 0.05F);
     CHECK(moved < 2.0F);
+}
+
+// ---------------------------------------------------------------------------
+// The noise at the simulation's own step, 8 kHz
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// A gyro with no bias, so that its readings of a still quad are its noise alone.
+sim::ImuModel noise_alone(std::uint64_t seed) {
+    sim::ImuNoise noise;
+    noise.gyro_initial_bias_dps = 0.0F;
+    noise.gyro_bias_walk_dps_per_rts = 0.0F;
+    return sim::ImuModel(noise, seed);
+}
+
+struct Spreads {
+    double raw{};      // of the readings themselves
+    double filtered{}; // of the readings after a 60 Hz low-pass, as the rate loop sees them
+};
+
+// Ten seconds of a still quad's gyro, the props at full speed, sampled every `dt`.
+Spreads loud_gyro_spreads(float dt) {
+    sim::ImuModel imu = noise_alone(5);
+    const sim::QuadState still;
+    fc::Pt1Filter filter(60.0F, dt);
+    double raw = 0.0;
+    double filtered = 0.0;
+    const int n = static_cast<int>(std::lround(10.0F / dt));
+    for (int i = 0; i < n; ++i) {
+        const auto g = static_cast<double>(imu.sample(still, 0, dt, 1.0F).gyro_dps.x);
+        const auto f = static_cast<double>(filter.apply(static_cast<float>(g)));
+        raw += g * g / n;
+        filtered += f * f / n;
+    }
+    return {.raw = std::sqrt(raw), .filtered = std::sqrt(filtered)};
+}
+
+} // namespace
+
+TEST_CASE("imu noise is drawn a thousand times a second and held between, whatever the step",
+          "[imu]") {
+    // At the simulation's 8 kHz, a second of samples changes value 999 times, not 7999: every
+    // eighth sample, a millisecond after the last. (Two draws in a row that round to the same
+    // reading are rare at this spread, 80 times the gyro's resolution.)
+    sim::ImuModel imu = noise_alone(4);
+    const sim::QuadState still;
+    float last = imu.sample(still, 0, sim::kStepDt, 1.0F).gyro_dps.x;
+    int changes = 0;
+    int longest_held = 1;
+    int held = 1;
+    for (int i = 1; i < sim::kStepHz; ++i) {
+        const float now = imu.sample(still, 0, sim::kStepDt, 1.0F).gyro_dps.x;
+        if (now != last) {
+            ++changes;
+            held = 1;
+        } else {
+            ++held;
+            longest_held = std::max(longest_held, held);
+        }
+        last = now;
+    }
+    CHECK(changes >= 995);
+    CHECK(changes <= 999);
+    CHECK(longest_held <= 16); // 8, or 16 where two draws rounded alike
+
+    // Sampled every millisecond, as it was when the simulation stepped at 1 kHz: fresh each time.
+    sim::ImuModel slow = noise_alone(4);
+    last = slow.sample(still, 0, 0.001F, 1.0F).gyro_dps.x;
+    changes = 0;
+    for (int i = 1; i < 1000; ++i) {
+        const float now = slow.sample(still, 0, 0.001F, 1.0F).gyro_dps.x;
+        changes += now != last ? 1 : 0;
+        last = now;
+    }
+    CHECK(changes >= 990);
+}
+
+TEST_CASE("imu noise means the same at 8 kHz as at 1 kHz, before the controller's filter and after",
+          "[imu]") {
+    // The numbers in ImuNoise are the spread of a reading, and reading eight times as often
+    // doesn't make the gyro any quieter where the controller listens: after the rate loop's 60 Hz
+    // filter the noise is as big at either step. (Drawn afresh at every sample, it would be
+    // spread over eight times the band at 8 kHz, and the filter would leave about a third of
+    // it.)
+    const Spreads slow = loud_gyro_spreads(0.001F);
+    const Spreads fast = loud_gyro_spreads(sim::kStepDt);
+    INFO("1 kHz: raw " << slow.raw << ", filtered " << slow.filtered);
+    INFO("8 kHz: raw " << fast.raw << ", filtered " << fast.filtered);
+    CHECK_THAT(slow.raw, WithinAbs(5.05, 0.15));
+    CHECK_THAT(fast.raw, WithinAbs(5.05, 0.15));
+    CHECK_THAT(fast.filtered, WithinRel(slow.filtered, 0.1));
+    CHECK(fast.filtered > 0.35 * fast.raw);
 }

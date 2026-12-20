@@ -9,6 +9,13 @@
 // Most of a real quad's gyro noise is motor and prop vibration, so the noise is a small sensor
 // floor plus a part that grows with prop speed. Before take-off the gyro is quiet, which lets the
 // calibration measure the bias.
+//
+// The noise is drawn afresh a thousand times a second (kImuNoiseDt) and held between, however
+// often the IMU is sampled. Drawn at every sample, the same numbers below would mean less noise
+// the faster the sampling: spread over eight times the band at 8 kHz, with an eighth of it left
+// where the controller's filters pass it. A real chip isn't quieter for being read more often:
+// its own filter, 258 Hz on ours, decides what band its noise is in. So the numbers are what
+// they were when the simulation stepped at 1 kHz, and mean the same.
 
 #include "sim/quad.hpp"
 #include "sim/random.hpp"
@@ -27,6 +34,8 @@ struct ImuNoise {
     float accel_floor_g{0.005F};              // standard deviation with the motors stopped
     float accel_vibration_g{0.1F};            // added at full prop speed
 };
+
+inline constexpr float kImuNoiseDt = 0.001F; // seconds between fresh draws of the noise
 
 inline constexpr float kGyroRangeDps = 2000.0F;
 inline constexpr float kAccelRangeG = 16.0F;
@@ -54,6 +63,11 @@ private:
     ImuNoise noise_;
     Random random_;
     fc::Vec3 bias_dps_{};
+    // The noise as last drawn, for a standard deviation of 1 (the props' speed scales it each
+    // sample), and how long ago that was.
+    fc::Vec3 gyro_noise_{};
+    fc::Vec3 accel_noise_{};
+    float noise_age_s_{kImuNoiseDt}; // so the first sample draws
     bool enabled_{true};
 };
 

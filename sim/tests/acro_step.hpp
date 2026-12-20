@@ -58,7 +58,8 @@ inline StepResponse step_response(int axis, float target_dps) {
     const float size = std::fabs(target_dps);
     float peak = 0.0F;
     int last_outside = -1;
-    for (int i = 0; i < 500; ++i) {
+    const int steps = steps_in(0.5F);
+    for (int i = 0; i < steps; ++i) {
         sim::step(s, rc, kDt);
         const fc::Vec3 rate_dps = s.quad.state().rate_rps * fc::kDegPerRad;
         const float r = sign * about_axis(rate_dps, axis);

@@ -46,10 +46,18 @@ fc::ImuSample ImuModel::sample(const QuadState& s, std::uint32_t t_us, float dt,
     bias_dps_ += gaussian3(noise_.gyro_bias_walk_dps_per_rts * std::sqrt(dt));
 
     if (enabled_) {
+        // Fresh noise every kImuNoiseDt, the same between (the header says why). Just short of
+        // it counts: eight steps of an eighth of a millisecond don't add up to quite one.
+        noise_age_s_ += dt;
+        if (noise_age_s_ >= 0.999F * kImuNoiseDt) {
+            gyro_noise_ = gaussian3(1.0F);
+            accel_noise_ = gaussian3(1.0F);
+            noise_age_s_ = 0.0F;
+        }
         const float v = std::clamp(vibration, 0.0F, 1.0F);
         out.gyro_dps +=
-            bias_dps_ + gaussian3(noise_.gyro_floor_dps + (noise_.gyro_vibration_dps * v));
-        out.accel_g += gaussian3(noise_.accel_floor_g + (noise_.accel_vibration_g * v));
+            bias_dps_ + (gyro_noise_ * (noise_.gyro_floor_dps + (noise_.gyro_vibration_dps * v)));
+        out.accel_g += accel_noise_ * (noise_.accel_floor_g + (noise_.accel_vibration_g * v));
         out.gyro_dps = quantise(out.gyro_dps, kGyroLsbDps, kGyroRangeDps);
         out.accel_g = quantise(out.accel_g, kAccelLsbG, kAccelRangeG);
     }

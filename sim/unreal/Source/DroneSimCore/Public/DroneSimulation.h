@@ -70,10 +70,10 @@ public:
     static fc::RcInput SticksFromAxes(TConstArrayView<float> Axes, const sim::AxisLayout& Layout);
 
     // For tests of what the quad hits: a disarmed quad, its motors off, starting at StartM and
-    // moving at VelocityMps (world frame, metres, North-East-Down), run for Seconds of 1 ms steps
-    // against Surfaces and the flat ground at GroundZM. It bounces off whatever it hits, however
-    // hard. Returns how it ends up. OutHardestHit, if given, gets the hardest hit on the way that
-    // would have crashed a real quad (sim::HardHit), or none.
+    // moving at VelocityMps (world frame, metres, North-East-Down), run for Seconds of the
+    // simulation's steps against Surfaces and the flat ground at GroundZM. It bounces off whatever
+    // it hits, however hard. Returns how it ends up. OutHardestHit, if given, gets the hardest hit
+    // on the way that would have crashed a real quad (sim::HardHit), or none.
     static sim::QuadState Throw(const sim::Surfaces& Surfaces, fc::Vec3 StartM,
                                 fc::Vec3 VelocityMps, float Seconds, float GroundZM = 0.0F,
                                 std::optional<sim::HardHit>* OutHardestHit = nullptr);

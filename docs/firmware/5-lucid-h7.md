@@ -276,7 +276,7 @@ Measured on the board that day, on USB, nothing on the motor outputs:
   flight about 100. None of it happens armed, and the settings page's count of missed steps
   now counts them.
 - **Not proven:** how it flies. The simulator flies the same controller at 1 kHz and at 8 kHz
-  and can't tell them apart (a 200 °/s roll reads 208.0 and 207.8 °/s after 0.3 s), which says
+  and can't tell them apart (a 200 °/s roll reads 208.0 and 207.4 °/s after 0.3 s), which says
   the controller doesn't care what the step is, and nothing about a real quad's motors and
   noise.
 
@@ -487,7 +487,7 @@ No battery; propellers off. The flight controller stays plugged into the ESC. Ru
 | `DShot command on the pins` | A [command](../protocols/2-dshot.md#commands) for one motor's ESC ("turn the reversed way", for motor 2) comes out of that motor's pin, and "stop" out of the other three. Added with [step 8](#the-motors-one-at-a-time) | The same, with the frame that changing a motor's direction sends |
 | `DShot beacon on the pins` | The [lost-model finder's](index.md#the-lost-model-finder) beep, DShot's "beacon 1", comes out of all four pins | The same, with the beacon's frame |
 | `DShot600`, `DShot300` | Every frame at real speed is high for as long as its bits add up to, within a timer tick a bit, with random throttle on all four motors | A second timer counts only while a motor's output is high |
-| `DShot600, paced` | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
+| `DShot600, paced` | The same with frames 79 µs apart, close to the loop's 125 µs, not back to back | The same second timer |
 | `DShot, a frame that never ends` | The outputs [start afresh](../protocols/2-dshot.md) when a frame never finishes. TIM3 is told to stop asking its DMA, so a frame's stream stays on for ever. A frame asked for 100 µs later is only skipped; one asked for a millisecond later starts the outputs afresh, once, and it and the 200 after it are right. Added 19 December 2026 | The same second timer, on motor 1 |
 | `PWM` | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
 

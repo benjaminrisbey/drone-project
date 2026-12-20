@@ -57,7 +57,7 @@ To fly:
 Every part is in a box with a light outline, and every line has a short grey note saying what it
 is. Down the left, by type:
 
-- **STATUS:** armed or not, the mode, the radio (usb, ble or none); steps per second (1000 when the
+- **STATUS:** armed or not, the mode, the radio (usb, ble or none); steps per second (8000 when the
   sim keeps up), frames per second and the time since the last reset; and one message, the most
   urgent first: a hit that would have crashed a real quad (here the quad bounces off and flies on),
   a lost radio link, or why it won't arm.

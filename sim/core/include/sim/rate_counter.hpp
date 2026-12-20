@@ -3,7 +3,7 @@
 namespace sim {
 
 // Measures how often something happens per second of real time: in the windows, the steps the
-// loop runs, to show they really come at 1 kHz. The figure updates once a second.
+// loop runs, to show they really come at 8 kHz. The figure updates once a second.
 class RateCounter {
 public:
     // Counts `events` that happened over the last `seconds`. Once a second or more has been
