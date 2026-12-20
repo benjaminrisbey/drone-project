@@ -143,7 +143,8 @@ When something new first works on the bench, change this table.
 From arming to disarming, every control step goes into a file on the microSD card, in
 Betaflight's log format ([Blackbox](../protocols/4-blackbox.md)), so Blackbox Explorer opens it:
 the sticks and the rates they asked for, the gyro before and after its filter, the
-accelerometer, the PID terms, the motors and the battery, a thousand times a second. A file a
+accelerometer as it was read (before the estimate's filter, so the log shows how hard the motors
+shake it), the PID terms, the motors and the battery, a thousand times a second. A file a
 flight, named as Betaflight names its, `LOG00001.BFL` and up, in the card's top folder; at the
 end, why it disarmed.
 

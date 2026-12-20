@@ -105,6 +105,7 @@ void FlightController::update_estimate(Vec3 gyro_dps, Vec3 accel_g, float dt) no
         estimator_.update(gyro_dps, accel_g, dt, state_.arm_state == ArmState::Disarmed);
     }
     state_.attitude = estimator_.attitude();
+    state_.accel_trust = estimator_.accel_trust();
 }
 
 void FlightController::update_loops(const RcInput& rc, float dt) noexcept {

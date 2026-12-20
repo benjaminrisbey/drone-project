@@ -231,8 +231,112 @@ TEST_CASE("attitude estimate trusts the accelerometer less as rotation speeds up
     CHECK(est.accel_trust() == 1.0F);
     est.update({.x = 25.0F, .y = 0.0F, .z = 0.0F}, {.x = 0.0F, .y = 0.0F, .z = -1.0F}, kDt);
     CHECK_THAT(est.accel_trust(), WithinAbs(0.5, 1e-5)); // half of the 50 dps limit
-    est.update({}, {.x = 0.0F, .y = 0.0F, .z = -1.025F}, kDt);
-    CHECK_THAT(est.accel_trust(), WithinAbs(0.5, 1e-4)); // half of the 0.05 g band
+}
+
+TEST_CASE("attitude estimate trusts the accelerometer less the further it reads from 1 g",
+          "[attitude]") {
+    const float g = GENERATE(0.975F, 1.025F);
+    CAPTURE(g);
+    fc::AttitudeEstimator est;
+    for (int i = 0; i < 100; ++i) {
+        est.update({}, {.x = 0.0F, .y = 0.0F, .z = -g}, kDt);
+    }
+    CHECK_THAT(est.accel_trust(), WithinAbs(0.5, 1e-3)); // half of the 0.05 g band
+}
+
+// ---------------------------------------------------------------------------
+// The accelerometer's filter
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// What the accelerometer of a level quad reads with its motors running: gravity, and on each
+// axis half a g of vibration, at 137, 211 and 283 Hz. Ten times the trust band, and as often
+// one way as the other.
+fc::Vec3 shaken_accel(int step) {
+    const auto t = static_cast<float>(step) * kDt;
+    const float two_pi = 2.0F * std::numbers::pi_v<float>;
+    return {.x = 0.5F * std::sin(two_pi * 137.0F * t),
+            .y = 0.5F * std::sin(two_pi * 211.0F * t),
+            .z = -1.0F + (0.5F * std::sin(two_pi * 283.0F * t))};
+}
+
+struct Shaken {
+    double mean_trust{};
+    double worst_tilt_deg{};
+};
+
+// A level quad flown for `seconds` on that accelerometer and a gyro `bias_dps` out in roll.
+Shaken fly_shaken(const fc::AttitudeConfig& cfg, float bias_dps, float seconds) {
+    fc::AttitudeEstimator est(cfg);
+    Shaken out;
+    const int steps = static_cast<int>(seconds / kDt);
+    for (int i = 0; i < steps; ++i) {
+        est.update({.x = bias_dps, .y = 0.0F, .z = 0.0F}, shaken_accel(i), kDt);
+        out.mean_trust += static_cast<double>(est.accel_trust()) / steps;
+        out.worst_tilt_deg =
+            std::max(out.worst_tilt_deg, tilt_error_deg(est.attitude(), fc::Quat{}));
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("attitude estimate trusts a shaken accelerometer, once it is filtered", "[attitude]") {
+    const Shaken filtered = fly_shaken(fc::AttitudeConfig{}, 0.0F, 5.0F);
+    CAPTURE(filtered.mean_trust, filtered.worst_tilt_deg);
+    CHECK(filtered.mean_trust > 0.8);
+    CHECK(filtered.worst_tilt_deg < 0.2);
+
+    // Sample by sample, the same readings are nearly all outside the band.
+    const Shaken raw = fly_shaken({.accel_cutoff_hz = 0.0F}, 0.0F, 5.0F);
+    CAPTURE(raw.mean_trust);
+    CHECK(raw.mean_trust < 0.15);
+}
+
+TEST_CASE("attitude estimate holds against a gyro bias while the accelerometer is shaken",
+          "[attitude]") {
+    // A fifth of a degree a second that the calibration missed, or that came as the board
+    // warmed: 12 degrees a minute on the gyro alone.
+    const Shaken filtered = fly_shaken(fc::AttitudeConfig{}, 0.2F, 60.0F);
+    CAPTURE(filtered.worst_tilt_deg);
+    CHECK(filtered.worst_tilt_deg < 1.0);
+
+    // Unfiltered, the accelerometer is trusted too seldom to hold it.
+    const Shaken raw = fly_shaken({.accel_cutoff_hz = 0.0F}, 0.2F, 60.0F);
+    CAPTURE(raw.worst_tilt_deg);
+    CHECK(raw.worst_tilt_deg > 3.0);
+}
+
+TEST_CASE("attitude estimate takes the first accelerometer reading whole", "[attitude]") {
+    // A filter that started from nothing would read less than 1 g, and be mistrusted, until it
+    // caught up.
+    fc::AttitudeEstimator est;
+    est.update({}, {.x = 0.0F, .y = 0.0F, .z = -1.0F}, kDt);
+    CHECK(est.accel_trust() == 1.0F);
+    // And again after a reset, whatever the filter held before.
+    for (int i = 0; i < 100; ++i) {
+        est.update({}, {.x = 0.0F, .y = 0.0F, .z = -2.0F}, kDt);
+    }
+    CHECK(est.accel_trust() == 0.0F);
+    est.reset();
+    est.update({}, {.x = 0.0F, .y = 0.0F, .z = -1.0F}, kDt);
+    CHECK(est.accel_trust() == 1.0F);
+}
+
+TEST_CASE("attitude estimate's accelerometer filter follows a change of step", "[attitude]") {
+    // The same 25 Hz at 1 kHz and at 4 kHz: a jump to 1.05 g is half believed just as soon, 7 ms
+    // (1.68 time constants of the two filters in a row, each 4.1 ms).
+    const float dt = GENERATE(0.001F, 0.00025F);
+    CAPTURE(dt);
+    fc::AttitudeEstimator est;
+    est.update({}, {.x = 0.0F, .y = 0.0F, .z = -1.0F}, dt);
+    float seconds = 0.0F;
+    while (est.accel_trust() > 0.5F && seconds < 1.0F) {
+        est.update({}, {.x = 0.0F, .y = 0.0F, .z = -1.05F}, dt);
+        seconds += dt;
+    }
+    CHECK_THAT(static_cast<double>(seconds), WithinAbs(0.007, 0.0015));
 }
 
 TEST_CASE("attitude estimate in fast mode trusts the accelerometer whatever the rotation",

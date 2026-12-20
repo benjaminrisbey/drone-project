@@ -1,4 +1,5 @@
-// First-order low-pass ("PT1") filters, as Betaflight uses on the gyro and on the D term.
+// First-order low-pass ("PT1") filters, as Betaflight uses on the gyro and on the D term, and
+// two of them in a row ("PT2"), as it uses on the accelerometer.
 #pragma once
 
 #include "fc/types.hpp"
@@ -48,6 +49,31 @@ public:
 
 private:
     std::array<Pt1Filter, 3> axes_{};
+};
+
+// Two PT1 filters, one feeding the other, per axis ("PT2"). Past the cut-off a PT1 shrinks a
+// signal in proportion to its frequency; this one by the square of it, so vibration at ten
+// times the cut-off comes through at about a fortieth where a PT1 leaves a tenth. Each of the
+// two is set up for a higher cut-off (kPt2CutoffCorrection times it), so that together they
+// are 3 dB down at cutoff_hz, as Betaflight's is (pt2FilterGain).
+inline constexpr float kPt2CutoffCorrection = 1.553774F; // 1 / sqrt(sqrt 2 - 1)
+
+class Pt2Filter3 {
+public:
+    // Passes its input straight through until it is given a cut-off.
+    Pt2Filter3() = default;
+    Pt2Filter3(float cutoff_hz, float dt) noexcept;
+
+    // A cut-off of 0 or less means no filtering. Keeps the current output.
+    void configure(float cutoff_hz, float dt) noexcept;
+    Vec3 apply(Vec3 input) noexcept;
+    // Both stages set to `value`, as if the input had been that for a long time.
+    void reset(Vec3 value = {}) noexcept;
+    [[nodiscard]] Vec3 value() const noexcept;
+
+private:
+    Pt1Filter3 first_;
+    Pt1Filter3 second_;
 };
 
 } // namespace fc

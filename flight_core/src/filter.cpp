@@ -60,4 +60,26 @@ Vec3 Pt1Filter3::value() const noexcept {
     return {.x = axes_[0].value(), .y = axes_[1].value(), .z = axes_[2].value()};
 }
 
+Pt2Filter3::Pt2Filter3(float cutoff_hz, float dt) noexcept {
+    configure(cutoff_hz, dt);
+}
+
+void Pt2Filter3::configure(float cutoff_hz, float dt) noexcept {
+    first_.configure(cutoff_hz * kPt2CutoffCorrection, dt);
+    second_.configure(cutoff_hz * kPt2CutoffCorrection, dt);
+}
+
+Vec3 Pt2Filter3::apply(Vec3 input) noexcept {
+    return second_.apply(first_.apply(input));
+}
+
+void Pt2Filter3::reset(Vec3 value) noexcept {
+    first_.reset(value);
+    second_.reset(value);
+}
+
+Vec3 Pt2Filter3::value() const noexcept {
+    return second_.value();
+}
+
 } // namespace fc

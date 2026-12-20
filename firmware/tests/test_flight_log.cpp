@@ -167,7 +167,8 @@ TEST_CASE("Flight log: the header names Betaflight 4.5's format, and the setting
           "H Firmware revision:drone-project 0.1.0 (as Betaflight 4.5.0) TBS-LUCID-H7\n",
           "H rollPID:45,80,30\n", "H rates_type:3\n", "H rc_rates:7,7,7\n", "H rates:67,67,67\n",
           "H rc_expo:0,0,0\n", "H looptime:1000\n", "H vbatref:2500\n", "H motorOutput:48,2047\n",
-          "H gyro_scale:0x3f800000\n", "H gyro_lpf1_static_hz:60\n", "H dshot_idle_value:550\n"}) {
+          "H gyro_scale:0x3f800000\n", "H gyro_lpf1_static_hz:60\n", "H acc_lpf_hz:2500\n",
+          "H dshot_idle_value:550\n"}) {
         CAPTURE(line);
         CHECK(text.find(line) != std::string::npos);
     }
