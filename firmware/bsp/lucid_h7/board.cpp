@@ -13,7 +13,15 @@
 // The timers get 200 MHz. The PLL's Q output, 100 MHz, is the clock SPI1 to SPI3 use. At 200 MHz
 // the flash needs 2 wait states, set before switching up.
 //
-// The caches stay off for now: the data cache needs care with DMA (see the linker script).
+// The instruction cache is switched on last, once the clocks are set. Without it every
+// instruction is fetched from flash, which at this speed takes three bus cycles a read: the
+// cache keeps the code that is running (16 KiB of it) where the CPU has it at once. It holds
+// only code, read from flash, so nothing has to be kept in step with it: no DMA reads or writes
+// what it holds, and the one part of flash the firmware writes, the settings' sector, has no
+// code in it. A restart switches it off again, which is how the jump to the chip's loader, at
+// the top of init(), finds it.
+//
+// The data cache stays off for now: it needs care with DMA (see the linker script).
 
 #include "board.hpp"
 
@@ -175,6 +183,11 @@ void init() noexcept {
     // Works out SystemCoreClock (and SystemD2Clock, the buses' clock) from the registers,
     // whatever happened above. The drivers set their baud rates and timers from them.
     SystemCoreClockUpdate();
+
+    // The instruction cache, emptied and then on (the top of this file says why it is safe).
+    // Last, so that the waits above, which are counted in passes of a loop, take as long as
+    // they always have.
+    SCB_EnableICache();
 }
 
 bool clock_from_hse() noexcept {
