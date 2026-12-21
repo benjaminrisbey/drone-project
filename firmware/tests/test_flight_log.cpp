@@ -40,11 +40,13 @@ struct Card {
     fw::Fat32 fs{};
     fw::LogFileWriter writer{ring, meta};
 
-    Card() {
+    // `most_clusters`: the most room the log is given, in clusters (a sector each here).
+    explicit Card(std::uint32_t most_clusters = fw::kMostRunClusters) {
         (void)test::format(card);
         fs = fw::fat32_mount(card, sector).value();
-        const auto plan = fw::fat32_plan_log(card, fs, fs.next_free_hint, sector);
+        auto plan = fw::fat32_plan_log(card, fs, fs.next_free_hint, sector);
         REQUIRE(plan);
+        plan->run_clusters = std::min(plan->run_clusters, most_clusters);
         REQUIRE(writer.prepare(card, fs, *plan));
     }
 
@@ -244,4 +246,71 @@ TEST_CASE("Flight log: frames that don't fit are left out and counted") {
     CHECK(log.logging());
     CHECK(log.dropped() > 0);
     CHECK(c.writer.room() < proto::kBlackboxMaxFrame);
+    CHECK_FALSE(log.full()); // the card is behind: the log itself has room
+}
+
+namespace {
+
+// One armed step of a flight, a millisecond after the last, with a card that keeps up.
+struct Flight {
+    fw::FlightLog& log;
+    Card& card;
+    test::SlowCard slow{card.card, 1};
+    fc::State state{};
+    fc::RcInput rc{};
+    fc::Config cfg{};
+    std::uint32_t ms{};
+
+    void step() {
+        log.step(step_of(state, rc, ms * 1000), cfg, ms);
+        card.writer.poll(slow, ms);
+        ++ms;
+    }
+    void steps(int n) {
+        for (int i = 0; i < n; ++i) {
+            step();
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("Flight log: a log that has used up its room is full, and each frame after is left out") {
+    // 40 sectors of room: the header and a few hundred frames.
+    Card c{40};
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    Flight f{.log = log, .card = c};
+    CHECK_FALSE(log.full()); // not begun
+    f.state.arm_state = fc::ArmState::Armed;
+    f.steps(10);
+    CHECK_FALSE(log.full());
+    CHECK(log.dropped() == 0);
+    f.steps(3000);
+    REQUIRE(log.full());
+    CHECK(c.writer.file_room() < proto::kBlackboxMaxFrame);
+
+    // It stays full for as long as it is armed.
+    const std::uint32_t before = log.dropped();
+    const std::uint32_t taken = c.writer.taken();
+    f.steps(500);
+    CHECK(log.dropped() == before + 500);
+    CHECK(c.writer.taken() == taken);
+    CHECK(log.full());
+}
+
+TEST_CASE("Flight log: a full log is ended as any other, and is a whole file of its room's size") {
+    Card c{40};
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    Flight f{.log = log, .card = c};
+    f.state.arm_state = fc::ArmState::Armed;
+    f.steps(3000);
+    REQUIRE(log.full());
+    f.state.arm_state = fc::ArmState::Disarmed;
+    f.state.arm_block = fc::ArmBlock::SwitchOff;
+    f.step();
+    CHECK_FALSE(log.full()); // it is finishing
+    const std::string file = c.finish();
+    CHECK(file.starts_with("H Product:Blackbox flight data recorder by Nicholas Sherlock\n"));
+    CHECK(file.size() <= 40U * fw::kSector);
+    CHECK(file.size() > (39U * fw::kSector) - proto::kBlackboxMaxFrame);
 }

@@ -73,6 +73,7 @@ const FLIGHT_LOGS = [
   'finishing',
   'card unreadable or full',
   'card failed',
+  'full',
 ] as const
 
 export interface Axes {
@@ -93,7 +94,9 @@ export interface Live {
   unsaved: boolean
   /**
    * Where the flight log on the microSD card is. Arming starts one only from "ready". After
-   * "card unreadable or full" and "card failed" there is none until the firmware restarts.
+   * "card unreadable or full" there is none until the firmware restarts. "card failed" is a
+   * log that ended early: the next is got ready once the quad is disarmed. So is "full": the
+   * log being written has used up its room on the card, and takes no more frames.
    */
   flightLog: (typeof FLIGHT_LOGS)[number]
   attitudeDeg: Axes
@@ -106,6 +109,8 @@ export interface Live {
   missedSteps: number
   /** Frames left out of the log being written, or the last one: the card was too slow. */
   logFramesDropped: number
+  /** Writes of that log sent to the card again because it didn't take them. */
+  logWriteRetries: number
   /** Motor frames not sent because the one before was still going out. */
   motorFramesSkipped: number
   /** Times the motor outputs were started afresh because a frame never finished. */
@@ -276,6 +281,7 @@ export function encodeLive(live: Live): Uint8Array {
     .u16(live.missedSteps)
     .u8(FLIGHT_LOGS.indexOf(live.flightLog))
     .u16(live.logFramesDropped)
+    .u16(live.logWriteRetries)
     .u16(live.motorFramesSkipped)
     .u16(live.motorRestarts)
     .u8(live.channelsUs.length)
@@ -310,6 +316,7 @@ export function parseLive(data: Uint8Array): Live {
     )
   }
   const logFramesDropped = reader.u16()
+  const logWriteRetries = reader.u16()
   const motorFramesSkipped = reader.u16()
   const motorRestarts = reader.u16()
   const channelsUs = Array.from({ length: reader.u8() }, () => reader.u16())
@@ -330,6 +337,7 @@ export function parseLive(data: Uint8Array): Live {
     slowestStepUs,
     missedSteps,
     logFramesDropped,
+    logWriteRetries,
     motorFramesSkipped,
     motorRestarts,
     channelsUs,

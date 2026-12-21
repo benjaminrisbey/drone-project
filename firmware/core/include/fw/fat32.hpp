@@ -14,6 +14,10 @@
 // the folder up to what has been written, data first: so a power cut leaves a file a second or
 // so short, never one that claims more than is there.
 //
+// A write the card doesn't take is sent again: the same sectors, which leaves the card as if
+// the first had worked. After LogFileWriter::kMostRetries failures in a row the log has failed.
+// It keeps what the FAT and the folder last said of it, and close() makes way for the next.
+//
 // Reading waits for the card, a millisecond or two a sector. What is on the card decides how
 // many sectors that is, and a card may hold anything, so nothing here reads without a limit:
 // a folder is at most kMostFolderSectors long, a file's chain at most the volume's clusters.
@@ -52,14 +56,20 @@ protected:
 // Writes whole sectors in the background: the card while flying.
 class AsyncSectorDevice {
 public:
-    enum class State : std::uint8_t { Idle, Busy, Failed };
+    enum class State : std::uint8_t {
+        Idle,   // nothing being written: the last write, if any, is on the card
+        Busy,   // a write is going
+        Failed, // the last write went wrong: what it held may or may not be on the card. Another
+                // may be started, unless the device has given up, when start_write() refuses
+    };
 
     AsyncSectorDevice(const AsyncSectorDevice&) = delete;
     AsyncSectorDevice& operator=(const AsyncSectorDevice&) = delete;
     AsyncSectorDevice(AsyncSectorDevice&&) = delete;
     AsyncSectorDevice& operator=(AsyncSectorDevice&&) = delete;
 
-    // Starts writing `data`, which must stay as it is until poll() says Idle again.
+    // Starts writing `data`, which must stay as it is until poll() says Idle or Failed. False,
+    // starting nothing, if it can't take a write.
     virtual bool start_write(std::uint32_t lba, std::span<const std::uint8_t> data) = 0;
     virtual State poll() = 0;
 
@@ -185,7 +195,8 @@ struct LogPlan {
 // The longest run looked for: 256 MiB with 32 KiB clusters, an hour and a half of log. The FAT
 // is read up to the end of it, a sector for every 128 clusters.
 inline constexpr std::uint32_t kMostRunClusters = 8192;
-// A run is taken only if it is at least this long, or the longest there is.
+// A run is taken only if it is at least this long (8 MiB with 32 KiB clusters, three minutes and
+// more), or the longest on the whole card.
 inline constexpr std::uint32_t kLeastRunClusters = 256;
 
 // Plans the next log a sector at a time: reads the top folder for a free entry and the highest
@@ -240,7 +251,6 @@ private:
     bool round_{};
     std::uint32_t next_{}; // the next cluster to look at, and one past the last of this round
     std::uint32_t end_{};
-    std::uint32_t fat_sectors_read_{};
     std::uint32_t run_start_{}; // the run of free clusters being counted
     std::uint32_t run_length_{};
     std::uint32_t best_start_{}; // and the longest seen
@@ -263,7 +273,8 @@ public:
         Logging,   // taking bytes
         Ending,    // end() was called: writing what is left, then the FAT, the folder and FSInfo
         Done,      // the log is whole on the card: close() it, and prepare() the next
-        Failed,    // the card failed: nothing more is written
+        Failed,    // the card failed, again and again: nothing more is written of this log.
+                   // close() it, and prepare() the next
     };
 
     // `ring` takes the log's bytes before they go to the card, and `meta` is a sector for the
@@ -280,12 +291,16 @@ public:
     // tools.
     [[nodiscard]] bool prepare(SectorDevice& dev, const Fat32& fs, const LogPlan& plan) noexcept;
     void begin(std::uint32_t now_ms) noexcept;
-    // Finished with a log that is Done: Off again, for the next.
+    // Finished with a log that is Done or Failed: Off again, for the next.
     void close() noexcept;
 
     // How many more bytes append() takes now: what the ring has room for, and no more than the
     // run of clusters holds.
     [[nodiscard]] std::size_t room() const noexcept;
+    // How many more bytes the file itself takes, however much the ring holds: what is left of
+    // its run of clusters. It only goes down: a log with none left takes no more, ever.
+    // 0 unless Logging.
+    [[nodiscard]] std::uint64_t file_room() const noexcept;
     // Takes bytes for the log, at most room().
     void append(std::span<const std::uint8_t> bytes) noexcept;
     // No more bytes: write the rest, and close the file.
@@ -307,8 +322,12 @@ public:
     [[nodiscard]] const LogPlan& plan() const noexcept {
         return plan_;
     }
-    // Clusters the log took: where the next log's run starts.
+    // Clusters the log took, as the FAT says: where the next log's run starts.
     [[nodiscard]] std::uint32_t clusters_used() const noexcept;
+    // Writes sent again because the card didn't take them, since the log began.
+    [[nodiscard]] std::uint32_t retries() const noexcept {
+        return retries_;
+    }
 
     // Sectors in a write of the log's bytes: at least kLeastChunk unless ending or the bytes
     // have waited kMostWaitMs, and at most kMostChunk.
@@ -317,6 +336,10 @@ public:
     static constexpr std::uint32_t kMostWaitMs = 500;
     // How often the FAT and the folder are brought up to date.
     static constexpr std::uint32_t kRecordEveryMs = 1000;
+    // How many times in a row a write is sent again before the log is given up. Betaflight
+    // starts its card afresh after 8 failures in a row (sdcard_sdio_baremetal.c); each of ours
+    // can take the card two seconds, and the ring holds three seconds of log.
+    static constexpr std::uint32_t kMostRetries = 3;
 
 private:
     // A record: the FAT's sectors from the one with the last cluster recorded to the one with the
@@ -328,6 +351,9 @@ private:
     bool start_meta(AsyncSectorDevice& dev) noexcept;
     // Sees whether the write in flight is done: true if so (and the next may start).
     bool finish_write(AsyncSectorDevice& dev) noexcept;
+    // A write went wrong, or wouldn't start. Nothing has moved on, so the next poll() sends
+    // the same again, until it has happened too often in a row.
+    void write_failed() noexcept;
     void next_stage() noexcept;
     // Starts writing the log's bytes, if enough are waiting: true if it started one.
     bool start_data(AsyncSectorDevice& dev, std::uint32_t now_ms) noexcept;
@@ -374,6 +400,8 @@ private:
     bool in_flight_{};
     bool in_flight_data_{};
     std::size_t in_flight_sectors_{};
+    std::uint32_t failed_in_a_row_{};
+    std::uint32_t retries_{};
 };
 
 } // namespace fw

@@ -168,16 +168,37 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
   switch are answered as usual. A sample that comes during a read still waits for it, and
   counts as missed. A card whose folder or FAT doesn't make sense is given up on, not read for
   ever: no folder is longer than 4096 sectors.
+- **The room is looked for through the whole card, if need be.** From where the card says its
+  first free cluster is, or after the last log, the first run of 256 free clusters or more is
+  taken (8 MiB with 32 KiB clusters, three minutes and more), up to 8192 of them. Only a card
+  with no such run anywhere gets its longest shorter one. Each cluster's entry in the FAT is
+  looked at once at most, so the looking ends: 7600 or so sectors on a full 32 GB card. A card
+  that **Betaflight** has logged to is why it has to go that far: Betaflight keeps the card's
+  largest free block in a file of its own, `FREESPAC.E`. On the bench's 32 GB card, after
+  Betaflight had run with it in, the first 4 GiB was taken from near the start, and the room
+  for our logs was after that.
 - **While armed, nothing waits.** Each step's frame goes into 128 KiB of memory, three seconds of
   log, and the loop sends it on to the card 32 KiB at a time, the card's own controller and DMA
   moving the bytes. A card can stop to tidy itself for a quarter of a second now and then; the
   memory covers that, and a frame that finds it full is left out and counted (the next is
   written whole, so the log reads on).
+- **A log that uses up its room is full.** It takes no more frames, each is counted as left
+  out, and the settings page says "full" ([Live data](3-settings-link.md#live-data)). It is
+  ended as any log is on disarming, and the next is readied.
 - **Every second the file's records are brought up to date:** its chain of clusters in both
   FATs, then its size in the folder, always after the data. So a battery pulled in flight leaves
   a log a second or so short, never a broken file system.
+- **A write the card doesn't take is sent again.** The driver stops the write, asks the card
+  its state until it is ready for data again, and says it failed; the writer then sends the same
+  sectors again, which leaves the card as if the first had worked. After four failures in a row
+  the log is given up: it keeps what its folder entry last said, and the frames after that are
+  left out and counted. The settings page shows both counts
+  ([Live data](3-settings-link.md#live-data)).
 - **A log ends when the quad disarms,** and the next is readied once it is on the card, a moment
-  later. A quad armed again within that moment flies without a log.
+  later. A quad armed again within that moment flies without a log. After a log that was given
+  up the next is readied all the same. A card that has stopped answering altogether (pulled
+  out, or one that lost its power for a moment) is not started again: there is then no log
+  until a restart, and the page says so.
 
 ## The lost-model finder
 

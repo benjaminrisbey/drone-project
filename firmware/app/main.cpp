@@ -177,8 +177,11 @@ public:
         case hal::SdCard::Write::Busy:
             return State::Busy;
         case hal::SdCard::Write::Failed:
+        case hal::SdCard::Write::Gone:
             break;
         }
+        // Either way this write went wrong. A card that is gone refuses the next one, and
+        // the writer, sending it again, soon gives the log up.
         return State::Failed;
     }
 };
@@ -377,8 +380,10 @@ public:
             live.arm_block = fw::LiveArmBlock::StartUpFault;
         }
         live.battery_mv = g_battery.millivolts(); // 0 on a board that can't measure it
-        live.log = fw::live_log(g_volume.has_value(), g_log_planner.state(), g_log_writer.state());
+        live.log = fw::live_log(g_volume.has_value(), g_log_planner.state(), g_log_writer.state(),
+                                g_flight_log.full());
         live.log_frames_dropped = g_flight_log.dropped();
+        live.log_write_retries = g_log_writer.retries();
         live.motor_frames_skipped = g_motors.skipped();
         live.motor_restarts = g_motors.restarts();
         live.link_up = g_link_ok;
@@ -675,9 +680,15 @@ int main() {
         g_receiver.poll(now);
         g_log_writer.poll(g_card_writes, now);
         g_card_sectors.allow(kCardReadsMs); // this pass's share of waiting for the card
-        // A log just finished: the next goes after it, and is got ready from here on.
+        // A log just finished, or failed: the next goes after it, and is got ready from here
+        // on. After one that failed too: a card that failed a write four times in a row may
+        // take the next. If it is gone, the readying's reads fail, and there is no log until
+        // a restart.
         const bool disarmed = g_controller.state().arm_state == fc::ArmState::Disarmed;
-        if (g_log_writer.state() == fw::LogFileWriter::State::Done && disarmed) {
+        const fw::LogFileWriter::State log_state = g_log_writer.state();
+        if ((log_state == fw::LogFileWriter::State::Done ||
+             log_state == fw::LogFileWriter::State::Failed) &&
+            disarmed) {
             g_log_from_cluster = g_log_writer.plan().first_cluster + g_log_writer.clusters_used();
             g_log_writer.close();
             plan_next_log();

@@ -81,6 +81,7 @@ const LIVE_FIELDS: Live = {
   slowestStepUs: 180,
   missedSteps: 0,
   logFramesDropped: 0,
+  logWriteRetries: 0,
   motorFramesSkipped: 0,
   motorRestarts: 0,
   channelsUs: [1500, 1500, 1000, 1500],
@@ -103,6 +104,7 @@ const LIVE_ARMED_FIELDS: Live = {
   slowestStepUs: 412,
   missedSteps: 3,
   logFramesDropped: 7,
+  logWriteRetries: 4,
   motorFramesSkipped: 2,
   motorRestarts: 1,
   channelsUs: [],
@@ -125,6 +127,7 @@ const LIVE_FAILSAFE_FIELDS: Live = {
   slowestStepUs: 65535,
   missedSteps: 65535,
   logFramesDropped: 65535,
+  logWriteRetries: 65535,
   motorFramesSkipped: 65535,
   motorRestarts: 65535,
   channelsUs: [988],
@@ -362,6 +365,28 @@ describe('live data', () => {
     data[4] = number
     expect(parseLive(data).state).toBe(state)
     expect(encodeLive(parseLive(data))[4]).toBe(number)
+  })
+
+  it.each([
+    [0, 'no card'],
+    [1, 'getting ready'],
+    [2, 'ready'],
+    [3, 'writing'],
+    [4, 'finishing'],
+    [5, 'card unreadable or full'],
+    [6, 'card failed'],
+    [7, 'full'],
+  ])('reads flight log %i as %s, and writes it back', (number, log) => {
+    const data = exampleData('live reply').slice()
+    data[39] = number
+    expect(parseLive(data).flightLog).toBe(log)
+    expect(encodeLive(parseLive(data))[39]).toBe(number)
+  })
+
+  it("stops on a flight log number it doesn't know", () => {
+    const data = exampleData('live reply').slice()
+    data[39] = 8
+    expect(() => parseLive(data)).toThrow()
   })
 
   it.each([

@@ -43,13 +43,16 @@ enum class LiveLog : std::uint8_t {
     Logging = 3,      // a log is being written
     Finishing = 4,    // disarmed: what is left of the log is being written
     Unusable = 5,     // the card couldn't be read, or has no room for a log: none until a restart
-    Failed = 6,       // the card failed while a log was being written: none until a restart
+    Failed = 6,       // the card failed while a log was being written, and that log has
+                      // ended: the next is got ready once disarmed
+    Full = 7,         // the log being written has used up its room on the card, and takes no
+                      // more frames: the next is got ready once disarmed
 };
 
 // Where the log is, from where its parts are: whether a card's volume was found, the planner of
-// the next log, and the writer.
-[[nodiscard]] LiveLog live_log(bool card, LogPlanner::State planner,
-                               LogFileWriter::State writer) noexcept;
+// the next log, the writer, and whether the log being written is full (FlightLog::full()).
+[[nodiscard]] LiveLog live_log(bool card, LogPlanner::State planner, LogFileWriter::State writer,
+                               bool full) noexcept;
 
 inline constexpr std::size_t kLiveMaxChannels = 16;
 
@@ -72,6 +75,8 @@ struct LiveData {
     // Of the log being written, or the last one: frames left out because the card was too slow
     // to make room for them, or had failed.
     std::uint32_t log_frames_dropped{};
+    // Of the same log: writes sent to the card again because it didn't take them.
+    std::uint32_t log_write_retries{};
     // The motor outputs' two counts (hal/motors.hpp): frames skipped because the one before was
     // still going out, and times the outputs were started afresh because one never finished.
     std::uint32_t motor_frames_skipped{};

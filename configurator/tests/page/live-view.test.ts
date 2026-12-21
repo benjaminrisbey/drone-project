@@ -20,6 +20,7 @@ const LIVE: Live = {
   slowestStepUs: 180,
   missedSteps: 0,
   logFramesDropped: 0,
+  logWriteRetries: 0,
   motorFramesSkipped: 0,
   motorRestarts: 0,
   channelsUs: [1500, 1500, 1000, 1500],
@@ -75,7 +76,7 @@ describe('liveRows', () => {
       'card unreadable or full',
       'none until a restart: the card is unreadable or full',
     ],
-    ['card failed', 'none until a restart: the card failed'],
+    ['card failed', 'stopped early: the card failed'],
   ] as const)('says where the flight log is: %s', (flightLog, text) => {
     const rows = new Map(liveRows({ ...LIVE, flightLog }))
     expect(rows.get('Flight log')).toBe(text)
@@ -101,7 +102,39 @@ describe('liveRows', () => {
       liveRows({ ...LIVE, flightLog: 'card failed', logFramesDropped: 4000 }),
     )
     expect(failed.get('Flight log')).toBe(
-      'none until a restart: the card failed, 4000 frames left out',
+      'stopped early: the card failed, 4000 frames left out',
+    )
+  })
+
+  it('says a log is full once it has used up its room', () => {
+    const full = new Map(
+      liveRows({
+        ...LIVE,
+        state: 'armed',
+        flightLog: 'full',
+        logFramesDropped: 65535,
+      }),
+    )
+    expect(full.get('Flight log')).toBe(
+      'full: this log has used up its room on the card, 65535 frames left out',
+    )
+  })
+
+  it('says how many writes the card had to be sent again, if any', () => {
+    const writing = new Map(
+      liveRows({ ...LIVE, flightLog: 'writing', logWriteRetries: 2 }),
+    )
+    expect(writing.get('Flight log')).toBe('writing, 2 writes sent again')
+    const both = new Map(
+      liveRows({
+        ...LIVE,
+        flightLog: 'card failed',
+        logFramesDropped: 900,
+        logWriteRetries: 3,
+      }),
+    )
+    expect(both.get('Flight log')).toBe(
+      'stopped early: the card failed, 900 frames left out, 3 writes sent again',
     )
   })
 

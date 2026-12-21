@@ -17,6 +17,17 @@
 // wait for is the card's answer to a command (CMD24 or 25, CMD12, CMD13): a few microseconds at
 // 25 MHz. The controller itself gives a command up after 64 clock periods (CTIMEOUT), 2.6 us;
 // kCommandTimeoutUs is only for a controller that has stopped answering.
+//
+// A write that goes wrong (a CRC the card didn't like, a timeout, a command it refused): CMD12
+// stops it, and then CMD13 asks the card its state, as after a good write, until it is back in
+// "transfer" and ready for data. A card still in "receive data" is sent CMD12 again. Only then
+// is the write reported as failed, so that the caller's next one finds a card that can take it.
+// A card that isn't back within kRecoverMs is gone. (Betaflight counts failures and starts the
+// card afresh after eight in a row: sdcard_sdio_baremetal.c.)
+//
+// Hardware flow control is on (CLKCR's HWFC_EN), as Betaflight has it (sdio_h7xx.c): the
+// controller stops the card's clock when its FIFO would run dry or over, in place of failing
+// the transfer with TXUNDERR or RXOVERR.
 
 #include "hal/sd_card.hpp"
 
@@ -48,11 +59,15 @@ static_assert((2U * kCommandTimeoutUs / 1000U) + kReadTimeoutMs + 5U <= hal::SdC
               "SdCard::kMostReadMs must cover read()'s timeouts");
 // How often CMD13 asks whether a write has been stored.
 constexpr std::uint32_t kStatusEveryUs = 200;
+// How long a card may take to be ready for data again after a write went wrong. It may be
+// storing the part it got, for which SD allows what it allows a whole write.
+constexpr std::uint32_t kRecoverMs = 1000;
 
 // R1, the card's status: any of these bits is an error (the specification's table 4-42).
 constexpr std::uint32_t kR1Errors = 0xFDFFE008U;
 // R1's CURRENT_STATE, bits 12:9, and READY_FOR_DATA, bit 8.
 constexpr std::uint32_t kStateTransfer = 4;
+constexpr std::uint32_t kStateReceive = 6; // taking a write's data: CMD12 ends it
 constexpr std::uint32_t kReadyForData = 1U << 8U;
 
 constexpr std::uint32_t kAllFlags =
@@ -71,7 +86,11 @@ enum class Response : std::uint8_t {
     Long,       // 136 bits: R2, the CID and the CSD
 };
 
-enum class Step : std::uint8_t { None, Data, Status, Failed };
+// Where a write is. None: no write, and the last one, if any, worked. Data: its data is going
+// out. Status: the card is storing it. Stopping: it went wrong, and the card is being brought
+// back. Failed: it went wrong and the card is back, which poll() says until the next write
+// starts. Gone: it went wrong and the card didn't come back.
+enum class Step : std::uint8_t { None, Data, Status, Stopping, Failed, Gone };
 
 struct Card {
     bool ready{};
@@ -84,6 +103,7 @@ struct Card {
     bool multiple{};
     std::uint32_t started_ms{};
     std::uint32_t asked_us{};
+    std::uint32_t write_failures{};
 };
 
 Card g_card;
@@ -158,7 +178,9 @@ void set_clock(std::uint32_t hz, bool four_bits) noexcept {
     // The card's clock is kernel / (2 x CLKDIV): the next divider up that doesn't exceed `hz`.
     std::uint32_t div = (kernel + (2U * hz) - 1U) / (2U * hz);
     div = std::min<std::uint32_t>(std::max<std::uint32_t>(div, 1U), SDMMC_CLKCR_CLKDIV);
-    SDMMC1->CLKCR = div | (four_bits ? SDMMC_CLKCR_WIDBUS_0 : 0U);
+    // Flow control with the four data lines, which is when data starts to move in earnest.
+    // CLKCR may only change while no command or data is on its way, as here.
+    SDMMC1->CLKCR = div | (four_bits ? SDMMC_CLKCR_WIDBUS_0 | SDMMC_CLKCR_HWFC_EN : 0U);
 }
 
 // The address a command takes for block `lba`.
@@ -186,6 +208,24 @@ void end_data() noexcept {
 
 bool whole_blocks(std::size_t bytes) noexcept {
     return bytes > 0 && bytes % kSdBlock == 0;
+}
+
+// A write is going, or one that went wrong is being stopped: nothing else may use the card.
+bool busy() noexcept {
+    return g_card.step == Step::Data || g_card.step == Step::Status ||
+           g_card.step == Step::Stopping;
+}
+
+// A write went wrong: stopped, and from here poll() brings the card back (Step::Stopping).
+// CMD12's answer isn't waited on for more than a command is, and isn't believed either way:
+// the card's state, asked for next, is what says where it is.
+void stop_failed_write() noexcept {
+    (void)command(12, 0, Response::Short, false, true);
+    end_data();
+    g_card.write_failures = g_card.write_failures + 1;
+    g_card.step = Step::Stopping;
+    g_card.started_ms = millis();
+    g_card.asked_us = micros();
 }
 
 } // namespace
@@ -294,8 +334,7 @@ std::array<std::uint32_t, 4> SdCard::cid() const noexcept {
 }
 
 bool SdCard::read(std::uint32_t lba, std::span<std::uint8_t> out) noexcept {
-    if (!g_card.ready || g_card.step == Step::Data || g_card.step == Step::Status ||
-        !whole_blocks(out.size())) {
+    if (!g_card.ready || busy() || !whole_blocks(out.size())) {
         return false;
     }
     const bool multiple = out.size() > kSdBlock;
@@ -327,16 +366,14 @@ bool SdCard::read(std::uint32_t lba, std::span<std::uint8_t> out) noexcept {
 }
 
 bool SdCard::start_write(std::uint32_t lba, std::span<const std::uint8_t> data) noexcept {
-    if (!g_card.ready || g_card.step == Step::Data || g_card.step == Step::Status ||
-        g_card.step == Step::Failed || !whole_blocks(data.size())) {
+    if (!g_card.ready || busy() || g_card.step == Step::Gone || !whole_blocks(data.size())) {
         return false;
     }
     g_card.multiple = data.size() > kSdBlock;
     start_data(reinterpret_cast<std::uintptr_t>(data.data()), data.size(), true);
     if (!command_r1(g_card.multiple ? 25 : 24, address(lba), true)) {
-        end_data();
-        g_card.step = Step::Failed;
-        return false;
+        stop_failed_write();
+        return true; // poll() says how it ended
     }
     g_card.step = Step::Data;
     g_card.started_ms = millis();
@@ -349,24 +386,24 @@ SdCard::Write SdCard::poll() noexcept {
         return Write::Idle;
     case Step::Failed:
         return Write::Failed;
+    case Step::Gone:
+        return Write::Gone;
     case Step::Data: {
         const std::uint32_t sta = SDMMC1->STA;
         const bool late = millis() - g_card.started_ms > kWriteTimeoutMs;
         if ((sta & kDataErrors) != 0 || late) {
-            (void)command_r1(12, 0, false, true);
-            end_data();
-            g_card.step = Step::Failed;
-            return Write::Failed;
+            stop_failed_write();
+            return Write::Busy;
         }
         if ((sta & SDMMC_STA_DATAEND) == 0) {
             return Write::Busy;
         }
         const bool stopped = !g_card.multiple || command_r1(12, 0, false, true);
-        end_data();
         if (!stopped) {
-            g_card.step = Step::Failed;
-            return Write::Failed;
+            stop_failed_write();
+            return Write::Busy;
         }
+        end_data();
         g_card.step = Step::Status;
         g_card.asked_us = micros();
         return Write::Busy;
@@ -377,10 +414,11 @@ SdCard::Write SdCard::poll() noexcept {
         }
         g_card.asked_us = micros();
         // CMD13: the card's status, and in it its state: "transfer", and ready for data, once
-        // it has stored what it was sent.
+        // it has stored what it was sent. An error in the status is the write's: the card
+        // reports there what went wrong while it stored the data.
         if (!command_r1(13, g_card.rca)) {
-            g_card.step = Step::Failed;
-            return Write::Failed;
+            stop_failed_write();
+            return Write::Busy;
         }
         const std::uint32_t status = SDMMC1->RESP1;
         if (((status >> 9U) & 0xFU) == kStateTransfer && (status & kReadyForData) != 0) {
@@ -388,13 +426,40 @@ SdCard::Write SdCard::poll() noexcept {
             return Write::Idle;
         }
         if (millis() - g_card.started_ms > kWriteTimeoutMs) {
-            g_card.step = Step::Failed;
-            return Write::Failed;
+            stop_failed_write();
+        }
+        return Write::Busy;
+    }
+    case Step::Stopping: {
+        if (micros() - g_card.asked_us < kStatusEveryUs) {
+            return Write::Busy;
+        }
+        g_card.asked_us = micros();
+        // The card's state again. Its error bits are the failed write's, already known, and
+        // reading them clears them: so only whether it answered, and where it is.
+        if (command(13, g_card.rca, Response::Short)) {
+            const std::uint32_t status = SDMMC1->RESP1;
+            const std::uint32_t state = (status >> 9U) & 0xFU;
+            if (state == kStateTransfer && (status & kReadyForData) != 0) {
+                g_card.step = Step::Failed;
+                return Write::Failed;
+            }
+            if (state == kStateReceive) {
+                (void)command(12, 0, Response::Short, false, true); // it missed the first
+            }
+        }
+        if (millis() - g_card.started_ms > kRecoverMs) {
+            g_card.step = Step::Gone;
+            return Write::Gone;
         }
         return Write::Busy;
     }
     }
-    return Write::Failed;
+    return Write::Gone;
+}
+
+std::uint32_t SdCard::write_failures() const noexcept {
+    return g_card.write_failures;
 }
 
 } // namespace hal
