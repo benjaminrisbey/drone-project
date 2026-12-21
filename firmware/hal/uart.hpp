@@ -36,6 +36,10 @@ public:
     // Takes the next received byte, if there is one.
     bool read(std::uint8_t& byte) noexcept;
 
+    // The same, with when the byte arrived: hal::micros() as the interrupt handler took it from
+    // the port. So a pause on the wire is seen as it was, however late the caller collects.
+    bool read(std::uint8_t& byte, std::uint32_t& arrived_us) noexcept;
+
     // Bytes lost since start-up: those received with the queue full, plus one per hardware
     // overrun (an overrun loses at least one byte, and can lose more).
     [[nodiscard]] std::uint32_t rx_lost() const noexcept {
@@ -50,8 +54,13 @@ public:
     void on_interrupt() noexcept;
 
 private:
+    struct Received {
+        std::uint8_t byte{};
+        std::uint32_t arrived_us{};
+    };
+
     std::uintptr_t regs_{}; // the peripheral's base address
-    proto::RingBuffer<std::uint8_t, 512> rx_;
+    proto::RingBuffer<Received, 512> rx_;
     proto::RingBuffer<std::uint8_t, 512> tx_;
     volatile std::uint32_t rx_lost_{};
     std::uint32_t tx_dropped_{};

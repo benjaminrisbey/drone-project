@@ -161,7 +161,7 @@ TEST_CASE("A frame whose bytes pause for longer than kCrsfMaxPauseUs is dropped"
 }
 
 TEST_CASE("A frame whose bytes pause for kCrsfMaxPauseUs or less still arrives") {
-    // The loop collects the bytes, and a slow pass of it holds some back for a while.
+    // The receiver's own pauses inside a frame, if it has any, are far shorter than the limit.
     Wire wire;
     const auto good = frame(proto::kCrsfTypeRcChannels, pack_channels(kChannels));
     CHECK(wire.send(part(good, 0, 10)) == 0);

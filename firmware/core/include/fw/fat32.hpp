@@ -13,6 +13,12 @@
 // writes it in the background, a run of sectors at a time, and every second brings the FAT and
 // the folder up to what has been written, data first: so a power cut leaves a file a second or
 // so short, never one that claims more than is there.
+//
+// Reading waits for the card, a millisecond or two a sector. What is on the card decides how
+// many sectors that is, and a card may hold anything, so nothing here reads without a limit:
+// a folder is at most kMostFolderSectors long, a file's chain at most the volume's clusters.
+// And getting the next log ready, which the loop does by itself after every flight, is done a
+// sector at a time (LogPlanner, LogFileWriter::prepare_step), so the loop goes round in between.
 #pragma once
 
 #include <array>
@@ -25,7 +31,7 @@ namespace fw {
 
 inline constexpr std::size_t kSector = 512;
 
-// Reads and writes whole sectors, waiting: the card while disarmed, or a file in the tests.
+// Reads whole sectors, waiting: the card while disarmed, or a file in the tests.
 class SectorDevice {
 public:
     SectorDevice(const SectorDevice&) = delete;
@@ -34,7 +40,6 @@ public:
     SectorDevice& operator=(SectorDevice&&) = delete;
 
     virtual bool read(std::uint32_t lba, std::span<std::uint8_t> out) = 0;
-    virtual bool write(std::uint32_t lba, std::span<const std::uint8_t> data) = 0;
 
 protected:
     SectorDevice() = default;
@@ -82,8 +87,40 @@ struct Fat32 {
 
 // Finds the FAT32 volume: one filling the card, or the first partition of the card's partition
 // table. `buffer` is a sector of scratch. Nothing if there is none, or it isn't FAT32 with
-// 512-byte sectors.
-std::optional<Fat32> fat32_mount(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept;
+// 512-byte sectors. Three sectors read at most.
+[[nodiscard]] std::optional<Fat32> fat32_mount(SectorDevice& dev,
+                                               std::span<std::uint8_t> buffer) noexcept;
+
+// The longest a folder can be: FAT32 allows one 65 536 entries, 16 to a sector. A folder that
+// goes on past that isn't one (a chain of clusters that leads back into itself, say), and
+// reading it stops there.
+inline constexpr std::uint32_t kMostFolderSectors = 65'536 / 16;
+
+// The top folder, read a sector at a time: each next() reads one sector, of the folder or of the
+// FAT. For the functions and LogPlanner below.
+class FolderWalk {
+public:
+    enum class Step : std::uint8_t {
+        Entries, // `buffer` holds the folder's next sector, lba(): 16 entries of 32 bytes
+        Moved,   // on to the folder's next cluster: nothing to look at yet
+        End,     // the chain of clusters ended
+        Failed,  // a sector couldn't be read, the chain is broken, or the folder is too long
+    };
+
+    void start(const Fat32& fs) noexcept;
+    [[nodiscard]] Step next(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept;
+    // The sector the last Entries was.
+    [[nodiscard]] std::uint32_t lba() const noexcept {
+        return lba_;
+    }
+
+private:
+    Fat32 fs_{};
+    std::uint32_t cluster_{};
+    std::uint32_t sector_{};       // which of the cluster's sectors is next
+    std::uint32_t sectors_read_{}; // of the folder, so far
+    std::uint32_t lba_{};
+};
 
 // A log in the top folder, named as Betaflight names its: LOG00001.BFL and up.
 struct LogFile {
@@ -96,9 +133,16 @@ inline constexpr std::uint32_t kMostLogNumber = 99'999;
 
 // The logs in the top folder, in the folder's order: from the `skip`th, as many as fit in `out`.
 // Returns how many there are in all, or nothing if the folder couldn't be read.
-std::optional<std::size_t> fat32_logs(SectorDevice& dev, const Fat32& fs, std::span<LogFile> out,
-                                      std::span<std::uint8_t> buffer,
-                                      std::size_t skip = 0) noexcept;
+[[nodiscard]] std::optional<std::size_t> fat32_logs(SectorDevice& dev, const Fat32& fs,
+                                                    std::span<LogFile> out,
+                                                    std::span<std::uint8_t> buffer,
+                                                    std::size_t skip = 0) noexcept;
+
+// The log numbered `number`, the first in the folder if several are: found in one pass over the
+// folder. Nothing if there is none, or the folder couldn't be read.
+[[nodiscard]] std::optional<LogFile> fat32_find_log(SectorDevice& dev, const Fat32& fs,
+                                                    std::uint32_t number,
+                                                    std::span<std::uint8_t> buffer) noexcept;
 
 // Reads one file, keeping its place in the cluster chain, so that reading straight through
 // costs one FAT read for each cluster. Its buffers are a sector each.
@@ -109,10 +153,13 @@ public:
     // Copies the file's bytes from `offset` into `out`, as many as there are up to its size:
     // returns how many (0 from its end on), or nothing on an error. `sector` is where they are
     // read to, and the reader remembers which sector it holds, so asking for the next bytes in the
-    // same sector reads nothing.
-    std::optional<std::size_t> read(SectorDevice& dev, std::uint32_t offset,
-                                    std::span<std::uint8_t> out, std::span<std::uint8_t> sector,
-                                    std::span<std::uint8_t> fat_buffer) noexcept;
+    // same sector reads nothing. A file whose size, first cluster or chain can't be right for
+    // the volume is an error, not a longer read. After an error it keeps its place in the chain,
+    // so asking again goes on from there.
+    [[nodiscard]] std::optional<std::size_t> read(SectorDevice& dev, std::uint32_t offset,
+                                                  std::span<std::uint8_t> out,
+                                                  std::span<std::uint8_t> sector,
+                                                  std::span<std::uint8_t> fat_buffer) noexcept;
 
 private:
     Fat32 fs_{};
@@ -141,23 +188,82 @@ inline constexpr std::uint32_t kMostRunClusters = 8192;
 // A run is taken only if it is at least this long, or the longest there is.
 inline constexpr std::uint32_t kLeastRunClusters = 256;
 
-// Plans the next log, looking for free clusters from `from_cluster` on. Nothing if the folder is
-// full (Betaflight's logs, and ours, go only in the top folder), the numbers have run out, or no
-// cluster is free.
-std::optional<LogPlan> fat32_plan_log(SectorDevice& dev, const Fat32& fs,
-                                      std::uint32_t from_cluster,
-                                      std::span<std::uint8_t> buffer) noexcept;
+// Plans the next log a sector at a time: reads the top folder for a free entry and the highest
+// log number, then the FAT, from `from_cluster` on, for a run of free clusters. Each step() reads
+// one sector, and keeps nothing in `buffer` from one step to the next, so the buffer may be used
+// for other things in between. At most kMostFolderSectors of the folder (and a FAT sector for
+// each of its clusters) and 1024 of the FAT, whatever the card holds.
+class LogPlanner {
+public:
+    enum class State : std::uint8_t {
+        Idle,    // nothing asked for
+        Working, // step() it
+        Done,    // plan() is the next log's
+        Failed,  // no plan: the card couldn't be read, the folder is full (Betaflight's logs, and
+                 // ours, go only in the top folder) or broken, the numbers have run out, or no
+                 // cluster is free
+    };
+
+    void start(const Fat32& fs, std::uint32_t from_cluster) noexcept;
+    // Moves the planning on by one sector, if it is Working. Returns the new state.
+    State step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept;
+
+    [[nodiscard]] State state() const noexcept {
+        return state_;
+    }
+    // The plan, once Done.
+    [[nodiscard]] const LogPlan& plan() const noexcept {
+        return plan_;
+    }
+
+private:
+    void folder_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept;
+    void folder_done() noexcept;
+    void run_step(SectorDevice& dev, std::span<std::uint8_t> buffer) noexcept;
+    void run_done() noexcept;
+    // Takes the next cluster's FAT entry: true once a run long enough has ended, or one as long
+    // as wanted has been found.
+    bool take(std::uint32_t cluster, std::uint32_t entry) noexcept;
+
+    Fat32 fs_{};
+    State state_{State::Idle};
+    LogPlan plan_{};
+
+    // The folder: its free entry and highest log number.
+    bool in_folder_{};
+    FolderWalk walk_{};
+    std::uint32_t highest_{};
+    bool free_found_{};
+
+    // The FAT: from `first_` to the last cluster, then round from cluster 2 up to `first_`.
+    std::uint32_t first_{};
+    bool round_{};
+    std::uint32_t next_{}; // the next cluster to look at, and one past the last of this round
+    std::uint32_t end_{};
+    std::uint32_t fat_sectors_read_{};
+    std::uint32_t run_start_{}; // the run of free clusters being counted
+    std::uint32_t run_length_{};
+    std::uint32_t best_start_{}; // and the longest seen
+    std::uint32_t best_length_{};
+};
+
+// Plans the next log in one go, waiting for every sector: LogPlanner, stepped until it is done.
+// For the tests and the tools; the firmware's loop steps a LogPlanner itself.
+[[nodiscard]] std::optional<LogPlan> fat32_plan_log(SectorDevice& dev, const Fat32& fs,
+                                                    std::uint32_t from_cluster,
+                                                    std::span<std::uint8_t> buffer) noexcept;
 
 // Writes one log in the background (see the top of this file).
 class LogFileWriter {
 public:
     enum class State : std::uint8_t {
-        Off,     // no log: prepare() to get one ready
-        Ready,   // prepared: begin() starts it
-        Logging, // taking bytes
-        Ending,  // end() was called: writing what is left, then the FAT, the folder and FSInfo
-        Done,    // the log is whole on the card: prepare() the next
-        Failed,  // the card failed: nothing more is written
+        Off,       // no log: prepare() to get one ready
+        Preparing, // start_prepare() was called: prepare_step() it
+        Ready,     // prepared: begin() starts it
+        Logging,   // taking bytes
+        Ending,    // end() was called: writing what is left, then the FAT, the folder and FSInfo
+        Done,      // the log is whole on the card: close() it, and prepare() the next
+        Failed,    // the card failed: nothing more is written
     };
 
     // `ring` takes the log's bytes before they go to the card, and `meta` is a sector for the
@@ -165,9 +271,17 @@ public:
     // reaches. `ring` is a whole number of sectors.
     LogFileWriter(std::span<std::uint8_t> ring, std::span<std::uint8_t> meta) noexcept;
 
-    // Gets a log ready while disarmed, waiting for the card: reads the sectors it will change.
-    bool prepare(SectorDevice& dev, const Fat32& fs, const LogPlan& plan) noexcept;
+    // Gets a log ready, while disarmed: reads the sectors it will change, four at most, one each
+    // prepare_step(). The state is Preparing until the last, then Ready; or Off if the card
+    // couldn't be read or the plan has no clusters.
+    void start_prepare(const Fat32& fs, const LogPlan& plan) noexcept;
+    void prepare_step(SectorDevice& dev) noexcept;
+    // The same in one go, waiting for every sector: true if it is Ready. For the tests and the
+    // tools.
+    [[nodiscard]] bool prepare(SectorDevice& dev, const Fat32& fs, const LogPlan& plan) noexcept;
     void begin(std::uint32_t now_ms) noexcept;
+    // Finished with a log that is Done: Off again, for the next.
+    void close() noexcept;
 
     // How many more bytes append() takes now: what the ring has room for, and no more than the
     // run of clusters holds.
@@ -236,6 +350,7 @@ private:
     std::array<std::uint8_t, kSector> fat_last_original_{};  // and of its end
     std::array<std::uint8_t, kSector> fsinfo_original_{};
     bool has_fsinfo_{};
+    std::uint8_t prepare_stage_{}; // which of those prepare_step() reads next
 
     std::uint64_t head_{}; // bytes taken
     std::uint64_t tail_{}; // bytes written to the card, a whole number of sectors until the end

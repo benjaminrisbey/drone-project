@@ -10,6 +10,7 @@
 #include "hal/uart.hpp"
 
 #include "chip/stm32h7/clocks.hpp"
+#include "hal/time.hpp"
 
 #include <array>
 #include <stm32h7xx.h>
@@ -120,7 +121,18 @@ std::size_t Uart::write(std::span<const std::uint8_t> bytes) noexcept {
 }
 
 bool Uart::read(std::uint8_t& byte) noexcept {
-    return rx_.pop(byte);
+    std::uint32_t arrived_us = 0;
+    return read(byte, arrived_us);
+}
+
+bool Uart::read(std::uint8_t& byte, std::uint32_t& arrived_us) noexcept {
+    Received received;
+    if (!rx_.pop(received)) {
+        return false;
+    }
+    byte = received.byte;
+    arrived_us = received.arrived_us;
+    return true;
 }
 
 void Uart::on_interrupt() noexcept {
@@ -135,7 +147,8 @@ void Uart::on_interrupt() noexcept {
     }
     if ((isr & USART_ISR_RXNE_RXFNE) != 0) {
         const auto byte = static_cast<std::uint8_t>(u->RDR); // reading it clears the flag
-        if (!rx_.push(byte)) {
+        // Timed here, as it arrives, not when the loop collects it: see read().
+        if (!rx_.push({.byte = byte, .arrived_us = micros()})) {
             rx_lost_ = rx_lost_ + 1;
         }
     }

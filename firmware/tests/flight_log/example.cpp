@@ -31,7 +31,7 @@ public:
         return std::fseek(f_, static_cast<long>(lba) * 512L, SEEK_SET) == 0 &&
                std::fread(out.data(), 1, out.size(), f_) == out.size();
     }
-    bool write(std::uint32_t lba, std::span<const std::uint8_t> data) override {
+    bool write(std::uint32_t lba, std::span<const std::uint8_t> data) {
         return std::fseek(f_, static_cast<long>(lba) * 512L, SEEK_SET) == 0 &&
                std::fwrite(data.data(), 1, data.size(), f_) == data.size();
     }

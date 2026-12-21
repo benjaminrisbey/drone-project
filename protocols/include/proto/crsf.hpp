@@ -26,10 +26,12 @@ inline constexpr std::size_t kCrsfChannelCount = 16;
 // the parser would finish that frame with the next frame's first byte as its CRC. That passes one
 // time in 256, and then every channel after the lost byte is read 8 bits out. Between frames
 // there are at least 1.38 ms at ExpressLRS's 500 Hz (a channels frame takes 0.62 ms of the 2), so
-// a lost byte is caught at that rate and below, as Betaflight's check catches it. At 1000 Hz the
-// pause between frames is shorter than this, and the check can't tell frames apart. The firmware
-// times each byte when the loop collects it, not when it arrives, so the limit leaves room for
-// the loop's slowest pass as well.
+// a lost byte is caught at that rate and below. (Betaflight's check for the same thing: a frame
+// must be whole within 1.75 ms of its first byte.) At 1000 Hz the pause between frames is shorter
+// than this, and the check can't tell frames apart. The times must be the bytes' arrival times,
+// as the firmware's serial port takes them in its interrupt (hal::Uart::read): timed when a loop
+// collects them, a slow pass would look like a pause, and a queue of bytes collected in one go
+// would hide one.
 inline constexpr std::uint32_t kCrsfMaxPauseUs = 500;
 
 struct CrsfFrame {
@@ -41,9 +43,10 @@ struct CrsfFrame {
 // between frames.
 class CrsfParser {
 public:
-    // Takes the next byte, which came at `now_us` (microseconds, from a count that may wrap at
-    // 2^32). Returns true when it completes a frame with a good CRC, which `frame()` then holds
-    // until the next call. A frame whose bytes pause for more than kCrsfMaxPauseUs is dropped.
+    // Takes the next byte, which arrived at `now_us` (microseconds, from a count that may wrap at
+    // 2^32): when it came off the wire, not when it was collected. Returns true when it completes
+    // a frame with a good CRC, which `frame()` then holds until the next call. A frame whose
+    // bytes pause for more than kCrsfMaxPauseUs is dropped.
     bool push(std::uint8_t byte, std::uint32_t now_us) noexcept;
 
     [[nodiscard]] const CrsfFrame& frame() const noexcept {

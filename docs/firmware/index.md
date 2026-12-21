@@ -48,7 +48,10 @@ its next sample.
 
 Each step feeds the chip's **watchdog**. If no step runs for 250 ms, the watchdog restarts the
 chip, which comes back disarmed with the motors stopped. A save feeds it while it waits for the
-flash. A watchdog restart leaves no record for the settings page yet.
+flash. Nothing that waits for the microSD card does: the loop reads the card for 75 ms a pass at
+most, and refuses a read asked for after that, so a card that is slow, or holds something that
+isn't a file system, can't stop the steps. A watchdog restart leaves no record for the settings
+page yet.
 
 Interrupt handlers only move bytes and set flags. Each serial port's handler puts received bytes
 in a queue and sends queued bytes, so the loop never waits for a serial port. Everything else
@@ -67,7 +70,8 @@ happens in the loop, so nothing in the flight controller has to be safe against 
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
    a firmware with a different list of settings, the defaults are used.
 6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
-   volume found, and the first log readied, a fifth of a second in all. Then **the IMU:** its
+   volume found, and the first log readied, a fifth of a second in all (half a second at most:
+   the loop finishes what is left). Then **the IMU:** its
    identity is checked and it is set up for 1000 samples a second.
 
 ## Where things are
@@ -149,8 +153,12 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
 - **The card is FAT32,** as cards up to 32 GB come. A bigger one comes as exFAT, which this can't
   use: format it FAT32 first.
 - **While disarmed, the next log is readied:** its name, an entry in the folder, a run of free
-  clusters in a row for its data, and copies of the sectors it will change. This waits for the
-  card, a few milliseconds, at start-up and after each log.
+  clusters in a row for its data, and copies of the sectors it will change. That is a hundred
+  or so sectors to read, each a wait of a millisecond or two for the card, so the loop reads
+  one each time round and carries on between them: the receiver, the settings page and the ARM
+  switch are answered as usual. A sample that comes during a read still waits for it, and
+  counts as missed. A card whose folder or FAT doesn't make sense is given up on, not read for
+  ever: no folder is longer than 4096 sectors.
 - **While armed, nothing waits.** Each step's frame goes into 128 KiB of memory, three seconds of
   log, and the loop sends it on to the card 32 KiB at a time, the card's own controller and DMA
   moving the bytes. A card can stop to tidy itself for a quarter of a second now and then; the

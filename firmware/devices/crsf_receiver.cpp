@@ -1,14 +1,15 @@
 #include "devices/crsf_receiver.hpp"
 
-#include "hal/time.hpp"
-
 namespace devices {
 
 void CrsfReceiver::poll(std::uint32_t now_ms) noexcept {
     std::uint8_t byte = 0;
-    while (uart_.read(byte)) {
-        // Timed as it is collected: the parser drops a frame whose bytes pause (proto/crsf.hpp).
-        if (!parser_.push(byte, hal::micros())) {
+    std::uint32_t arrived_us = 0;
+    while (uart_.read(byte, arrived_us)) {
+        // Timed as it arrived, by the serial port's interrupt: the parser drops a frame whose
+        // bytes pause on the wire (proto/crsf.hpp), and a late pass of the loop mustn't look
+        // like a pause, nor a queue of bytes collected at once hide one.
+        if (!parser_.push(byte, arrived_us)) {
             continue;
         }
         const proto::CrsfFrame& frame = parser_.frame();

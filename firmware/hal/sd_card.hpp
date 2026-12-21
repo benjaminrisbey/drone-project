@@ -47,6 +47,8 @@ public:
     // Reads whole blocks from block `lba` into `out`, waiting. False on any error, or while a
     // write is still going.
     bool read(std::uint32_t lba, std::span<std::uint8_t> out) noexcept;
+    // The longest read() waits before it gives the card up, for a caller to plan with.
+    static constexpr std::uint32_t kMostReadMs = 125;
 
     // Starts writing `data`, whole blocks, at block `lba`; `data` must stay as it is until the
     // write is done. False, starting nothing, while another write is going, or once one failed.
