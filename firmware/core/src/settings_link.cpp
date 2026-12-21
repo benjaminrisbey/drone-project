@@ -128,11 +128,13 @@ bool SettingsLink::fault(proto::ByteWriter& reply) const noexcept {
     return true;
 }
 
-// The parts that didn't start, a bit each, and what became of the saved settings.
+// The parts that didn't start, a bit each, what became of the saved settings, and why the chip
+// restarted.
 bool SettingsLink::start_up(proto::ByteWriter& reply) const noexcept {
     const StartUp report = host_.start_up();
     reply.u16(report.failed());
     reply.u8(static_cast<std::uint8_t>(report.saved_settings));
+    reply.u8(static_cast<std::uint8_t>(report.restarted_by));
     return true;
 }
 

@@ -26,6 +26,9 @@
 //     ignored (read_flash_word), and a sector with such a word counts as holding nothing. The
 //     next save erases it, which mends it (4.3.10).
 //
+// Why the chip restarted is in RCC's reset status register, which the start-up reads and clears
+// once (take_reset_cause).
+//
 // Its watchdog is IWDG1 (RM0433, chapter 45), counting down on the 32 kHz LSI oscillator, which
 // starting it switches on. A system reset stops it, so the restart into the chip's loader
 // (board.cpp) leaves the loader without one; and ST's loaders feed it anyway (AN2606).
@@ -497,6 +500,21 @@ void watchdog_feed() noexcept {
 
 void system_reset() noexcept {
     NVIC_SystemReset();
+}
+
+// RCC's reset status register (RM0433, 8.7.37) keeps a flag for each cause until RMVF clears
+// them all, or the power goes. The watchdogs are the independent one, which this firmware
+// starts, and the window one, which it doesn't: either means the program stopped being fed.
+fw::ResetCause take_reset_cause() noexcept {
+    const std::uint32_t flags = RCC->RSR;
+    RCC->RSR |= RCC_RSR_RMVF;
+    return fw::reset_cause({
+        .power_on = (flags & RCC_RSR_PORRSTF) != 0,
+        .brown_out = (flags & RCC_RSR_BORRSTF) != 0,
+        .pin = (flags & RCC_RSR_PINRSTF) != 0,
+        .software = (flags & RCC_RSR_SFTRSTF) != 0,
+        .watchdog = (flags & (RCC_RSR_IWDG1RSTF | RCC_RSR_WWDG1RSTF)) != 0,
+    });
 }
 
 } // namespace hal

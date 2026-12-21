@@ -82,9 +82,11 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   wrong, where in the program, and the command that names the line in the code
   ([Faults](../firmware/3-settings-link.md#faults)).
 - **If part of the flight controller didn't start, the page says so** as it connects: which
-  parts, and whether it will arm. It also says if the saved settings couldn't be used, because
-  they were damaged or were saved by a firmware with a different list of settings, so the
-  defaults are in use ([What didn't start](../firmware/3-settings-link.md#what-didnt-start)).
+  parts, and whether it will arm. It also says if the saved settings couldn't all be used,
+  because they were damaged or were saved by a firmware with a different list of settings, and
+  whether the defaults are in use for all of them or only some. And it says if the watchdog
+  restarted the firmware, or the supply fell too low
+  ([What didn't start](../firmware/3-settings-link.md#what-didnt-start)).
 
 ## The motor test
 

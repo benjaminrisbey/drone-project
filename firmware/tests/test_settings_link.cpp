@@ -405,6 +405,7 @@ TEST_CASE("FAULT's reply carries the fault handler's registers, as the examples"
 TEST_CASE("STARTUP's reply says every part started and the settings loaded, as the example") {
     Fixture f;
     f.host.started.saved_settings = fw::SettingsLoad::Loaded;
+    f.host.started.restarted_by = fw::ResetCause::PowerOn;
     CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply"));
 }
 
@@ -413,13 +414,22 @@ TEST_CASE("STARTUP's reply carries the parts that failed and the settings' fate,
     f.host.started.note(fw::StartUpPart::Motors, false);
     f.host.started.note(fw::StartUpPart::Battery, false);
     f.host.started.saved_settings = fw::SettingsLoad::OtherList;
+    f.host.started.restarted_by = fw::ResetCause::Watchdog;
     CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply failures"));
+}
+
+TEST_CASE("STARTUP's reply says the settings were partly loaded, as the example") {
+    Fixture f;
+    f.host.started.saved_settings = fw::SettingsLoad::Partly;
+    f.host.started.restarted_by = fw::ResetCause::Software;
+    CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply partly"));
 }
 
 TEST_CASE("STARTUP is answered while armed too: it changes nothing") {
     Fixture f;
     f.host.disarmed = false;
     f.host.started.saved_settings = fw::SettingsLoad::Loaded;
+    f.host.started.restarted_by = fw::ResetCause::PowerOn;
     CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply"));
 }
 

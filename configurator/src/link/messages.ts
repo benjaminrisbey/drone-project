@@ -125,14 +125,29 @@ const SAVED_SETTINGS = [
   'nothing saved',
   'for another settings list',
   'damaged',
+  'partly loaded',
+] as const
+
+const RESTARTED_BY = [
+  'unknown',
+  'power on',
+  'reset pin',
+  'the firmware',
+  'watchdog',
+  'brown-out',
 ] as const
 
 /** How the firmware's start went: what STARTUP's reply carries. */
 export interface StartUp {
   /** The parts that didn't start, in START_UP_PARTS' order. */
   failed: (typeof START_UP_PARTS)[number][]
-  /** What became of the settings kept in flash. Anything but "loaded" left it on the defaults. */
+  /**
+   * What became of the settings kept in flash. "partly loaded" left some settings on their
+   * defaults, and anything else but "loaded" left them all there.
+   */
   savedSettings: (typeof SAVED_SETTINGS)[number]
+  /** Why the chip restarted into this run. */
+  restartedBy: (typeof RESTARTED_BY)[number]
 }
 
 /**
@@ -315,6 +330,7 @@ export function encodeStartUp(startUp: StartUp): Uint8Array {
   return new ByteWriter()
     .u16(bits)
     .u8(SAVED_SETTINGS.indexOf(startUp.savedSettings))
+    .u8(RESTARTED_BY.indexOf(startUp.restartedBy))
     .done()
 }
 
@@ -322,13 +338,18 @@ export function parseStartUp(data: Uint8Array): StartUp {
   const reader = new ByteReader(data)
   const bits = reader.u16()
   const savedSettings = SAVED_SETTINGS[reader.u8()]
-  if (bits >> START_UP_PARTS.length !== 0 || savedSettings === undefined) {
+  const restartedBy = RESTARTED_BY[reader.u8()]
+  if (
+    bits >> START_UP_PARTS.length !== 0 ||
+    savedSettings === undefined ||
+    restartedBy === undefined
+  ) {
     throw new RangeError(
       'the start-up report has a value this page does not know',
     )
   }
   const failed = START_UP_PARTS.filter((_, bit) => (bits & (1 << bit)) !== 0)
-  return { failed, savedSettings }
+  return { failed, savedSettings, restartedBy }
 }
 
 /** MOTORS' request and its reply alike: motors 1 to 4, in percent. */

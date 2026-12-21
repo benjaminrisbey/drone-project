@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeStartUp } from '../../src/page/start-up.ts'
 import {
+  PARTLY_LOADED_FIELDS,
   START_UP_FAILURES_FIELDS,
   STARTED_WELL_FIELDS,
 } from '../helpers/start-up.ts'
@@ -12,7 +13,10 @@ describe('a start-up report, in words', () => {
 
   it('has nothing to say about a board nothing was ever saved on', () => {
     expect(
-      describeStartUp({ failed: [], savedSettings: 'nothing saved' }),
+      describeStartUp({
+        ...STARTED_WELL_FIELDS,
+        savedSettings: 'nothing saved',
+      }),
     ).toBeNull()
   })
 
@@ -28,8 +32,8 @@ describe('a start-up report, in words', () => {
       "It won't arm without its motor outputs.",
     )
     const battery = describeStartUp({
+      ...STARTED_WELL_FIELDS,
       failed: ['battery measurement'],
-      savedSettings: 'loaded',
     })
     expect(battery).toContain("didn't start: the battery measurement.")
     expect(battery).not.toContain("won't arm")
@@ -37,7 +41,7 @@ describe('a start-up report, in words', () => {
 
   it('says the saved settings were for another list, and what to do', () => {
     const text = describeStartUp({
-      failed: [],
+      ...STARTED_WELL_FIELDS,
       savedSettings: 'for another settings list',
     })
     expect(text).toBe(
@@ -47,13 +51,51 @@ describe('a start-up report, in words', () => {
   })
 
   it('says the saved settings could not be read', () => {
-    const text = describeStartUp({ failed: [], savedSettings: 'damaged' })
+    const text = describeStartUp({
+      ...STARTED_WELL_FIELDS,
+      savedSettings: 'damaged',
+    })
     expect(text).toContain("The saved settings couldn't be read")
     expect(text).toContain('started on the defaults')
   })
 
-  it('says both, when both happened', () => {
+  it('says some saved settings were kept and the rest are at their defaults', () => {
+    const text = describeStartUp(PARTLY_LOADED_FIELDS)
+    expect(text).toContain('The ones it had values for were kept')
+    expect(text).toContain('the rest are at their defaults')
+  })
+
+  it('says a watchdog restarted it, first of all', () => {
+    const text = describeStartUp({
+      ...STARTED_WELL_FIELDS,
+      restartedBy: 'watchdog',
+    })
+    expect(text).toContain('its watchdog restarted it')
+    expect(describeStartUp(START_UP_FAILURES_FIELDS)).toMatch(
+      /^Before this start .* watchdog restarted it\./,
+    )
+  })
+
+  it('says the supply fell too low', () => {
+    const text = describeStartUp({
+      ...STARTED_WELL_FIELDS,
+      restartedBy: 'brown-out',
+    })
+    expect(text).toContain('its supply fell too low')
+  })
+
+  it.each(['unknown', 'power on', 'reset pin', 'the firmware'] as const)(
+    'has nothing to say about a restart by: %s',
+    (restartedBy) => {
+      expect(
+        describeStartUp({ ...STARTED_WELL_FIELDS, restartedBy }),
+      ).toBeNull()
+    },
+  )
+
+  it('says all of it, when all of it happened', () => {
     const text = describeStartUp(START_UP_FAILURES_FIELDS)
+    expect(text).toContain('watchdog')
     expect(text).toContain("didn't start")
     expect(text).toContain('a different list of settings')
   })

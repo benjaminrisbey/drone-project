@@ -70,7 +70,7 @@ mistake our firmware for theirs.
 | `0x5000` | HELLO | nothing | `u8` version of this list (3), `u16` how many settings, the firmware's version as text, the board's name as text |
 | `0x5001` | LIVE | nothing | One sample of [live data](#live-data) |
 | `0x5002` | FAULT | nothing | `u8` 1 if the run before this start ended in a [fault](#faults), else 0; then seven `u32`: PC, LR, xPSR, CFSR, HFSR, MMFAR, BFAR, as the fault handler read them (all 0 after no fault) |
-| `0x5003` | STARTUP | nothing | `u16` the parts of the board that didn't start, a bit each; `u8` what became of the saved settings. See [what didn't start](#what-didnt-start). From version 3 of the list |
+| `0x5003` | STARTUP | nothing | `u16` the parts of the board that didn't start, a bit each; `u8` what became of the saved settings; `u8` why the chip restarted. See [what didn't start](#what-didnt-start). From version 3 of the list |
 | `0x5010` | SETTING | `u16` which setting, from 0 | `u16` which setting, `f32` value, `f32` lowest, `f32` highest, `f32` default, its name as text, its unit as text |
 | `0x5011` | SET | `u16` which setting, `f32` value | `u16` which setting, `f32` the value kept: one outside the limits is moved to the nearest limit |
 | `0x5012` | SAVE | nothing | nothing, once the settings are stored |
@@ -128,7 +128,8 @@ restart and closes the link, because the settings may be the saved ones again.
 ## What didn't start
 
 At start-up the firmware starts each part of the board in turn, and keeps whether each one
-worked (`fw/start_up.hpp`). STARTUP's reply is that record. It is about this run's start, so it
+worked (`fw/start_up.hpp`), what became of the saved settings, and why the chip restarted.
+STARTUP's reply is that record. It is about this run's start, so it
 can't change while connected, and it is answered armed or not.
 
 The first field has a bit for each part, 1 if it didn't start:
@@ -153,11 +154,36 @@ The second field says what became of the settings kept in flash:
 |---|---|
 | 0 | Loaded |
 | 1 | Nothing has been saved yet: the flash is erased. The defaults are in use |
-| 2 | A good record, saved by a firmware with a different list of settings. The defaults are in use |
+| 2 | A good record, saved by a firmware with a different list of settings, and none of it is for a setting this firmware has. The defaults are in use |
 | 3 | Damaged, or the flash couldn't be read. The defaults are in use |
+| 4 | Partly loaded: a good record from a firmware with a different list. The settings it has values for are loaded, and the rest of this firmware's are at their defaults |
 
-The page shows a notice for any part that didn't start, and for 2 and 3. It stops with an
-error on a bit or a value it doesn't know.
+Saved values go by each setting's name, so a firmware that adds a setting still loads the rest
+([Worth knowing](index.md#worth-knowing)).
+
+The third field says why the chip restarted into this run, as the chip itself noted it:
+
+| Value | Meaning |
+|---|---|
+| 0 | The chip named no cause. So it is after the chip's own loader started the firmware, as every flash over USB does: the loader clears the chip's note |
+| 1 | Power came on |
+| 2 | Its reset pin was pulled: a button, or a debugger |
+| 3 | The firmware asked: after a [crash](#faults), or on its way to [the loader](#the-loader) |
+| 4 | **The watchdog:** no control step ran for 250 ms, and the watchdog restarted the chip. A loop that has stopped going round leaves no other trace |
+| 5 | A brown-out: the supply fell too low to run on, without going off |
+
+When the chip notes more than one, the one that says the most is sent: the watchdog before the
+firmware's asking, before power coming on, before a brown-out, before the pin.
+
+Checked on the Lucid on 19 December 2026. A build made to stop its loop once, five seconds
+after starting, was restarted by the watchdog a quarter of a second later and came back with 4
+here and no fault for FAULT to tell of. A record written with two settings missing loaded as 4
+in the second field, with those two at their defaults and the other 33 as saved. The record
+from before records went by name loaded whole.
+
+The page shows a notice for any part that didn't start, for saved settings that are 2, 3 or 4,
+and for a restart by the watchdog or a brown-out. It stops with an error on a bit or a value it
+doesn't know.
 
 ## Faults
 
