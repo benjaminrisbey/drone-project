@@ -19,11 +19,12 @@
 
 namespace flight_test {
 
-// The simulation's own controller with its motor commands arriving `late_steps` steps late.
+// The simulation's own controller with its motor commands arriving `late_ms` milliseconds late.
 class LateLink final : public sim::FcLink {
 public:
-    LateLink(fc::FlightController& controller, int late_steps)
-        : controller_(controller), waiting_(static_cast<std::size_t>(late_steps)) {}
+    LateLink(fc::FlightController& controller, int late_ms)
+        : controller_(controller), waiting_(static_cast<std::size_t>(
+                                       std::lround(static_cast<float>(late_ms) * 0.001F / kDt))) {}
 
     fc::MotorOutputs update(const fc::ImuSample& imu, const fc::RcInput& rc, float dt) override {
         waiting_.push_back(controller_.update(imu, rc, dt));
@@ -59,7 +60,7 @@ inline sim::QuadParams quick_quad() {
 
 // A simulation of a quad with `params`, flown through a LateLink.
 struct LateFlight {
-    LateFlight(const sim::QuadParams& params, int late_steps) : link(s.controller, late_steps) {
+    LateFlight(const sim::QuadParams& params, int late_ms) : link(s.controller, late_ms) {
         s.quad = sim::Quad(params);
     }
     LateFlight(const LateFlight&) = delete; // the link holds a reference into s

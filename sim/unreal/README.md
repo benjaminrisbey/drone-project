@@ -4,7 +4,7 @@ The simulator with Unreal Engine drawing the world: the quad flying round a real
 the project off at the end of a demonstration. Testing and data stay in the raylib window
 (`sim/raylib/`), which is light enough for any machine. The physics and the flight controller are
 our own C++ from `sim/core/` and `flight_core/`, the files the raylib window is built from,
-stepped 1000 times a second at any frame rate; Unreal shows the result and reads the radio.
+stepped 8000 times a second at any frame rate; Unreal shows the result and reads the radio.
 
 **Status:** the quad flies in the Arena, the game's one level: Epic's Paragon sample scene on water
 that runs out to the horizon. The quad turns its props at the rotor speeds, two cameras follow it,
@@ -123,7 +123,7 @@ mode. The line at the bottom lists the two keys:
 | **R** | Start again: the quad back on its start, disarmed |
 
 Pausing and the counters are for testing, so they stay in the raylib window. Whatever the frame
-rate, the simulation runs 1000 steps a second.
+rate, the simulation runs 8000 steps a second.
 
 The FPV camera looks 25 degrees up from the quad's level; change that in Project Settings, Game,
 Drone Simulator, even while flying (it's saved in `Config/DefaultGame.ini`). Nothing blurs as the
@@ -200,7 +200,7 @@ grep "Test Completed" sim/unreal/Saved/Logs/DroneSim.log
 
 | Test | What it checks |
 |---|---|
-| `DroneSim.FirstFlight.StepsPerSecond` | 1000 steps a second with the frame rate held at 30, 60 and 144, and with no limit |
+| `DroneSim.FirstFlight.StepsPerSecond` | 8000 steps a second with the frame rate held at 30, 60 and 144, and with no limit |
 | `DroneSim.FirstFlight.QuadShowsTheSnapshot` | In flight, the quad stands and faces as the simulation has it, in Unreal's frames; each prop sits at its motor, stands still while the simulation is paused and turns again when it runs on; each camera looks from where it should |
 | `DroneSim.FirstFlight.LeavingTheMap` | Flown east past the map's edge, the quad goes back on the pad, disarmed, and stays disarmed until ARM goes off and on |
 | `DroneSim.FirstFlight.Keys` | C and R do their jobs, pressed through the player's input |

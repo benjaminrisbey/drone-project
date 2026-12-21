@@ -72,7 +72,7 @@ TEST_CASE("angle mode: at fixed throttle a long full-stick dash leans only a lit
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.roll = 1.0F;
     float worst = 0.0F;
-    for (int i = 0; i < 6000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(6.0F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         worst = std::max(worst, roll_deg(s));
     }
@@ -114,7 +114,7 @@ TEST_CASE("angle mode: it hovers hands-off for 30 s on the estimate", "[angle mo
     const fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 20.0F);
     const fc::Vec3 start = s.quad.state().position_m;
     float worst_tilt = 0.0F;
-    for (int i = 0; i < 30000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(30.0F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         worst_tilt = std::max(worst_tilt, tilt_deg(s));
     }
@@ -142,13 +142,13 @@ TEST_CASE("angle mode: it tilts and levels off calmly when the commands reach th
 
     // Level again, a second of it: the roll and pitch rates stay small.
     double squares = 0.0;
-    constexpr int kSteps = 1000;
-    for (int i = 0; i < kSteps; ++i) {
+    const int steps = flight_test::steps_in(1.0F);
+    for (int i = 0; i < steps; ++i) {
         flight.step(rc);
         const fc::Vec3 rate_dps = flight.s.quad.state().rate_rps * fc::kDegPerRad;
         squares += static_cast<double>((rate_dps.x * rate_dps.x) + (rate_dps.y * rate_dps.y));
     }
-    const double rate_rms = std::sqrt(squares / kSteps);
+    const double rate_rms = std::sqrt(squares / steps);
     INFO("roll and pitch rate together: " << rate_rms << " dps rms");
     CHECK(rate_rms < 3.0);
 }
@@ -182,7 +182,7 @@ TEST_CASE("angle mode: the angle loop works from the attitude estimate", "[angle
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.roll = 0.3F;
-    for (int i = 0; i < 200; ++i) {
+    for (int i = 0; i < flight_test::steps_in(0.2F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         const fc::Vec3 expected = fc::angle_rate_setpoint_dps(
             s.controller.state().command, fc::to_euler(s.controller.state().attitude),

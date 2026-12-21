@@ -1,7 +1,7 @@
 # How the flight controller works
 
-`flight_core` is the flight controller's brain. Every step (a thousand times a second in the
-simulators, eight thousand in the firmware on our board) it takes one reading from the IMU (the gyro and the accelerometer) and the pilot's sticks, and gives back four motor
+`flight_core` is the flight controller's brain. Every step (eight thousand times a second, in the
+simulators and in the firmware on our board) it takes one reading from the IMU (the gyro and the accelerometer) and the pilot's sticks, and gives back four motor
 commands. It has no hardware code in it, so the same files run in the unit tests, in both
 simulators and in the firmware: what we tune in the simulator is what flies.
 

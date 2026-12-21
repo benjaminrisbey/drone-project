@@ -264,8 +264,9 @@ TEST_CASE("bounce: resting against a wall in angle mode, the quad doesn't jitter
     double farthest_m = 0.0;
     float fastest_mps = 0.0F;
     int hard_hits = 0;
-    for (int i = 0; i < 1000; ++i) {
-        hard_hits += sim::step(s, rc, kDt) ? 1 : 0;
+    const int steps = flight_test::steps_in(1.0F);
+    for (int i = 0; i < steps; ++i) {
+        hard_hits += sim::step(s, rc, flight_test::kDt) ? 1 : 0;
         farthest_m =
             std::max(farthest_m, std::fabs(static_cast<double>(q.position_m.x) - (1.5 - kR)));
         fastest_mps = std::max(fastest_mps, std::fabs(q.velocity_mps.x));
@@ -401,8 +402,9 @@ TEST_CASE("bounce: a disarmed quad dropped from 10 m bounces, then lies still, i
     int touchdowns = 0;
     bool was_up = true;
     std::vector<sim::HardHit> hits;
-    for (int i = 0; i < 4000; ++i) {
-        const std::optional<sim::HardHit> hit = sim::step(s, flight_test::idle(), kDt);
+    const int steps = flight_test::steps_in(4.0F);
+    for (int i = 0; i < steps; ++i) {
+        const std::optional<sim::HardHit> hit = sim::step(s, flight_test::idle(), flight_test::kDt);
         touchdowns += (was_up && q.position_m.z == 0.0F) ? 1 : 0;
         was_up = q.position_m.z < 0.0F;
         if (hit) {

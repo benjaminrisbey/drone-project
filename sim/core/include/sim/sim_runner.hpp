@@ -1,9 +1,9 @@
 #pragma once
 
 // Runs the simulation for a window: the raylib window or Unreal. Each frame the window hands over
-// how long the frame took, the sticks and the keys pressed. The runner runs the 1 ms steps that
-// time paid for and hands back a SimSnapshot to draw. Windows only read snapshots, never the
-// SimState, so the steps could later run on a thread of their own without the windows changing.
+// how long the frame took, the sticks and the keys pressed. The runner runs the steps that time
+// paid for (kStepDt each) and hands back a SimSnapshot to draw. Windows only read snapshots, never
+// the SimState, so the steps could later run on a thread of their own without the windows changing.
 
 #include "sim/fc_link.hpp"
 #include "sim/quad.hpp"

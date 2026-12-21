@@ -1,9 +1,9 @@
 #pragma once
 
 // The step loop: every frame, before physics, read the radio, hand the sticks and the keys'
-// commands to the simulation, which runs the 1 ms steps the frame paid for, and keep the snapshot
-// it hands back. Everything else in the game reads that snapshot (the quad, the cameras, the
-// screen); nothing reaches into the simulation itself.
+// commands to the simulation, which runs the steps (125 us each) the frame paid for, and keep the
+// snapshot it hands back. Everything else in the game reads that snapshot (the quad, the cameras,
+// the screen); nothing reaches into the simulation itself.
 //
 // A world subsystem's own Tick comes after physics, with the other tickable objects, so this one
 // ticks through a tick function of its own in TG_PrePhysics instead.

@@ -25,7 +25,7 @@ flowchart TD
     motors -->|4 thrusts| body["Body, on the ground or a floor"]
     body --> foliage["Foliage"]
     foliage --> map["Collisions with the map"]
-    map --> next["The quad, 1 ms later"]
+    map --> next["The quad, 125 µs later"]
 ```
 
 | Stage | What it does | Header |
@@ -42,8 +42,8 @@ in `sim_runner.hpp`: see [each frame](3-using-it.md#each-frame).
 
 ## The fixed step
 
-Every step is exactly 1 ms, the flight controller's own loop time: 1,000 steps a second whatever
-the frame rate, so 16 or 17 a frame at 60 frames a second. See
+Every step is exactly 125 µs, the loop time of the firmware on our board: 8,000 steps a second
+whatever the frame rate, so 133 or 134 a frame at 60 frames a second. See
 [the fixed step](3-using-it.md#the-fixed-step).
 
 ## The two windows

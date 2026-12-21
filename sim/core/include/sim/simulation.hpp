@@ -1,8 +1,8 @@
 #pragma once
 
-// One 1 ms step of the whole simulation: the IMU reads the quad, the flight controller turns that
-// reading and the sticks into motor commands, and the quad moves. The windows and the tests all
-// run this, so what the tests prove is what you fly.
+// One step (kStepDt, 125 us) of the whole simulation: the IMU reads the quad, the flight controller
+// turns that reading and the sticks into motor commands, and the quad moves. The windows and the
+// tests all run this, so what the tests prove is what you fly.
 
 #include "sim/fc_link.hpp"
 #include "sim/foliage.hpp"
@@ -20,12 +20,22 @@
 
 namespace sim {
 
+// The flight controller's settings for the simulation's step: the defaults, at kStepDt.
+[[nodiscard]] inline fc::Config controller_config() noexcept {
+    fc::Config cfg;
+    cfg.loop_dt = kStepDt;
+    cfg.calibration.samples = static_cast<std::uint32_t>(kStepHz);
+    return cfg;
+}
+
 // Everything the simulation steps forward. `state = SimState{}` starts again: the quad on the
 // ground, its motors stopped, the controller just powered up.
 struct SimState {
     Quad quad;
     ImuModel imu;
-    fc::FlightController controller{fc::Config{.loop_dt = kStepDt}};
+    // Set up as the firmware sets its own up: told the step, and how many gyro readings make
+    // the second its calibration averages.
+    fc::FlightController controller{controller_config()};
     fc::ImuSample imu_sample{}; // the last sample the controller was given
     std::uint64_t time_us{};    // simulated time
     // The map's surfaces, owned by whoever loaded the map. None: only the flat ground.

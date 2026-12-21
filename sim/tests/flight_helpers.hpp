@@ -16,7 +16,7 @@
 
 namespace flight_test {
 
-inline constexpr float kDt = 0.001F; // the simulation's fixed step
+inline constexpr float kDt = sim::kStepDt; // the simulation's fixed step: 125 us, 8 kHz
 
 // The stick, -1 .. +1, that asks for `rate_dps` through these rates (fc::actual_rate_dps): the
 // curve run backwards, by halving, since it only ever rises.
@@ -44,11 +44,17 @@ inline fc::RcInput idle(fc::Mode mode = fc::Mode::Acro) {
     return rc;
 }
 
+// The whole steps in `seconds` of simulated time. The tests say how long, never how many steps:
+// a step is whatever the simulation's is.
+inline int steps_in(float seconds) {
+    return static_cast<int>(std::lround(seconds / kDt));
+}
+
 // Steps the simulation for `seconds` with the same sticks. Returns the hits the steps reported
 // that would have crashed a real quad (what sim::step returns), in order.
 inline std::vector<sim::HardHit> run(sim::SimState& s, const fc::RcInput& rc, float seconds) {
     std::vector<sim::HardHit> hits;
-    const int steps = static_cast<int>(std::lround(seconds / kDt));
+    const int steps = steps_in(seconds);
     for (int i = 0; i < steps; ++i) {
         if (const std::optional<sim::HardHit> hit = sim::step(s, rc, kDt)) {
             hits.push_back(*hit);

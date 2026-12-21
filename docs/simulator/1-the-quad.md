@@ -57,7 +57,7 @@ yaw torque = −spin × rotor inertia × change in rotor speed, per second
 - **The props' drag,** against sideways motion, grows with speed and the square root of thrust,
   and slows a slow quad: at 2 m/s forwards and hover thrust, it's 25 times the frame's.
 
-Each 1 ms step updates velocity and turn rate, then position and attitude from the new values
+Each step (125 µs) updates velocity and turn rate, then position and attitude from the new values
 (semi-implicit Euler, steadier than plain Euler).
 
 ## The flat ground
@@ -76,7 +76,11 @@ accelerometer reads):
 - **A gyro bias** of up to ±1.5° a second on each axis, which the controller's start-up
   [calibration](../flight-controller/index.md#one-step) takes off, then slowly wandering.
 - **Noise** that grows with the props' mean speed: a standard deviation of 0.05° a second and
-  0.005 g with them stopped, plus up to 5° a second and 0.1 g at full speed.
+  0.005 g with them stopped, plus up to 5° a second and 0.1 g at full speed. It is drawn afresh
+  1,000 times a second and held for the eight steps between: drawn at every step it would be
+  spread over eight times the band, and the controller's filters would take most of it out, as
+  if a gyro got quieter for being read more often. The tests check that it is as big after the
+  rate loop's filter as it was when the simulation stepped at 1 kHz.
 - **Rounding and clipping** like our board's IMU: 16-bit, ±2,000° a second and ±16 g.
 - **A noise switch:** off, the readings are true, neither rounded nor clipped. Tests use it
   ([settings](3-using-it.md#the-map-and-the-settings)); neither window does.
@@ -88,10 +92,11 @@ accelerometer reads):
 - **Wind and ground effect:** the air is still, even near the ground.
 - **Battery sag:** full thrust never fades.
 - **Drag on turning:** in the air, only the controller slows a spin.
-- **Delays:** a command starts moving its rotor in the same 1 ms step. On a real quad the gyro's
+- **Delays:** a command starts moving its rotor in the same step, 125 µs after the reading. On a real quad the gyro's
   own filter and the ESC add a few milliseconds, and gains with no room for that oscillate.
   The tests add the delay themselves where it matters
   ([the rate loop's gains](../flight-controller/3-settings.md#the-rate-loop)).
 - **The rotors' gyroscopic pull:** two turn each way, so it nearly cancels.
-- **Vibration tones:** the noise has no peak at the props' speed.
+- **Vibration tones:** the noise has no peak at the props' speed, and nothing above 500 Hz,
+  where a real quad's motors make most of theirs.
 - **An accelerometer bias.**

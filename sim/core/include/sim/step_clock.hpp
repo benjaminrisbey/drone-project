@@ -6,7 +6,11 @@
 
 namespace sim {
 
-inline constexpr float kStepDt = 0.001F;      // seconds: physics and control run at 1 kHz
+// Physics and control run 8000 times a second: the rate the firmware flies our board at, a step
+// for each sample its gyro chip gives (firmware/app/main.cpp), so the controller here is given
+// the step it is given there.
+inline constexpr int kStepHz = 8000;
+inline constexpr float kStepDt = 1.0F / static_cast<float>(kStepHz); // seconds: 125 us
 inline constexpr float kMaxFrameTime = 0.25F; // seconds: the most one frame may add
 
 class StepClock {

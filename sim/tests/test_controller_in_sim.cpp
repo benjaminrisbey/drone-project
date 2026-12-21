@@ -9,6 +9,7 @@
 
 #include "flight_helpers.hpp"
 #include <sim/simulation.hpp>
+#include <sim/step_clock.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -94,13 +95,15 @@ TEST_CASE("controller in the sim: the simulation's motor commands are exactly up
 }
 
 // ---------------------------------------------------------------------------
-// The same controller at 8 kHz, the rate our board's firmware flies it at
+// The same controller at 8 kHz, the rate our board's firmware flies it at and the simulation
+// steps at, and at 1 kHz, the step fc::Config has unless told another
 // ---------------------------------------------------------------------------
 
 namespace {
 
-// The simulation with its controller set up as the firmware sets it up (app/main.cpp): told the
-// step it will be given, and how many gyro readings make the second its calibration averages.
+// The simulation with its controller set up for a step of `dt`, as the firmware sets it up
+// (app/main.cpp) and sim::controller_config() does for the simulation's own step: told the step
+// it will be given, and how many gyro readings make the second its calibration averages.
 sim::SimState set_up_for(float dt) {
     sim::SimState s;
     fc::Config cfg;
@@ -161,7 +164,7 @@ FlownAt fly_at(float dt) {
 
 TEST_CASE("controller in the sim: at 8 kHz the gyro's calibration still takes a second",
           "[controller in sim]") {
-    const FlownAt fast = fly_at(0.000125F);
+    const FlownAt fast = fly_at(sim::kStepDt);
     CHECK_FALSE(fast.calibrated_early);
     CHECK(fast.calibrated);
 }
@@ -171,7 +174,7 @@ TEST_CASE("controller in the sim: flown at 8 kHz it hovers and rolls as it does 
     // Nothing in the controller counts steps for time: every filter and timer is given the
     // step. So the same settings fly the same at either rate.
     const FlownAt slow = fly_at(0.001F);
-    const FlownAt fast = fly_at(0.000125F);
+    const FlownAt fast = fly_at(sim::kStepDt);
     INFO("1 kHz: tilt " << slow.hover_tilt_deg << " deg, roll " << slow.roll_rate_dps << " dps");
     INFO("8 kHz: tilt " << fast.hover_tilt_deg << " deg, roll " << fast.roll_rate_dps << " dps");
     CHECK(slow.hard_hits == 0);

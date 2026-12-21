@@ -29,7 +29,7 @@ TEST_CASE("failsafe: with ARM on from power-up the motors never start", "[failsa
     sim::SimState s;
     fc::RcInput rc = flight_test::idle();
     rc.arm_switch = true;
-    for (int i = 0; i < 5000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(5.0F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         REQUIRE(motors_off(s));
     }
@@ -43,7 +43,7 @@ TEST_CASE("failsafe: arming with the throttle up doesn't start the motors", "[fa
     flight_test::run(s, rc, 1.5F);
     rc.arm_switch = true;
     rc.throttle = 0.5F;
-    for (int i = 0; i < 2000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(2.0F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         REQUIRE(motors_off(s));
     }
@@ -56,7 +56,7 @@ TEST_CASE("failsafe: without the radio link the motors never start", "[failsafe]
     rc.link_ok = false;
     flight_test::run(s, rc, 1.5F);
     rc.arm_switch = true;
-    for (int i = 0; i < 2000; ++i) {
+    for (int i = 0; i < flight_test::steps_in(2.0F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         REQUIRE(motors_off(s));
     }
@@ -89,10 +89,11 @@ TEST_CASE("failsafe: losing the link levels the quad with the throttle down, the
     CHECK_FALSE(s.quad.state().on_ground);
 
     int stopped_after_ms = -1;
-    for (int i = 0; i < 450; ++i) {
+    for (int i = 0; i < flight_test::steps_in(0.45F); ++i) {
         sim::step(s, rc, flight_test::kDt);
         if (motors_off(s)) {
-            stopped_after_ms = 800 + i + 1;
+            stopped_after_ms = 800 + static_cast<int>(std::lround(static_cast<float>(i + 1) *
+                                                                  flight_test::kDt * 1000.0F));
             break;
         }
     }
@@ -131,7 +132,7 @@ TEST_CASE("failsafe: after it stops the motors, ARM must be cycled to fly again"
 }
 
 TEST_CASE("failsafe: ARM off stops the motor commands on the very next step", "[failsafe]") {
-    // The target is 10 ms: this is one 1 ms step.
+    // The target is 10 ms: this is one step, 125 us.
     const fc::Mode mode = GENERATE(fc::Mode::Acro, fc::Mode::Angle);
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, mode, 50.0F);
