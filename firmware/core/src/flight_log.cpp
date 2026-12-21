@@ -80,10 +80,19 @@ proto::BlackboxSlow flight_log_slow(const FlightLogStep& step) noexcept {
             .rx_flight_channels_valid = step.link_ok};
 }
 
-void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
-                       std::string_view firmware_version, std::string_view board,
-                       std::uint16_t battery_mv) noexcept {
-    h.start();
+namespace {
+
+// The battery as the log begins, in hundredths of a volt. The one line of the header that
+// isn't known ahead.
+void battery_line(proto::BlackboxHeader& h, std::uint16_t battery_mv) noexcept {
+    h.line("vbatref", (static_cast<std::int32_t>(battery_mv) + 5) / 10);
+}
+
+// Every other line.
+void header_but_battery(proto::BlackboxHeader& h, const fc::Config& cfg,
+                        std::string_view firmware_version, std::string_view board,
+                        std::uint32_t steps_a_frame) noexcept {
+    h.start(steps_a_frame);
     h.line("Firmware type", "Cleanflight");
     // "drone-project <version> (as Betaflight 4.5.0) <board>"
     std::array<char, 96> revision{};
@@ -109,7 +118,6 @@ void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
     // lowest and highest, and Betaflight's warning between them.
     h.line("vbatcellvoltage", {static_cast<std::int32_t>(BatteryGauge::kCellEmptyMv / 10U), 350,
                                static_cast<std::int32_t>(BatteryGauge::kCellFullMv / 10U)});
-    h.line("vbatref", (static_cast<std::int32_t>(battery_mv) + 5) / 10);
     h.line("looptime", whole(cfg.loop_dt * 1e6F));
     h.line("gyro_sync_denom", 1);
     h.line("pid_process_denom", 1);
@@ -138,6 +146,22 @@ void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
     h.line("debug_mode", 0);
 }
 
+} // namespace
+
+void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
+                       std::string_view firmware_version, std::string_view board,
+                       std::uint16_t battery_mv, std::uint32_t steps_a_frame) noexcept {
+    header_but_battery(h, cfg, firmware_version, board, steps_a_frame);
+    battery_line(h, battery_mv);
+}
+
+void FlightLog::prepare(const fc::Config& cfg, std::uint32_t config_version) noexcept {
+    proto::BlackboxHeader h{header_};
+    header_but_battery(h, cfg, firmware_version_, board_, steps_a_frame_);
+    header_size_ = h.size();
+    header_version_ = config_version;
+}
+
 bool FlightLog::put(std::span<const std::uint8_t> bytes) noexcept {
     if (bytes.empty() || writer_.room() < bytes.size()) {
         return false;
@@ -158,23 +182,30 @@ void FlightLog::step(const FlightLogStep& step, const fc::Config& cfg,
         iteration_ = 0;
         dropped_ = 0;
         encoder_.reset();
-        std::array<std::uint8_t, 3072> text{};
-        proto::BlackboxHeader h{text};
-        flight_log_header(h, cfg, firmware_version_, board_, step.battery_mv);
-        (void)put(std::span{text}.first(h.size()));
+        if (!prepared_for(step.config_version)) {
+            prepare(cfg, step.config_version);
+        }
+        (void)put(std::span{header_}.first(header_size_));
+        std::array<std::uint8_t, 32> battery{};
+        proto::BlackboxHeader h{battery};
+        battery_line(h, step.battery_mv);
+        (void)put(std::span{battery}.first(h.size()));
         last_slow_ = flight_log_slow(step);
         (void)put(std::span{frame_}.first(proto::BlackboxEncoder::slow(last_slow_, frame_)));
     }
 
     if (logging_ && flying) {
-        // A frame only if it surely fits: one encoded and then left out would leave the reader's
-        // history behind the encoder's. If not, the next one that fits starts afresh.
-        if (writer_.room() >= proto::kBlackboxMaxFrame) {
-            const std::size_t n = encoder_.main(flight_log_frame(iteration_, step), frame_);
-            (void)put(std::span{frame_}.first(n));
-        } else {
-            ++dropped_;
-            encoder_.reset();
+        // A frame every steps_a_frame_ steps, and only if it surely fits: one encoded and then
+        // left out would leave the reader's history behind the encoder's. If not, the next one
+        // that fits starts afresh.
+        if (iteration_ % steps_a_frame_ == 0) {
+            if (writer_.room() >= proto::kBlackboxMaxFrame) {
+                const std::size_t n = encoder_.main(flight_log_frame(iteration_, step), frame_);
+                (void)put(std::span{frame_}.first(n));
+            } else {
+                ++dropped_;
+                encoder_.reset();
+            }
         }
         ++iteration_;
         const proto::BlackboxSlow slow = flight_log_slow(step);

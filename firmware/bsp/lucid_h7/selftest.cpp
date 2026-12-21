@@ -534,7 +534,9 @@ void on_edge() {
     g_edges = g_edges + 1;
 }
 
-// The first IMU's data-ready pin as an interrupt: it should pulse 1000 times a second.
+// The first IMU's data-ready pin as an interrupt: it should pulse once a sample, as often as
+// the driver says it set the chip up for (kSampleHz), which is the rate the control loop runs
+// at.
 bool check_imu_interrupt() {
     if (!g_imu_found) {
         put("not tried: the IMU didn't answer");
@@ -547,9 +549,15 @@ bool check_imu_interrupt() {
     g_edges = 0;
     hal::delay_ms(200);
     const std::uint32_t edges = g_edges;
+    // The chip's clock is its own: within 2 % of ours.
+    const std::uint32_t expected = board::ImuDriver::kSampleHz / 5U;
     put_u32(edges);
-    put(" data-ready pulses in 200 ms (200 at 1 kHz)");
-    return edges >= 196 && edges <= 204;
+    put(" data-ready pulses in 200 ms (");
+    put_u32(expected);
+    put(" at ");
+    put_u32(board::ImuDriver::kSampleHz);
+    put(" a second)");
+    return edges >= expected - (expected / 50U) && edges <= expected + (expected / 50U);
 }
 
 // The receiver's serial port at its real speed, hearing what it sends itself: through the
@@ -1035,8 +1043,14 @@ bool check_dshot600() {
     return check_dshot_timing(hal::MotorProtocol::Dshot600, 600, 5000, 0);
 }
 
+// As the firmware's loop sends them: a frame a control step. At 8 kHz a step is 125 us, and a
+// DShot600 frame is on the wire for 27 of it. The pause is the step less what this check takes
+// over each frame, sending it and waiting to measure it: 46 us.
 bool check_dshot600_paced() {
-    return check_dshot_timing(hal::MotorProtocol::Dshot600, 600, 500, 900);
+    constexpr std::uint32_t kStepUs = 1'000'000U / board::ImuDriver::kSampleHz;
+    constexpr std::uint32_t kFrameUs = 46;
+    static_assert(kStepUs > kFrameUs, "a DShot600 frame must fit in a control step");
+    return check_dshot_timing(hal::MotorProtocol::Dshot600, 600, 4000, kStepUs - kFrameUs);
 }
 
 bool check_dshot300() {

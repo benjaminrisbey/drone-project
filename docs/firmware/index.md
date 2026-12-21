@@ -1,6 +1,7 @@
 # How the firmware works
 
-The firmware is the program on the microcontroller. A thousand times a second it reads the IMU,
+The firmware is the program on the microcontroller. Eight thousand times a second (once for
+each sample the IMU gives) it reads the IMU,
 runs the [flight controller](../flight-controller/index.md) and sends its four motor commands to
 the ESC. In between it listens to the radio receiver and answers
 [the settings page](3-settings-link.md).
@@ -144,7 +145,8 @@ From arming to disarming, every control step goes into a file on the microSD car
 Betaflight's log format ([Blackbox](../protocols/4-blackbox.md)), so Blackbox Explorer opens it:
 the sticks and the rates they asked for, the gyro before and after its filter, the
 accelerometer as it was read (before the estimate's filter, so the log shows how hard the motors
-shake it), the PID terms, the motors and the battery, a thousand times a second. A file a
+shake it), the PID terms, the motors and the battery, a thousand times a second: every eighth
+control step. A file a
 flight, named as Betaflight names its, `LOG00001.BFL` and up, in the card's top folder; at the
 end, why it disarmed.
 

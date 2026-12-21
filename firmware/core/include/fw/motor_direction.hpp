@@ -3,7 +3,9 @@
 //
 // Which way a motor turns is a setting the ESC keeps. DShot has commands for it, and an ESC acts
 // on one only while its motor is stopped and only once the same command has come several times
-// in a row. So a change is a run of frames, one a control step:
+// in a row. So a change is a run of frames, a millisecond apart (one each time next() is called:
+// app/main.cpp calls it once a millisecond, however often its control step runs, and sends
+// nothing between):
 //
 //   1. "stop" to every motor, for long enough that a motor the motor test was turning a moment
 //      ago has come to rest: the ESC goes by whether the motor is turning, not by what it is sent
@@ -24,8 +26,8 @@ namespace fw {
 
 class MotorDirection {
 public:
-    // Steps of "stop" before the commands, and after them. A step is a millisecond. Two seconds
-    // is a guess at the longest a motor with no propeller coasts from the motor test's 15 %.
+    // Frames of "stop" before the commands, and after them, a millisecond each. Two seconds is
+    // a guess at the longest a motor with no propeller coasts from the motor test's 15 %.
     static constexpr std::uint32_t kSettleSteps = 2000;
     static constexpr std::uint32_t kRestSteps = 100;
     // Frames in a row for each command. AM32, the firmware on our ESC, acts on the sixth; the
@@ -52,9 +54,9 @@ public:
         return busy_;
     }
 
-    // Call once a control step. While a change is being sent: what this step's frame carries,
-    // the other three motors getting "stop". Otherwise nothing, and the motors are the flight
-    // controller's again. Arming ends a change at once.
+    // Call once a millisecond. While a change is being sent: what this millisecond's frame
+    // carries, the other three motors getting "stop". Otherwise nothing, and the motors are the
+    // flight controller's again. Arming ends a change at once.
     [[nodiscard]] std::optional<Output> next(bool disarmed) noexcept;
 
 private:

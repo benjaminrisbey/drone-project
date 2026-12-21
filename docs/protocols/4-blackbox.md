@@ -13,8 +13,8 @@ A log is text header lines, then binary frames.
 ```text
 H Product:Blackbox flight data recorder by Nicholas Sherlock
 H Data version:2
-H I interval:32
-H P interval:1/1
+H I interval:256
+H P interval:1/8
 H Field I name:loopIteration,time,axisP[0],axisP[1],axisP[2],axisI[0],...
 ...
 H Firmware revision:drone-project 0.1.0 (as Betaflight 4.5.0) TBS-LUCID-H7
@@ -47,9 +47,12 @@ byte.
 
 Betaflight has cleverer encodings, which pack small changes several to a byte. We use only these
 two, and in a P frame write each field as its change from the frame before, except two: the loop
-count, which the reader adds one to itself, so it isn't written at all; and the time, written
+count, which the reader adds to itself, so it isn't written at all (it adds the control steps
+between two frames, which the header's `P interval:1/8` says is eight: our board runs 8000
+steps a second and logs every eighth; `I interval:256` is the same 32 frames between I frames,
+counted in steps); and the time, written
 against a straight line through the last two frames' times, which a steady loop hits exactly. A
-frame comes to about 38 bytes, as Betaflight's do, 37 kB a second at 1 kHz.
+frame comes to about 38 bytes, as Betaflight's do, 37 kB a second at a thousand frames a second.
 
 The reader keeps two frames of history: after an I frame both are that frame, after a P frame
 the last two. The encoder keeps the same, and every 32-bit field wraps as the reader's does, the

@@ -23,7 +23,9 @@
 namespace fc {
 
 struct CalibrationConfig {
-    std::uint32_t samples{1000};      // 1 s at 1 kHz, as two halves (an odd count is rounded up)
+    // 1 s at 1 kHz, as two halves (an odd count is rounded up). It counts readings: at another
+    // rate, set it to that rate's second.
+    std::uint32_t samples{1000};
     float motion_threshold_dps{8.0F}; // a reading this far from the average means it was knocked
     float steady_dps{0.1F};           // the two halves' averages must agree this closely
 };

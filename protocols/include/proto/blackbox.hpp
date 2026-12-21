@@ -12,7 +12,8 @@
 // small negative number stays short. The header names every field's predictor (what it is
 // written relative to) and encoding, so a reader needs nothing more; this uses only the simplest
 // of Betaflight's: in an I frame the value itself, in a P frame the change from the last frame
-// (the time from a straight line through the last two, the loop count not written at all).
+// (the time from a straight line through the last two, the loop count not written at all: the
+// reader adds the steps between two frames, which the header's "P interval" gives it).
 #pragma once
 
 #include <array>
@@ -26,8 +27,10 @@ namespace proto {
 
 // One main frame: the fields Betaflight logs by default, in its names' order and its units.
 struct BlackboxMain {
-    std::uint32_t iteration{}; // loopIteration: control steps since the log began
-    std::uint32_t time_us{};   // time: microseconds
+    // loopIteration: control steps since the log began. With a frame every N steps (the header's
+    // "P interval:1/N"), a multiple of N.
+    std::uint32_t iteration{};
+    std::uint32_t time_us{}; // time: microseconds
     // axisP, axisI, axisD, axisF: the rate loop's terms, roll, pitch, yaw. 1000 is the mixer's
     // whole range (Betaflight's PID_MIXER_SCALING), so ours times 1000.
     std::array<std::int32_t, 3> p{};
@@ -76,10 +79,11 @@ class BlackboxHeader {
 public:
     explicit BlackboxHeader(std::span<std::uint8_t> out) noexcept : out_{out} {}
 
-    // The two lines every log starts with, which tell a reader where one begins, then the field
-    // definitions of every frame this writes. The rest is the caller's: the firmware, the board,
-    // the settings.
-    void start() noexcept;
+    // The two lines every log starts with, which tell a reader where one begins, then how often
+    // a frame is written (one main frame every `steps_a_frame` control steps: a reader works a
+    // P frame's loop count out from that), then the field definitions of every frame this
+    // writes. The rest is the caller's: the firmware, the board, the settings.
+    void start(std::uint32_t steps_a_frame = 1) noexcept;
 
     void line(std::string_view name, std::string_view value) noexcept;
     void line(std::string_view name, std::int32_t value) noexcept;

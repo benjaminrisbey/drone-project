@@ -34,7 +34,9 @@ namespace fc {
 
 // Every gain and limit, in one place.
 struct Config {
-    float loop_dt{0.001F};       // the step the gyro filter is set up for: 1 kHz
+    // The step the gyro filter is set up for. 1 kHz here and in the simulator; the firmware sets
+    // its IMU's rate, 8 kHz on our board, and calibration.samples to go with it.
+    float loop_dt{0.001F};
     float gyro_cutoff_hz{60.0F}; // the gyro's low-pass filter; 0 means none
     RateConfig rates{};          // acro rates, the rate PIDs and their D-term filters
     AngleConfig angle{};         // angle mode's tilt limit and gain
@@ -94,6 +96,9 @@ public:
 
     // The settings in use.
     [[nodiscard]] const Config& config() const noexcept;
+    // How many times set_config() has been called: for whoever keeps something made from the
+    // settings (a log's header) to see that it is out of date.
+    [[nodiscard]] std::uint32_t config_version() const noexcept;
 
     // Takes the rate loop's and the angle loop's settings, the gyro cut-off and the motor idle
     // from `cfg`, in flight, for tuning: the controllers keep their state. The rest of `cfg` is
@@ -109,6 +114,7 @@ private:
     void stop_motors() noexcept;
 
     Config cfg_;
+    std::uint32_t config_version_{};
     State state_{};
     GyroCalibrator calibrator_;
     AttitudeEstimator estimator_;

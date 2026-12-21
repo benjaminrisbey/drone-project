@@ -115,10 +115,10 @@ the tilt `max_tilt_deg` times its rate over the rate at full stick. Half stick t
 
 | Setting | Default | What it does |
 |---|---|---|
-| `loop_dt` | 0.001 s | The step the gyro filter is set up for: 1 kHz |
+| `loop_dt` | 0.001 s | The step the gyro filter is set up for: 1 kHz. The firmware sets its IMU's rate instead, 0.000125 s on our board |
 | `gyro_cutoff_hz` | 60 Hz | Low-pass filter on the gyro, for the rate loop. 0 turns it off |
 | `sensor_hold_s` | 0.02 s | How long a bad IMU reading is flown through on the last good one before the motors stop ([A bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading)) |
-| `calibration.samples` | 1000 | Gyro readings averaged at start-up, as two halves: 1 s at 1 kHz. It counts readings, so at another rate change it with `loop_dt`. While disarmed, every later still second is averaged the same way and replaces the bias |
+| `calibration.samples` | 1000 | Gyro readings averaged at start-up, as two halves: 1 s at 1 kHz. It counts readings, so at another rate change it with `loop_dt`: the firmware sets 8000. While disarmed, every later still second is averaged the same way and replaces the bias |
 | `calibration.motion_threshold_dps` | 8 °/s | A reading this far from the average means the quad was knocked: calibration starts again |
 | `calibration.steady_dps` | 0.1 °/s | The two halves' averages must agree this closely. Further apart, the quad was still being moved, too gently to be a knock: the earlier half is dropped and the later one waits for the next |
 | `attitude.kp` | 0.2 | How hard the accelerometer pulls the estimate towards "down" in flight: a 5 s time constant |

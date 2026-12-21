@@ -7,7 +7,7 @@ For whoever calls the flight controller: both simulators and the firmware.
 
 fc::FlightController controller; // with the default settings, fc::Config
 
-// Every step, 1,000 times a second:
+// Every step: here 1,000 times a second, as fc::Config's loop_dt has it unless told otherwise.
 const fc::MotorOutputs motors = controller.update(imu, rc, 0.001F);
 ```
 
@@ -48,7 +48,9 @@ can run inside the firmware's control loop.
 ## The caller's jobs
 
 1. **Call `update()` every step,** with the real time since the last one. The gyro filter is set
-   up for the step in `Config::loop_dt`, 1 ms.
+   up for the step in `Config::loop_dt`, 1 ms unless you give another. At another rate give
+   `calibration.samples` too, a second's worth of readings: the firmware flies at 8 kHz with
+   `loop_dt` 125 µs and 8000 samples.
 2. **Keep the quad still at power-up.** The gyro calibrates once it has been still for a
    second, and nothing arms until it has. Disarmed, it calibrates again each second it sits
    still, so give it a second of stillness before arming too.

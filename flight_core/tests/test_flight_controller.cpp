@@ -677,6 +677,19 @@ TEST_CASE("flight controller: set_config changes the gains in flight, still arme
     CHECK_THAT(ctrl.state().pid[0].p, WithinAbs(0.002 * 90.0, 1e-5));
 }
 
+TEST_CASE("flight controller: config_version counts the changes of settings", "[fc]") {
+    fc::FlightController ctrl;
+    CHECK(ctrl.config_version() == 0);
+    fc::Config cfg = ctrl.config();
+    cfg.gyro_cutoff_hz = 90.0F;
+    ctrl.set_config(cfg);
+    CHECK(ctrl.config_version() == 1);
+    // Counted whether or not anything is different: whoever keeps something made from the
+    // settings makes it again, which is never wrong.
+    ctrl.set_config(cfg);
+    CHECK(ctrl.config_version() == 2);
+}
+
 TEST_CASE("flight controller: set_config's gyro cut-off applies from the next step",
           "[flight_controller]") {
     fc::FlightController ctrl;

@@ -29,6 +29,8 @@ public:
     // See the top of the file. To be changed by whoever first runs it on a Lucid that has the
     // chip, once the self-test's IMU lines pass there.
     static constexpr bool kHasRunOnAChip = false;
+    // Samples a second, as init() sets the chip up.
+    static constexpr std::uint32_t kSampleHz = 1000;
     // The ranges init() sets (GYRO_CONFIG and ACCEL_CONFIG, bits 4:3).
     static constexpr ImuRange kGyroRange{.select = 0b11, .counts_per_unit = 16.4F}; // +-2000 deg/s
     static constexpr ImuRange kAccelRange{.select = 0b11, .counts_per_unit = 2048.0F}; // +-16 g

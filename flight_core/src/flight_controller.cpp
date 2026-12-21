@@ -199,7 +199,12 @@ const Config& FlightController::config() const noexcept {
     return cfg_;
 }
 
+std::uint32_t FlightController::config_version() const noexcept {
+    return config_version_;
+}
+
 void FlightController::set_config(const Config& cfg) noexcept {
+    ++config_version_;
     cfg_.gyro_cutoff_hz = cfg.gyro_cutoff_hz;
     cfg_.rates = cfg.rates;
     cfg_.angle = cfg.angle;

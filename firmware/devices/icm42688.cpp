@@ -24,13 +24,10 @@ constexpr std::uint8_t kPwrMgmt0 = 0x4E;
 constexpr std::uint8_t kAfsrMask = 0xC0;
 constexpr std::uint8_t kAfsrOff = 0x40;
 
-// The anti-alias filters, in banks 1 and 2, before the chip brings its samples down to 1 kHz.
-// From reset they are set higher, so more of the motors' noise above 500 Hz gets through and
-// folds back into the band the controller works in. Betaflight sets both to 258 Hz on this chip
-// (accgyro_spi_icm426xx.c), with the datasheet's numbers for that (its table in 5.3): DELT 6,
-// DELTSQR 36, BITSHIFT 10. The chip's output filter (GYRO_ACCEL_CONFIG0) stays as it is, a
-// 250 Hz first order at 1 kHz: Betaflight turns it down only because it reads the chip at 8 kHz
-// and filters the samples itself.
+// The anti-alias filters, in banks 1 and 2, before the chip brings its samples down to the rate
+// it gives them out at. From reset they are set higher, so more of the motors' noise gets
+// through. Betaflight sets both to 258 Hz on this chip (accgyro_spi_icm426xx.c), with the
+// datasheet's numbers for that (its table in 5.3): DELT 6, DELTSQR 36, BITSHIFT 10.
 constexpr std::uint8_t kGyroConfigStatic3 = 0x0C;  // bank 1: GYRO_AAF_DELT
 constexpr std::uint8_t kGyroConfigStatic4 = 0x0D;  // bank 1: GYRO_AAF_DELTSQR, low 8 bits
 constexpr std::uint8_t kGyroConfigStatic5 = 0x0E;  // bank 1: GYRO_AAF_BITSHIFT, DELTSQR's top 4
@@ -60,10 +57,22 @@ constexpr std::array<BankedRegister, 6> kAntiAlias{{
 }};
 constexpr std::uint8_t kGyroConfig0 = 0x4F;
 constexpr std::uint8_t kAccelConfig0 = 0x50;
-// Both of those: the range in bits 7:5, and the output rate in bits 3:0 (0110 is 1 kHz).
+// Both of those: the range in bits 7:5, and the output rate in bits 3:0. 0011 is 8 kHz, what
+// Betaflight reads this chip at (its odrLUT); from reset it is 0110, 1 kHz.
 constexpr unsigned kRangeShift = 5;
-constexpr std::uint8_t kRate1kHz = 0x06;
+constexpr std::uint8_t kRate8kHz = 0x03;
+static_assert(Icm42688::kSampleHz == 8000, "kRate8kHz is the register's value for 8 kHz");
+// The chip's last filter before its output, the gyro's in bits 3:0 and the accelerometer's in
+// bits 7:4. 15 is "low latency": the samples as the anti-alias filter left them, with the least
+// delay, which is what Betaflight asks for. From reset it is 1, a filter at a quarter of the
+// output rate.
+constexpr std::uint8_t kGyroAccelConfig0 = 0x52;
+constexpr std::uint8_t kOutputFiltersLowLatency = 0xFF;
+// INT_CONFIG1. Bit 4 (INT_ASYNC_RESET) must be cleared for INT1 to work as the datasheet
+// describes. At 4 kHz and above the datasheet also wants bit 6 set, the pulse 8 us long, not
+// 100, and bit 5, the pin not held off for 100 us after each: a sample is only 125 us.
 constexpr std::uint8_t kIntConfig1 = 0x64;
+constexpr std::uint8_t kIntPulse8UsNoHoldOff = 0x60;
 constexpr std::uint8_t kIntSource0 = 0x65;
 constexpr std::uint8_t kWhoAmIReg = 0x75;
 constexpr std::uint8_t kBankSel = 0x76;
@@ -109,24 +118,33 @@ bool Icm42688::init() {
 
     // INT1: push-pull, active high, a short pulse per sample (not latched until read).
     (void)spi_.write_reg(kIntConfig, 0b011);
-    // INT_ASYNC_RESET (bit 4) must be cleared for INT1 to work as the datasheet describes.
-    (void)spi_.write_reg(kIntConfig1, 0x00);
+    (void)spi_.write_reg(kIntConfig1, kIntPulse8UsNoHoldOff);
     // "Data ready" drives INT1.
     (void)spi_.write_reg(kIntSource0, 0x08);
-    // The ranges the header says the counts are in, and 1000 samples a second.
-    (void)spi_.write_reg(kGyroConfig0,
-                         static_cast<std::uint8_t>((kGyroRange.select << kRangeShift) | kRate1kHz));
-    (void)spi_.write_reg(
-        kAccelConfig0, static_cast<std::uint8_t>((kAccelRange.select << kRangeShift) | kRate1kHz));
+    // The ranges the header says the counts are in, and kSampleHz samples a second, with the
+    // least delay.
+    const auto gyro_config0 =
+        static_cast<std::uint8_t>((kGyroRange.select << kRangeShift) | kRate8kHz);
+    const auto accel_config0 =
+        static_cast<std::uint8_t>((kAccelRange.select << kRangeShift) | kRate8kHz);
+    (void)spi_.write_reg(kGyroConfig0, gyro_config0);
+    (void)spi_.write_reg(kAccelConfig0, accel_config0);
+    (void)spi_.write_reg(kGyroAccelConfig0, kOutputFiltersLowLatency);
     // Gyro and accelerometer on, low-noise mode. Then 200 us without register writes, and the gyro
     // takes 30 ms to give good data.
     (void)spi_.write_reg(kPwrMgmt0, 0x0F);
     hal::delay_ms(50);
 
     // Read settings back: a wiring fault often passes WHO_AM_I and fails here. Each was written
-    // with a value unlike its reset value, so it shows the write arrived (GYRO_CONFIG0 wouldn't:
-    // it holds 0x06 from reset). AFSR is checked too: left on, the gyro stalls in flight.
+    // with a value unlike its reset value, so it shows the write arrived. The rate is among
+    // them: the control loop takes a sample to be 1 / kSampleHz long, and a chip left at its
+    // 1 kHz would be flown eight times too slowly. AFSR is checked too: left on, the gyro stalls
+    // in flight.
     return anti_alias_set && spi_.read_reg(kIntSource0) == 0x08 &&
+           spi_.read_reg(kIntConfig1) == kIntPulse8UsNoHoldOff &&
+           spi_.read_reg(kGyroConfig0) == gyro_config0 &&
+           spi_.read_reg(kAccelConfig0) == accel_config0 &&
+           spi_.read_reg(kGyroAccelConfig0) == kOutputFiltersLowLatency &&
            spi_.read_reg(kPwrMgmt0) == 0x0F &&
            (spi_.read_reg(kIntfConfig1) & kAfsrMask) == kAfsrOff;
 }
