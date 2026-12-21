@@ -133,12 +133,13 @@ float off_default(std::size_t index) {
 
 // The record from before records went by name, as a firmware with `count` settings would have
 // saved it: the old magic, the layout's number, the count, a value each, and the CRC of all
-// that. `layout` 0 stands for this firmware's own list.
+// that. `layout` 0 stands for the number of a list that was this firmware's first `count`
+// settings: its own list, if `count` is all of them.
 std::vector<std::uint8_t> flash_with_an_old_record(std::uint16_t count, std::uint32_t layout,
                                                    float value = 1.0F) {
     if (layout == 0) {
         layout = 2166136261U;
-        for (std::size_t i = 0; i < fw::kSettingCount; ++i) {
+        for (std::size_t i = 0; i < std::min<std::size_t>(count, fw::kSettingCount); ++i) {
             layout = fnv1a(fw::setting_info(i)->name, layout) * 16777619U; // and a 0 after each
         }
     }
@@ -266,6 +267,39 @@ TEST_CASE("The old record, which went by place, still loads if it is for this ve
     CHECK(fw::load_settings(flash, cfg) == fw::SettingsLoad::Loaded);
     CHECK(cfg.rates.roll.kp == 0.03F);
     CHECK(cfg.rates.max_rate_dps.x == fw::setting_info(0)->lowest); // moved inside its limits
+}
+
+TEST_CASE("The old record still loads into a list that has since had settings added at its end") {
+    // As the Lucid's was on 21 December 2026: saved from 35 settings, read by a firmware with 42.
+    const std::uint16_t saved_from = 35;
+    REQUIRE(saved_from < fw::kSettingCount);
+    const auto flash = flash_with_an_old_record(saved_from, 0, 0.03F);
+    fc::Config cfg;
+    CHECK(fw::load_settings(flash, cfg) == fw::SettingsLoad::Partly);
+    CHECK(cfg.rates.roll.kp == 0.03F);
+    CHECK(fw::setting_value(cfg, saved_from - 1U) == 0.03F); // the last one it has a value for
+    for (std::size_t i = saved_from; i < fw::kSettingCount; ++i) {
+        CHECK(fw::setting_value(cfg, i) == fw::setting_default(i));
+    }
+}
+
+TEST_CASE("The old record isn't loaded by place into a list whose first names aren't its own") {
+    fc::Config cfg;
+    SECTION("saved from a list one setting shorter, with another number") {
+        const auto count = static_cast<std::uint16_t>(fw::kSettingCount - 1U);
+        CHECK(fw::load_settings(flash_with_an_old_record(count, 0x12345678U), cfg) ==
+              fw::SettingsLoad::OtherList);
+    }
+    SECTION("saved from a longer list: what its values were for can't be told") {
+        const auto count = static_cast<std::uint16_t>(fw::kSettingCount + 1U);
+        CHECK(fw::load_settings(flash_with_an_old_record(count, 0), cfg) ==
+              fw::SettingsLoad::OtherList);
+    }
+    SECTION("with no settings in it") {
+        CHECK(fw::load_settings(flash_with_an_old_record(0, 0), cfg) ==
+              fw::SettingsLoad::OtherList);
+    }
+    CHECK(fw::same_settings(cfg, fc::Config{}));
 }
 
 TEST_CASE("A new save is the record that goes by name") {

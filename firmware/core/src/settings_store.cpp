@@ -17,17 +17,18 @@ constexpr std::size_t kEntrySize = 4 + 4;
 constexpr std::size_t kCrcSize = 4;
 static_assert(kHeaderSize + (kEntrySize * kSettingCount) + kCrcSize == kSettingsRecordSize);
 
-// The old record's layout number: one that changed whenever a setting was added, removed,
-// renamed or moved. A hash (FNV-1a) of every setting's name, in order, with a 0 after each so
-// "ab", "c" differs from "a", "bc".
-std::uint32_t layout_id() noexcept {
+// The old record's layout number, as a firmware whose list was the first `count` settings of
+// this one would have worked it out: a hash (FNV-1a) of each of those names, in order, with a 0
+// after each so "ab", "c" differs from "a", "bc". It changed whenever a setting was added,
+// removed, renamed or moved.
+std::uint32_t layout_id(std::size_t count) noexcept {
     constexpr std::uint32_t kFnvOffset = 2166136261U;
     constexpr std::uint32_t kFnvPrime = 16777619U;
     std::uint32_t hash = kFnvOffset;
-    for (std::size_t i = 0; i < setting_count(); ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         const auto info = setting_info(i);
         if (!info) {
-            break; // can't happen: i is below the count
+            break; // can't happen: the caller keeps count within the list
         }
         for (const char ch : info->name) {
             hash = (hash ^ static_cast<std::uint8_t>(ch)) * kFnvPrime;
@@ -88,17 +89,20 @@ SettingsLoad load_by_place(std::span<const std::uint8_t> record, proto::ByteRead
     if (!crc_matches(record, kOldHeaderSize + (4 * count) + kCrcSize)) {
         return SettingsLoad::Damaged;
     }
-    if (layout != layout_id() || count != kSettingCount) {
+    // Its layout number says which names its values were for, in which order. If those are the
+    // first names of this list, in this order, then this list is that one with settings added
+    // at the end, and each value still belongs to the setting in its place.
+    if (count == 0 || count > kSettingCount || layout != layout_id(count)) {
         return SettingsLoad::OtherList;
     }
     fc::Config loaded = cfg;
-    for (std::size_t i = 0; i < kSettingCount; ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         if (!set_setting(loaded, i, r.f32())) {
             return SettingsLoad::Damaged;
         }
     }
     cfg = loaded;
-    return SettingsLoad::Loaded;
+    return count == kSettingCount ? SettingsLoad::Loaded : SettingsLoad::Partly;
 }
 
 } // namespace

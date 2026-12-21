@@ -36,7 +36,9 @@ After start-up, `main()` goes round one loop for ever:
 3. **The flight log.** Move its writing to the microSD card on, without waiting for the card
    ([the flight log](#the-flight-log)).
 4. **The settings page.** Take its bytes. When they complete a request, answer it.
-5. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks, run
+5. **A step, if the IMU has a new sample.** Read the sample, turn the channels into sticks
+   (with the count of channel frames so far, by which the controller
+   [smooths them](../flight-controller/3-settings.md#the-sticks)), run
    `FlightController::update`, and send the motor commands as one
    [DShot](../protocols/2-dshot.md) frame. Armed, add the step to the flight log, in memory.
 
@@ -261,7 +263,8 @@ the radio. Ours has the first, always on.
   So a setting that is added starts at its default, one that is taken out is dropped, and the
   rest keep what was saved; the settings page says when only part was loaded. A setting that is
   renamed counts as taken out and added: say so in the release notes. The record before this
-  one (`DRST`) went by place, and is still read if it was saved from the very same list.
+  one (`DRST`) went by place, and is still read if it was saved from the same list, or from this
+  list before settings were added at its end: those keep their defaults.
 - **A tool on the link keeps the quad disarmed.** After each request from the settings page the
   firmware won't arm for 2 s, and then only once the ARM switch has been off. The end of the
   wait can't arm the quad by itself.

@@ -272,13 +272,13 @@ TEST_CASE("foliage: in the simulation the quad pushes through it, slowed and sha
     CHECK(through_crown.max_tilt_off_deg < 10.0F);
     CHECK(through_air.max_tilt_off_deg < 0.3F);
     // The drag slows its sink as well as its way forward, so it comes out higher than through open
-    // air; but no higher than the drag alone would leave it, give or take 25 cm: the props,
+    // air; but no higher than the drag alone would leave it, give or take 35 cm: the props,
     // fighting the shake, don't lift it away. They do lift it a little: when the fight takes a
-    // motor down to the motor idle, the mixer raises the others instead (about 20 cm in all with
-    // the default idle, 13 with none).
+    // motor down to the motor idle, the mixer raises the others instead (27 cm in all with
+    // Betaflight's gains, which fight harder than our first ones did: those made it 20).
     const Crossing drag_alone = fly_north(crown, 13.0F, {.shake_rps2_per_mps = 0.0F});
     CHECK(drag_alone.max_tilt_off_deg < 0.3F);
-    CHECK_THAT(through_crown.at_end.position_m.z, WithinAbs(drag_alone.at_end.position_m.z, 0.25));
+    CHECK_THAT(through_crown.at_end.position_m.z, WithinAbs(drag_alone.at_end.position_m.z, 0.35));
 }
 
 TEST_CASE("foliage: the same flight shakes the same way every time, another seed differently",

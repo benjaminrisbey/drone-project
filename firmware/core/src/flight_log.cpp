@@ -16,6 +16,7 @@ namespace {
 constexpr float kPtermScale = 0.032029F;
 constexpr float kItermScale = 0.244381F;
 constexpr float kDtermScale = 0.000529F;
+constexpr float kFeedforwardScale = 0.013754F * 0.01F; // FEEDFORWARD_SCALE, and F a percentage
 // What the version and the sign of the header's revision say: the firmware's, and that the
 // fields are Betaflight 4.5's, which is what Blackbox Explorer reads them as.
 constexpr std::string_view kAsBetaflight = " (as Betaflight 4.5.0) ";
@@ -53,6 +54,7 @@ proto::BlackboxMain flight_log_frame(std::uint32_t iteration, const FlightLogSte
     m.p = terms(s.pid, &fc::PidTerms::p);
     m.i = terms(s.pid, &fc::PidTerms::i);
     m.d = terms(s.pid, &fc::PidTerms::d);
+    m.f = terms(s.pid, &fc::PidTerms::f);
     m.rc_command = {whole(rc.roll * 500.0F), whole(rc.pitch * 500.0F), whole(-rc.yaw * 500.0F),
                     whole(1000.0F + (rc.throttle * 1000.0F))};
     const auto rates = betaflight_axes(s.rate_setpoint_dps, 1.0F);
@@ -136,6 +138,28 @@ void header_but_battery(proto::BlackboxHeader& h, const fc::Config& cfg,
     pid("rollPID", r.roll);
     pid("pitchPID", r.pitch);
     pid("yawPID", r.yaw);
+    h.line("ff_weight", {whole(r.roll.kf * 1000.0F / kFeedforwardScale),
+                         whole(r.pitch.kf * 1000.0F / kFeedforwardScale),
+                         whole(r.yaw.kf * 1000.0F / kFeedforwardScale)});
+    // The parts of Betaflight's feedforward that are built in as its defaults
+    // (fc/stick_shaper.cpp): two readings averaged, and its smoothing, jitter, boost and
+    // full-stick limit.
+    h.line("feedforward_averaging", 1);
+    h.line("feedforward_smooth_factor", 65);
+    h.line("feedforward_jitter_factor", 7);
+    h.line("feedforward_boost", 15);
+    h.line("feedforward_max_rate_limit", 90);
+    // I-term relax: on roll and pitch (1), by the setpoint (1). Off with no cut-off.
+    h.line("iterm_relax", r.iterm_relax_cutoff_hz > 0.0F ? 1 : 0);
+    h.line("iterm_relax_type", 1);
+    h.line("iterm_relax_cutoff", whole(r.iterm_relax_cutoff_hz));
+    // Throttle PID attenuation: of D alone (1), from a throttle in Betaflight's 1000 to 2000.
+    h.line("tpa_mode", 1);
+    h.line("tpa_rate", whole(r.tpa_rate * 100.0F));
+    h.line("tpa_breakpoint", whole(1000.0F + (r.tpa_breakpoint * 1000.0F)));
+    h.line("rc_smoothing", 1);
+    h.line("rc_smoothing_auto_factor", whole(cfg.sticks.smoothing_factor));
+    h.line("rc_smoothing_auto_factor_throttle", whole(cfg.sticks.smoothing_factor));
     h.line("gyro_lpf1_static_hz", whole(cfg.gyro_cutoff_hz));
     h.line("dterm_lpf1_static_hz", whole(r.roll.d_cutoff_hz));
     // In hundredths of a hertz, as Betaflight writes it. Its accSmooth is the accelerometer after

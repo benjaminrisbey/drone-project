@@ -47,6 +47,12 @@ struct AngleConfig {
 [[nodiscard]] AttitudeCommand attitude_command_from_rc(const RcInput& rc, const AngleConfig& cfg,
                                                        const RateConfig& rates) noexcept;
 
+// The same from the rate the sticks ask for (fc::rate_setpoint_dps, or that smoothed) and the
+// throttle: what attitude_command_from_rc() makes of them.
+[[nodiscard]] AttitudeCommand attitude_command_from_rates(Vec3 stick_rate_dps, float throttle,
+                                                          const AngleConfig& cfg,
+                                                          const RateConfig& rates) noexcept;
+
 // Returns `deg` wrapped into -180 .. 180.
 [[nodiscard]] float wrap_deg(float deg) noexcept;
 

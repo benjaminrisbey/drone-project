@@ -198,7 +198,7 @@ TEST_CASE("angle mode: the view shows the mode and the command", "[angle mode]")
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.roll = 0.4F;
-    sim::step(s, rc, flight_test::kDt);
+    flight_test::run(s, rc, 0.1F); // the sticks' smoothing catches up
     CHECK(s.controller.state().mode == fc::Mode::Angle);
     CHECK_THAT(s.controller.state().command.roll_deg, WithinAbs(tilt_for_stick_deg(0.4F), 1e-4));
 }

@@ -17,10 +17,11 @@ flowchart TD
     cal --> filter["Gyro filter"]
     cal --> est["Attitude estimate"]
     imu -->|accelerometer| est
-    sticks["Sticks"] --> angle["Angle loop"]
+    sticks["Sticks"] --> shaper["Smoothing and feedforward"]
+    shaper --> angle["Angle loop"]
     est --> angle
     angle -->|angle mode| rate["Rate loop"]
-    sticks -->|acro mode| rate
+    shaper -->|acro mode| rate
     filter --> rate
     rate --> mixer["Mixer"]
     mixer --> arming["Arming and failsafe"]
@@ -30,12 +31,12 @@ flowchart TD
 
 | Stage | What it does | Header |
 |---|---|---|
-| Stick shaping | Before the step, the caller holds roll, pitch and yaw within -1 to +1. In the step, the rates curve (Betaflight's "Actual" rates) makes the centre of the stick gentle | `rc.hpp` |
+| Stick shaping | Before the step, the caller holds roll, pitch and yaw within -1 to +1. In the step, the rates curve (Betaflight's "Actual" rates) makes the centre of the stick gentle. Then the radio's readings, a few hundred a second, are [smoothed](3-settings.md#the-sticks) into something the 8 kHz loop can follow, and their speed is worked out for feedforward | `rc.hpp`, `stick_shaper.hpp` |
 | Gyro calibration | Averages the gyro over a second of sitting still at start-up, and takes that bias off every reading. Still means no knock, and the second's two halves agreeing. While the quad is disarmed, each later still second replaces the bias | `attitude.hpp` |
 | Gyro filter | A 60 Hz low-pass filter that takes motor vibration out of the gyro | `filter.hpp` |
 | Attitude estimate | Works out which way is up by blending the gyro (quick, but drifts) with the accelerometer (noisy, but knows where down is) | `attitude.hpp` |
 | Angle loop | Angle mode only: the sticks set a tilt, and the tilt error sets how fast to rotate | `angle.hpp` |
-| Rate loop | A PID controller for each axis drives the measured rotation rate to the rate asked for | `rate_controller.hpp`, `pid.hpp` |
+| Rate loop | A PID controller for each axis drives the measured rotation rate to the rate asked for, with feedforward pushing as the stick moves. The I terms wait out quick stick moves, and D comes down as the throttle goes up | `rate_controller.hpp`, `pid.hpp` |
 | Mixer | Turns the throttle and the roll, pitch and yaw corrections into four motor commands | `mixer.hpp` |
 | Arming and failsafe | Keeps the motors off unless armed, and takes over when the radio link is lost | `arming.hpp` |
 
@@ -70,7 +71,9 @@ our quad (`fc::mode_from_switch()`).
 ## Worth knowing
 
 - **The D term works on the gyro reading, not the error,** so a flick of the stick doesn't kick
-  the motors.
+  the motors. What answers the flick is feedforward, which works on the smoothed sticks.
+- **The gains are Betaflight's defaults,** in our units, with half its feedforward
+  ([why](3-settings.md#the-rate-loop)).
 - **The I term holds still below 5 % throttle** and clears when the motors are off, so it can't
   wind up on the ground and flip the quad on take-off.
 - **When the motors run out of room, attitude beats throttle, and roll and pitch beat yaw.**

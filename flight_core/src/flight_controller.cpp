@@ -24,8 +24,8 @@ FlightController::FlightController() noexcept : FlightController(Config{}) {}
 
 FlightController::FlightController(const Config& cfg) noexcept
     : cfg_(cfg), calibrator_(cfg.calibration), estimator_(cfg.attitude),
-      gyro_filter_(cfg.gyro_cutoff_hz, cfg.loop_dt), rates_(cfg.rates), arming_(cfg.arming),
-      runaway_(cfg.runaway) {}
+      gyro_filter_(cfg.gyro_cutoff_hz, cfg.loop_dt), sticks_(cfg.sticks, cfg.loop_dt),
+      rates_(cfg.rates), arming_(cfg.arming), runaway_(cfg.runaway) {}
 
 MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, float dt) noexcept {
     state_.imu_fault = !finite(imu.gyro_dps) || !finite(imu.accel_g);
@@ -112,12 +112,19 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
     // What to fly: the sticks, or in failsafe (when they can't be trusted) level in angle mode
     // with the throttle down, as Betaflight's first stage of failsafe does. Flying on, it could
     // climb at full throttle for as long as failsafe lasts.
-    if (state_.arm_state == ArmState::Failsafe) {
+    // The sticks are smoothed every step, armed or not, so that how often the radio's readings
+    // come has been measured by the time the quad flies. In failsafe nothing of theirs is used:
+    // the command is level with the throttle down, at once.
+    const ShapedSticks shaped = sticks_.update(rc, cfg_.rates, dt);
+    state_.rc_frames_hz = sticks_.frames_hz();
+    const bool failsafe = state_.arm_state == ArmState::Failsafe;
+    if (failsafe) {
         state_.mode = Mode::Angle;
         state_.command = AttitudeCommand{};
     } else {
         state_.mode = rc.mode;
-        state_.command = attitude_command_from_rc(rc, cfg_.angle, cfg_.rates);
+        state_.command =
+            attitude_command_from_rates(shaped.rate_dps, shaped.throttle, cfg_.angle, cfg_.rates);
     }
     if (state_.arm_state == ArmState::Disarmed) {
         past_takeoff_throttle_ = false;
@@ -142,7 +149,7 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
         setpoint.y *= share;
         state_.rate_setpoint_dps = setpoint;
     } else {
-        state_.rate_setpoint_dps = rate_setpoint_dps(rc, cfg_.rates);
+        state_.rate_setpoint_dps = shaped.rate_dps;
     }
     // `!(a > b)` is also true for a NaN idle, which the mixer would take as 0.
     const float idle = !(cfg_.motor_idle > kLowestRunning) ? kLowestRunning : cfg_.motor_idle;
@@ -162,7 +169,13 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
     if (!past_takeoff_throttle_ && throttle < cfg_.rates.i_throttle_min) {
         rates_.clear_i();
     }
-    const Vec3 demand = rates_.update(state_.rate_setpoint_dps, state_.gyro_dps, throttle, dt);
+    const Vec3 demand =
+        rates_.update({.setpoint_dps = state_.rate_setpoint_dps,
+                       .measured_dps = state_.gyro_dps,
+                       .setpoint_rate_dps_per_s = failsafe ? Vec3{} : shaped.rate_change_dps_per_s,
+                       .throttle = throttle,
+                       .levelling = state_.mode == Mode::Angle},
+                      dt);
     state_.pid = rates_.terms();
     // Runaway takeoff prevention, on this step's push. The sticks only count while they can be
     // trusted: not in failsafe.
@@ -207,9 +220,11 @@ void FlightController::set_config(const Config& cfg) noexcept {
     ++config_version_;
     cfg_.gyro_cutoff_hz = cfg.gyro_cutoff_hz;
     cfg_.rates = cfg.rates;
+    cfg_.sticks = cfg.sticks;
     cfg_.angle = cfg.angle;
     cfg_.motor_idle = cfg.motor_idle;
     gyro_filter_.configure(cfg_.gyro_cutoff_hz, cfg_.loop_dt);
+    sticks_.set_config(cfg_.sticks);
     rates_.set_config(cfg_.rates);
 }
 

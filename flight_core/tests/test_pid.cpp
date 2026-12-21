@@ -4,6 +4,8 @@
 
 #include <fc/pid.hpp>
 
+#include <limits>
+
 using Catch::Matchers::WithinAbs;
 
 // The rules in pid.hpp: P = kp x error; I accumulates ki x error x dt, held within +-i_limit;
@@ -93,7 +95,7 @@ TEST_CASE("pid clear_i forgets the I term alone: D still compares with the last 
     pid.clear_i();
     CHECK(pid.terms().i == 0.0F);
     // The measurement moves by 1 in a step: D is -0.01 x 1 / 0.001. After reset() it would be 0.
-    pid.update(10.0F, 1.0F, kDt, false);
+    pid.update(10.0F, 1.0F, kDt, {.i_share = 0.0F});
     CHECK(pid.terms().i == 0.0F);
     CHECK_THAT(pid.terms().d, WithinAbs(-10.0, 1e-3));
 }
@@ -105,7 +107,7 @@ TEST_CASE("pid with integrate off holds its I term rather than clearing it", "[p
     }
     const float held = pid.terms().i;
     for (int i = 0; i < 100; ++i) {
-        pid.update(10.0F, 0.0F, kDt, false);
+        pid.update(10.0F, 0.0F, kDt, {.i_share = 0.0F});
     }
     CHECK(pid.terms().i == held);
     CHECK(held > 0.0F);
@@ -179,7 +181,7 @@ TEST_CASE("pid reset forgets the I term and the last measurement", "[pid]") {
     CHECK(pid.terms().i == 0.0F);
     CHECK(pid.terms().output == 0.0F);
     // A big measurement straight after a reset gives no D kick.
-    pid.update(0.0F, 1000.0F, kDt, false);
+    pid.update(0.0F, 1000.0F, kDt, {.i_share = 0.0F});
     CHECK(pid.terms().d == 0.0F);
     CHECK(pid.terms().i == 0.0F);
 }
@@ -191,7 +193,67 @@ TEST_CASE("pid set_gains keeps the I term, held within the new limit", "[pid]") 
     }
     REQUIRE(pid.terms().i == 1.0F);
     pid.set_gains(i_only(10.0F, 0.25F));
-    pid.update(0.0F, 0.0F, kDt, false); // not integrating: only set_gains can have cut it
+    pid.update(0.0F, 0.0F, kDt,
+               {.i_share = 0.0F}); // not integrating: only set_gains can have cut it
     CHECK_THAT(pid.terms().i, WithinAbs(0.25, 1e-6));
     CHECK(pid.gains().i_limit == 0.25F);
+}
+
+// ---------------------------------------------------------------------------
+// What a step may change: the I term's share, D's scale, and the feedforward term
+// ---------------------------------------------------------------------------
+
+TEST_CASE("pid takes only the step's share of the error into its I term", "[pid]") {
+    fc::Pid whole(i_only(1.0F, 10.0F));
+    fc::Pid quarter(i_only(1.0F, 10.0F));
+    for (int i = 0; i < 100; ++i) {
+        whole.update(10.0F, 0.0F, kDt);
+        quarter.update(10.0F, 0.0F, kDt, {.i_share = 0.25F});
+    }
+    // 1 x 10 x 0.1 s = 1, and a quarter of it.
+    CHECK_THAT(whole.terms().i, WithinAbs(1.0, 1e-4));
+    CHECK_THAT(quarter.terms().i, WithinAbs(0.25, 1e-4));
+}
+
+TEST_CASE("pid treats a share above 1, below 0 or not a number as 1, 0 and 0", "[pid]") {
+    fc::Pid over(i_only(1.0F, 10.0F));
+    fc::Pid under(i_only(1.0F, 10.0F));
+    fc::Pid nan(i_only(1.0F, 10.0F));
+    for (int i = 0; i < 100; ++i) {
+        over.update(10.0F, 0.0F, kDt, {.i_share = 3.0F});
+        under.update(10.0F, 0.0F, kDt, {.i_share = -1.0F});
+        nan.update(10.0F, 0.0F, kDt, {.i_share = std::numeric_limits<float>::quiet_NaN()});
+    }
+    CHECK_THAT(over.terms().i, WithinAbs(1.0, 1e-4));
+    CHECK(under.terms().i == 0.0F);
+    CHECK(nan.terms().i == 0.0F);
+}
+
+TEST_CASE("pid multiplies D by the step's scale, and nothing else", "[pid]") {
+    fc::Pid pid({.kp = 0.1F, .kd = 0.01F, .i_limit = 1.0F}); // D unfiltered
+    pid.update(0.0F, 0.0F, kDt);
+    // The measurement moves by 1 in a step: D is -0.01 x 1 / 0.001 = -10, and 0.35 of it.
+    pid.update(0.0F, 1.0F, kDt, {.d_scale = 0.35F});
+    CHECK_THAT(pid.terms().d, WithinAbs(-3.5, 1e-3));
+    CHECK_THAT(pid.terms().p, WithinAbs(-0.1, 1e-6));
+    CHECK_THAT(pid.terms().output, WithinAbs(-3.6, 1e-3));
+}
+
+TEST_CASE("pid's feedforward term is kf times how fast the setpoint moves", "[pid]") {
+    fc::Pid pid({.kp = 0.0F, .kf = 0.002F, .i_limit = 1.0F});
+    // A setpoint moving at 150 a second: 0.3, whatever the measurement is doing.
+    CHECK_THAT(pid.update(40.0F, 40.0F, kDt, {.setpoint_rate = 150.0F}), WithinAbs(0.3, 1e-6));
+    CHECK_THAT(pid.terms().f, WithinAbs(0.3, 1e-6));
+    CHECK_THAT(pid.update(40.0F, 40.0F, kDt, {.setpoint_rate = -150.0F}), WithinAbs(-0.3, 1e-6));
+    // A setpoint that is held adds nothing.
+    CHECK(pid.update(40.0F, 40.0F, kDt) == 0.0F);
+    CHECK(pid.terms().f == 0.0F);
+}
+
+TEST_CASE("pid's feedforward is inside the output limit, and reset forgets it", "[pid]") {
+    fc::Pid pid({.kp = 0.0F, .kf = 0.01F, .i_limit = 1.0F, .output_limit = 0.5F});
+    CHECK(pid.update(0.0F, 0.0F, kDt, {.setpoint_rate = 1000.0F}) == 0.5F);
+    CHECK_THAT(pid.terms().f, WithinAbs(10.0, 1e-4)); // the term as worked out, before the limit
+    pid.reset();
+    CHECK(pid.terms().f == 0.0F);
 }

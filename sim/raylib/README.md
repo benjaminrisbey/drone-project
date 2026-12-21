@@ -68,7 +68,7 @@ is. Down the left, by type:
   measures. The closer gyro follows aim, the better the tune.
 - **PID:** each term of the rate loop's correction for each axis, added up and sent to the motors;
   about +-1 is all the motors can give. **P** answers the error now, **I** error that lasts, **D**
-  damps fast changes.
+  damps fast changes, and **F** pushes as the sticks move.
 - **MOTORS AND FLIGHT:** the four motor commands, 0 (off) to 1 (full) in Betaflight's order (1 rear
   right, 2 front right, 3 rear left, 4 front left); height, speed and climb.
 

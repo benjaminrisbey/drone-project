@@ -1402,21 +1402,43 @@ Betaflight first, and then bring that tune here the same way. It is in our setti
 [`betaflight-tune.txt`](https://github.com/benjaminrisbey/drone-project/blob/main/firmware/bsp/lucid_h7/betaflight-tune.txt),
 which the file itself works out from Betaflight's own scales. To use it: on the settings page,
 **Restore** that file, then **Write** and **Save**. It sets only the rate loop's gains and
-limits, angle mode's strength and limit, and the rates. The filters, idle and level trims stay
-as they are.
+limits, its feedforward, I-term relax and throttle PID attenuation, the sticks' smoothing, angle
+mode's strength and limit, and the rates. The filters, idle and level trims stay as they are.
 
-Next to it, the gains our firmware starts with were tuned only in the simulator, and lowered
-there for room against delay ([the rate loop](../flight-controller/3-settings.md#the-rate-loop)).
-They are close to Betaflight's in P and D on roll and pitch and twice its P on yaw, and their I
-terms are three to six and a half times weaker, held to 0.15 where Betaflight's reach 0.4. So
-the first flights fly Betaflight's.
+The firmware's own defaults are now the same numbers
+([the rate loop](../flight-controller/3-settings.md#the-rate-loop)): Betaflight's default gains
+and limits, with feedforward, I-term relax, throttle PID attenuation and the sticks' smoothing
+as Betaflight does them. The first defaults were tuned only in the simulator, with I terms three
+to six and a half times weaker. Feedforward is at half of Betaflight's, in the defaults and in
+the file, until there is a D max to damp it or a flight to judge it by.
 
-They won't feel quite like Betaflight. It has feedforward, D max, iterm relax, TPA and an RPM
-filter, and our firmware has none of them, so the sticks are softer. The rates are the same:
+It still won't feel quite like Betaflight, which also has D max, anti-gravity and an RPM
+filter, and lighter filters because of that last one. The rates are the same:
 our firmware has Betaflight's "Actual" rates, the same curve and numbers
 ([the rates](../flight-controller/3-settings.md#the-rates)), 70 °/s per unit of stick near the
 centre and 670 °/s at full stick by default. Angle mode reads its sticks through them too, as
 Betaflight's does.
+
+On the board on 21 December 2026, on USB with nothing on the motor outputs, armed for 27 s with
+the sticks moved by hand:
+
+| | |
+|---|---|
+| The radio's frames, from when the logged sticks change | every 4 ms: 250 a second |
+| The smoothing's cut-off that fits the logged setpoint best | 94 Hz, which is what 250 frames a second and a factor of 30 come to |
+| The biggest jump in one logged frame | 334 of a stick's 1000, and 122 °/s of setpoint |
+| F for each °/s² the setpoint moved (roll, pitch) | 0.0068 and 0.0072 thousandths of full correction: under the gains' 0.0083 and 0.0086, as the averaging and the limit near full stick make it |
+| F in angle mode, the sticks still | 0 |
+| I's growth while the setpoint moved 15 to 30 °/s away from its slow average (roll) | half of what the error alone would give, and all of it on yaw, which has no relax |
+| A step, at most | 48 µs disarmed, 80 µs armed (70 µs before these were added), of 125 µs |
+| Steps late while armed | none: 26 462 frames, each 1005 or 1006 µs after the last |
+
+Not seen there: throttle PID attenuation, since D has nothing to work on with the board lying
+still, and feedforward in angle mode, where the sticks weren't moved.
+
+The saved settings were the 35 from before these, in the older record that went by place
+([worth knowing](index.md#worth-knowing)). The firmware loaded them as "partly loaded", each
+value as it was, with the seven new settings at their defaults.
 
 What else the diff says:
 

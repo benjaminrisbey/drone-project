@@ -105,7 +105,7 @@ describe('the Lucid H7’s Betaflight tune', () => {
   it('reads every line, and names only settings the flight controller has', () => {
     const backup = readBackup(tune)
     expect(backup.unreadable).toEqual([])
-    expect(backup.values.size).toBe(26)
+    expect(backup.values.size).toBe(33)
     const names = new PretendFlightController().settings.map((s) => s.name)
     for (const [name, value] of backup.values) {
       expect(names).toContain(name)

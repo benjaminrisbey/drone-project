@@ -162,7 +162,7 @@ void draw_numbers(const Input& in) {
     rotation.row("aim", c.rate_setpoint_dps, "%+.0f", "what the rate loop wants");
     rotation.row("gyro", c.gyro_dps, "%+.0f", "what the gyro measures");
 
-    Section pid(rotation.next_top(), 3);
+    Section pid(rotation.next_top(), 4);
     pid.title("PID", "its correction, +-1 is all", true);
     pid.row("P", {.x = c.pid[0].p, .y = c.pid[1].p, .z = c.pid[2].p}, "%+.3f",
             "from the error now");
@@ -170,6 +170,8 @@ void draw_numbers(const Input& in) {
             "from error that lasts");
     pid.row("D", {.x = c.pid[0].d, .y = c.pid[1].d, .z = c.pid[2].d}, "%+.3f",
             "damps fast changes");
+    pid.row("F", {.x = c.pid[0].f, .y = c.pid[1].f, .z = c.pid[2].f}, "%+.3f",
+            "from the sticks' speed");
 
     Section flight(pid.next_top(), 2);
     flight.title("MOTORS AND FLIGHT", "what the motors get, and where the quad goes");

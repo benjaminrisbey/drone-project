@@ -85,7 +85,8 @@ TEST_CASE("fc link: the in-process link sends exactly the controller's own comma
     for (int i = 0; i < flight_test::steps_in(kFlightS); ++i) {
         const fc::RcInput rc = sticks_at(i, hover);
         sim::step(s, link, rc, flight_test::kDt);
-        const fc::MotorOutputs expected = direct.update(s.imu_sample, rc, flight_test::kDt);
+        // What the simulation's radio sent: the sticks, with the frame's count.
+        const fc::MotorOutputs expected = direct.update(s.imu_sample, s.rc_sent, flight_test::kDt);
         REQUIRE(link.state().motors.m == expected.m);
         REQUIRE(link.state().arm_state == direct.state().arm_state);
         saw_armed = saw_armed || link.state().arm_state == fc::ArmState::Armed;

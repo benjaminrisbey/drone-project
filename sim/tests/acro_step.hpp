@@ -38,11 +38,9 @@ inline float about_axis(const fc::Vec3& v, int axis) {
     return axis == 1 ? v.y : v.z;
 }
 
-// Commands a rate step of `target_dps` about body axis `axis` (0 roll, 1 pitch, 2 yaw) in acro, and
-// measures how the quad's true body rate responds over half a second.
-inline StepResponse step_response(int axis, float target_dps) {
-    sim::SimState s;
-    fc::RcInput rc = take_off(s);
+// The sticks, with the one for body axis `axis` (0 roll, 1 pitch, 2 yaw) where it asks for
+// `target_dps` at the default rates.
+inline fc::RcInput with_stick_for(fc::RcInput rc, int axis, float target_dps) {
     const fc::RateConfig rates;
     if (axis == 0) {
         rc.roll =
@@ -54,13 +52,39 @@ inline StepResponse step_response(int axis, float target_dps) {
     } else {
         rc.yaw = stick_for_rate(target_dps, rates.center_dps.z, rates.max_rate_dps.z, rates.expo.z);
     }
+    return rc;
+}
+
+// How long the pilot's thumb takes over a quick flick of a stick. No stick jumps: the rate
+// loop's feedforward acts on how fast the sticks move, and a jump is a speed no thumb has.
+inline constexpr float kFlickS = 0.040F;
+
+// The sticks `t` seconds into a flick from `from` to `to`: on their way in a straight line for
+// kFlickS, then there.
+inline fc::RcInput flicking(const fc::RcInput& from, const fc::RcInput& to, float t) {
+    const float share = std::clamp(t / kFlickS, 0.0F, 1.0F);
+    fc::RcInput rc = to;
+    rc.roll = std::lerp(from.roll, to.roll, share);
+    rc.pitch = std::lerp(from.pitch, to.pitch, share);
+    rc.yaw = std::lerp(from.yaw, to.yaw, share);
+    rc.throttle = std::lerp(from.throttle, to.throttle, share);
+    return rc;
+}
+
+// Flicks the stick to where it asks for `target_dps` about body axis `axis` (0 roll, 1 pitch,
+// 2 yaw) in acro, and measures how the quad's true body rate responds over the half second from
+// when the stick sets off.
+inline StepResponse step_response(int axis, float target_dps) {
+    sim::SimState s;
+    const fc::RcInput hover = take_off(s);
+    const fc::RcInput rc = with_stick_for(hover, axis, target_dps);
     const float sign = target_dps > 0.0F ? 1.0F : -1.0F;
     const float size = std::fabs(target_dps);
     float peak = 0.0F;
     int last_outside = -1;
     const int steps = steps_in(0.5F);
     for (int i = 0; i < steps; ++i) {
-        sim::step(s, rc, kDt);
+        sim::step(s, flicking(hover, rc, static_cast<float>(i) * kDt), kDt);
         const fc::Vec3 rate_dps = s.quad.state().rate_rps * fc::kDegPerRad;
         const float r = sign * about_axis(rate_dps, axis);
         peak = std::max(peak, r);

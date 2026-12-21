@@ -14,7 +14,10 @@
 //   u32 magic "DRST"   u32 layout (a hash of every setting's name, in order)
 //   u16 count          f32 value x count          u32 CRC-32 of everything before it
 //
-// It went by place, so it is only good for the very list it was saved from.
+// It went by place, so it is good for the list it was saved from, and for that list with
+// settings added at the end: the layout number says the names its values were for, and when
+// those are the first names of this list, in order, each value goes to the setting in its place
+// and the added settings keep their defaults. For any other list it is left alone.
 //
 // A record that isn't either, or whose CRC doesn't match, is ignored, and the firmware starts
 // with the defaults: load_settings() says which it was, so that the pilot can be told.

@@ -103,9 +103,14 @@ Hover hover_late(const sim::QuadParams& params, int late_ms) {
 
 // Flies `params` to a hover with the commands late_ms late, opens the throttle to `throttle`,
 // and measures the roll and pitch rates (rms, in x and y) from 0.1 s to 0.5 s after: before the
-// climb's own wind takes the props' thrust, and the loop's gain with it, back down.
-fc::Vec3 climb_late(const sim::QuadParams& params, int late_ms, float throttle) {
+// climb's own wind takes the props' thrust, and the loop's gain with it, back down. `tpa_rate`
+// is how much of D comes off with the throttle (fc::RateConfig::tpa_rate).
+fc::Vec3 climb_late(const sim::QuadParams& params, int late_ms, float throttle,
+                    float tpa_rate = fc::RateConfig{}.tpa_rate) {
     flight_test::LateFlight flight(params, late_ms);
+    fc::Config cfg = flight.s.controller.config();
+    cfg.rates.tpa_rate = tpa_rate;
+    flight.s.controller.set_config(cfg);
     fc::RcInput rc = flight.take_off(fc::Mode::Acro, 500.0F);
     rc.throttle = throttle;
     flight.run(rc, 0.1F);
@@ -126,26 +131,15 @@ fc::Vec3 climb_late(const sim::QuadParams& params, int late_ms, float throttle) 
 // flight_test::step_response, with the commands late_ms late.
 StepResponse late_step_response(int axis, float target_dps, int late_ms) {
     flight_test::LateFlight flight(sim::QuadParams{}, late_ms);
-    fc::RcInput rc = flight.take_off();
-    const fc::RateConfig rates;
-    if (axis == 0) {
-        rc.roll = flight_test::stick_for_rate(target_dps, rates.center_dps.x, rates.max_rate_dps.x,
-                                              rates.expo.x);
-    } else if (axis == 1) {
-        // Pulling back asks for nose up, + pitch rate.
-        rc.pitch = -flight_test::stick_for_rate(target_dps, rates.center_dps.y,
-                                                rates.max_rate_dps.y, rates.expo.y);
-    } else {
-        rc.yaw = flight_test::stick_for_rate(target_dps, rates.center_dps.z, rates.max_rate_dps.z,
-                                             rates.expo.z);
-    }
+    const fc::RcInput hover = flight.take_off();
+    const fc::RcInput rc = flight_test::with_stick_for(hover, axis, target_dps);
     const float sign = target_dps > 0.0F ? 1.0F : -1.0F;
     const float size = std::fabs(target_dps);
     float peak = 0.0F;
     int last_outside = -1;
     const int steps = flight_test::steps_in(0.5F);
     for (int i = 0; i < steps; ++i) {
-        flight.step(rc);
+        flight.step(flight_test::flicking(hover, rc, static_cast<float>(i) * flight_test::kDt));
         const float r = sign * about_axis(flight.s.quad.state().rate_rps * fc::kDegPerRad, axis);
         peak = std::max(peak, r);
         if (std::fabs(r - size) > 0.05F * size) {
@@ -159,20 +153,21 @@ StepResponse late_step_response(int axis, float target_dps, int late_ms) {
 
 } // namespace
 
-TEST_CASE("acro: a 200 dps rate step overshoots at most 15 % and settles within 250 ms, yaw "
-          "within 150 ms",
+TEST_CASE("acro: a stick flicked to 200 dps overshoots at most 20 % and settles within 250 ms, "
+          "yaw 15 % and 500 ms",
           "[acro]") {
+    // Betaflight's default gains, with half its feedforward: roll and pitch overshoot 16 % and
+    // are within 5 % from 175 ms after the stick set off (40 ms of that is the stick's own
+    // journey). With the whole of Betaflight's feedforward they overshoot 23 %; with none, 16 %.
+    // Yaw has half the P our first yaw gains had and overshoots 10 %, then takes its I term and
+    // the props' weak drag 430 ms to finish.
     const int axis = GENERATE(0, 1, 2);
     const float target_dps = GENERATE(200.0F, -200.0F);
     const StepResponse r = step_response(axis, target_dps);
     INFO("axis " << axis << ", step " << target_dps << " dps: overshoot " << r.overshoot * 100.0F
                  << " %, settled after " << r.settle_s * 1000.0F << " ms");
-    CHECK(r.overshoot <= 0.15F);
-    // Roll and pitch are tuned for room against delay and throttle before speed: the first gains
-    // settled in 30 ms here and oscillated on a real quad's delay. Yaw gets three quarters of the
-    // way in 20 ms, on the rotors' inertia, then waits for the I term and the props' weak drag to
-    // finish.
-    CHECK(r.settle_s <= (axis == 2 ? 0.150F : 0.250F));
+    CHECK(r.overshoot <= (axis == 2 ? 0.15F : 0.20F));
+    CHECK(r.settle_s <= (axis == 2 ? 0.500F : 0.250F));
 }
 
 TEST_CASE("acro: yaw holds steady in a hover when the commands reach the rotors late", "[acro]") {
@@ -235,23 +230,132 @@ TEST_CASE("acro: roll and pitch hold steady with the throttle open and the comma
         CHECK(rate_dps.y < 5.0F);
     }
     SECTION("motors twice as quick and a frame twice as easy to turn, 60 % throttle, 2 ms late") {
-        // As far as these gains hold on that quad: at full throttle it oscillates. Past here the
-        // gains have to come down as the throttle goes up, which the controller doesn't do yet.
         const fc::Vec3 rate_dps = climb_late(flight_test::quick_quad(), 2, 0.6F);
         INFO("rates " << rate_dps.x << " and " << rate_dps.y << " dps rms");
         CHECK(rate_dps.x < 5.0F);
         CHECK(rate_dps.y < 5.0F);
     }
+    SECTION("the same at 80 % throttle: held by D coming down with the throttle, and not without") {
+        // Throttle PID attenuation, as Betaflight's: D is 55 % of itself here. With all of it
+        // the quick quad's roll and pitch oscillate at 30 and 50 dps; with it down, 6 and 7.
+        // As far as it goes: at full throttle that quad oscillates either way. And on our own
+        // quad it costs some damping: 4 dps of wobble at full throttle with the commands 3 ms
+        // late (the first section here), where all of D leaves 2.
+        const fc::Vec3 with = climb_late(flight_test::quick_quad(), 2, 0.8F);
+        const fc::Vec3 without = climb_late(flight_test::quick_quad(), 2, 0.8F, 0.0F);
+        INFO("rates " << with.x << " and " << with.y << " dps rms; with all of D, " << without.x
+                      << " and " << without.y);
+        CHECK(with.x < 10.0F);
+        CHECK(with.y < 10.0F);
+        CHECK(without.x > 2.0F * with.x);
+        CHECK(without.y > 2.0F * with.y);
+    }
 }
 
-TEST_CASE("acro: a 200 dps roll or pitch step still settles with the commands 4 ms late",
+namespace {
+
+struct Followed {
+    float overshoot{}; // roll's peak past 200 dps, as a share of it
+    float error_dps{}; // roll's distance from what the stick asked, rms over the first 0.25 s
+    float end_dps{};   // roll's rate half a second on
+};
+
+// Roll's answer to the stick moved, over `move_s`, to where it asks for 200 dps, in the whole
+// simulation with the rate loop's settings changed by `change` first.
+Followed follow_roll(float move_s, void (*change)(fc::RateConfig&)) {
+    constexpr float kTargetDps = 200.0F;
+    sim::SimState s;
+    fc::Config cfg = s.controller.config();
+    change(cfg.rates);
+    s.controller.set_config(cfg);
+    const fc::RcInput hover = take_off(s);
+    const fc::RcInput moved = flight_test::with_stick_for(hover, 0, kTargetDps);
+    const fc::RateConfig rates;
+    Followed out;
+    float peak = 0.0F;
+    double squares = 0.0;
+    const int steps = flight_test::steps_in(0.5F);
+    const int error_steps = flight_test::steps_in(0.25F);
+    for (int i = 0; i < steps; ++i) {
+        const float share =
+            std::clamp(static_cast<float>(i) * flight_test::kDt / move_s, 0.0F, 1.0F);
+        fc::RcInput rc = moved;
+        rc.roll = moved.roll * share;
+        sim::step(s, rc, flight_test::kDt);
+        const float rate_dps = fc::rad_to_deg(s.quad.state().rate_rps.x);
+        peak = std::max(peak, rate_dps);
+        if (i < error_steps) {
+            const float asked = fc::actual_rate_dps(rc.roll, rates.center_dps.x,
+                                                    rates.max_rate_dps.x, rates.expo.x);
+            squares += static_cast<double>((asked - rate_dps) * (asked - rate_dps));
+        }
+        out.end_dps = rate_dps;
+    }
+    out.overshoot = (peak - kTargetDps) / kTargetDps;
+    out.error_dps = static_cast<float>(std::sqrt(squares / error_steps));
+    return out;
+}
+
+void no_feedforward(fc::RateConfig& rates) {
+    rates.roll.kf = 0.0F;
+    rates.pitch.kf = 0.0F;
+    rates.yaw.kf = 0.0F;
+}
+
+} // namespace
+
+TEST_CASE("acro: with feedforward the quad follows a moving stick more closely", "[acro]") {
+    // The stick moved to 200 dps over a tenth of a second. Without feedforward the rate loop
+    // can only answer the error once the quad is behind; with it, the motors are pushed as the
+    // stick moves. Half of Betaflight's, our default, takes a sixth off how far behind the
+    // quad is (31 dps rms against 36); the whole of it a quarter (26).
+    const Followed without = follow_roll(0.1F, no_feedforward);
+    const Followed with = follow_roll(0.1F, [](fc::RateConfig&) {});
+    INFO("behind the stick by " << with.error_dps << " dps rms with feedforward, "
+                                << without.error_dps << " without; overshoot " << with.overshoot
+                                << " and " << without.overshoot);
+    CHECK(with.error_dps < 0.9F * without.error_dps);
+    // And for no more overshoot than there was.
+    CHECK(with.overshoot < without.overshoot + 0.02F);
+}
+
+TEST_CASE("acro: Betaflight's whole feedforward alone takes roll all the way to the rate asked",
           "[acro]") {
+    // No P, I or D: nothing looks at the gyro. The push the moving stick gives is, on this
+    // quad, almost exactly what it takes to reach 200 dps, and nothing slows a roll in still
+    // air. That is how its number was chosen for 5-inch quads, and it says our units for it are
+    // right; it is also why the whole of it, beside PIDs that push too, overshoots.
+    const Followed alone = follow_roll(0.1F, [](fc::RateConfig& rates) {
+        rates.roll = {.kf = 0.0000165F, .i_limit = 0.4F, .output_limit = 0.5F};
+    });
+    INFO("roll ends at " << alone.end_dps << " dps");
+    CHECK_THAT(alone.end_dps, WithinAbs(200.0, 20.0));
+}
+
+TEST_CASE("acro: without I-term relax a flick overshoots twice as far", "[acro]") {
+    // Betaflight's I gain is strong: left to take in the whole error of a quick move, which is
+    // only the quad not having got there yet, it carries the quad on past. No feedforward
+    // here, so that the I term's part shows alone: 16 % over with relax, 40 % without.
+    const Followed relaxed = follow_roll(flight_test::kFlickS, no_feedforward);
+    const Followed unrelaxed = follow_roll(flight_test::kFlickS, [](fc::RateConfig& rates) {
+        no_feedforward(rates);
+        rates.iterm_relax_cutoff_hz = 0.0F;
+    });
+    INFO("overshoot " << relaxed.overshoot << " with relax, " << unrelaxed.overshoot << " without");
+    CHECK(relaxed.overshoot < 0.20F);
+    CHECK(unrelaxed.overshoot > 2.0F * relaxed.overshoot);
+}
+
+TEST_CASE("acro: a roll or pitch stick flicked to 200 dps still settles with the commands 4 ms "
+          "late",
+          "[acro]") {
+    // 26 % over, and within 5 % after 186 ms. (36 % with the whole of Betaflight's feedforward.)
     const int axis = GENERATE(0, 1);
     const float target_dps = GENERATE(200.0F, -200.0F);
     const StepResponse r = late_step_response(axis, target_dps, 4);
     INFO("axis " << axis << ", step " << target_dps << " dps: overshoot " << r.overshoot * 100.0F
                  << " %, settled after " << r.settle_s * 1000.0F << " ms");
-    CHECK(r.overshoot <= 0.25F);
+    CHECK(r.overshoot <= 0.30F);
     CHECK(r.settle_s <= 0.300F);
 }
 
@@ -318,7 +422,7 @@ TEST_CASE("acro: the view reports the setpoint the sticks ask for", "[acro]") {
     fc::RcInput rc = take_off(s);
     rc.roll = 0.5F;
     rc.pitch = 0.25F;
-    sim::step(s, rc, flight_test::kDt);
+    run(s, rc, 0.1F); // the sticks' smoothing catches up
     // Betaflight's default rates: half stick 185 deg/s, a quarter 55 (forward: nose down).
     CHECK_THAT(s.controller.state().rate_setpoint_dps.x, WithinAbs(185.0, 1e-3));
     CHECK_THAT(s.controller.state().rate_setpoint_dps.y, WithinAbs(-55.0, 1e-3));
@@ -385,7 +489,7 @@ TEST_CASE("acro: back on the ground at low throttle, the I terms hold still", "[
     run(s, rc, 0.05F);
     REQUIRE(s.controller.state().throttle_raised);
     rc.throttle = 0.02F;
-    sim::step(s, rc, flight_test::kDt);
+    run(s, rc, 0.1F); // the smoothed throttle comes down through the floor
     const float held = s.controller.state().pid[0].i;
     // A small stick: the quad can't roll on the ground, so the rate error stays put (34 dps here),
     // and without the throttle floor (i_throttle_min) the I term would reach its limit in 1.5 s.

@@ -19,7 +19,7 @@ can run inside the firmware's control loop.
 | Argument | What it holds |
 |---|---|
 | `fc::ImuSample imu` | `gyro_dps` and `accel_g` in the [body frame](1-conventions.md#axes), and the time `t_us`. Give the gyro as it's read: the calibration takes its bias off |
-| `fc::RcInput rc` | `roll`, `pitch` and `yaw` from -1 to +1 and `throttle` from 0 to 1, after stick shaping; `arm_switch`; `mode`; `link_ok`. (`rth_switch` isn't used) |
+| `fc::RcInput rc` | `roll`, `pitch` and `yaw` from -1 to +1 and `throttle` from 0 to 1, after stick shaping; `arm_switch`; `mode`; `link_ok`; `frame`, a count of the radio's readings. (`rth_switch` isn't used) |
 | `float dt` | Seconds since the last step |
 
 ## What comes out
@@ -42,7 +42,8 @@ can run inside the firmware's control loop.
 | `gyro_dps` | The gyro after calibration and the filter: what the rate loop sees |
 | `attitude` | The attitude estimate |
 | `command` | The tilt, yaw rate and throttle asked for (in failsafe: level, throttle down) |
-| `rate_setpoint_dps`, `pid` | The rates aimed for, and each axis's P, I and D terms |
+| `rate_setpoint_dps`, `pid` | The rates aimed for, and each axis's P, I, D and F terms |
+| `rc_frames_hz` | How often the radio's readings come, as measured from `RcInput::frame`: 100 until it has been |
 | `motors` | The motor commands, as returned |
 
 ## The caller's jobs
@@ -61,6 +62,11 @@ can run inside the firmware's control loop.
    centre can have one with `fc::stick_to_command(raw, deadband, 0)` from `rc.hpp`.
 4. **Clear `link_ok` when the radio link is lost.** [Failsafe](4-arming-and-failsafe.md#failsafe)
    depends on it.
-5. **Tune in flight with `set_config()`.** It takes new rates, angle-loop settings, gyro
-   cut-off and `motor_idle`, and the controllers keep what they've built up. Everything else in the
+5. **Count the radio's readings in `RcInput::frame`:** add one each time new sticks arrive, and
+   pass the same sticks and count until the next. The controller takes the sticks in once for
+   each, measures how often they come, and sets its
+   [smoothing and feedforward](3-settings.md#the-sticks) by that. Left alone, it reads the
+   sticks 100 times a second.
+6. **Tune in flight with `set_config()`.** It takes new rates, angle-loop settings, the sticks'
+   smoothing, gyro cut-off and `motor_idle`, and the controllers keep what they've built up. Everything else in the
    [settings](3-settings.md) is fixed when the controller is made.

@@ -20,10 +20,24 @@
 # rate 670 (rates 67, x 10) and expo 0 (rc_expo, out of 100). Ours are the same curve
 # (fc::actual_rate_dps).
 #
-# What doesn't come across, because this firmware has nothing for it: feedforward (F 120 and
-# 125), D max (40 and 46), iterm relax, TPA, anti-gravity, the RPM filter and the dynamic notch.
-# So the sticks will feel softer than on Betaflight. Our filters are left as they are: lighter
-# ones, like Betaflight's, would let motor noise through without its RPM filter.
+# Feedforward, the push a moving stick gives: F 120 on roll and yaw, 125 on pitch.
+#
+#   F: Betaflight's F x 0.013754 x 0.01 / 1000   (FEEDFORWARD_SCALE, and F as a percentage),
+#      per degree a second of the stick's speed each second
+#
+# Here it is half of that. Betaflight's whole F overshoots in our simulator beside these PIDs,
+# because Betaflight damps a quick stick with a D that rises for it (D max 40 and 46), which this
+# firmware doesn't have (flight_core/include/fc/rate_controller.hpp has the measurements). With
+# D max built, or once a flight says otherwise, these go to 0.0000165, 0.0000172 and 0.0000165.
+#
+# I-term relax at 15 Hz (iterm_relax_cutoff), throttle PID attenuation of D, 65 % from a
+# throttle of 1350 (tpa_rate, tpa_breakpoint, as shares of our 0 to 1), and the sticks'
+# smoothing at Betaflight's automatic factor of 30 (rc_smoothing_auto_factor).
+#
+# What doesn't come across, because this firmware has nothing for it: D max (40 and 46),
+# anti-gravity, the TPA below a throttle of 1050 (tpa_low_rate), the RPM filter and the dynamic
+# notch. Our filters are left as they are: lighter ones, like Betaflight's, would let motor noise
+# through without its RPM filter.
 #
 # firmware/tests/test_betaflight_tune.cpp checks these numbers against the working above.
 
@@ -44,6 +58,15 @@ rates.yaw.ki = 0.0196
 rates.yaw.kd = 0
 rates.yaw.i_limit = 0.32
 rates.yaw.output_limit = 0.4
+
+rates.roll.kf = 0.0000083
+rates.pitch.kf = 0.0000086
+rates.yaw.kf = 0.0000083
+
+rates.iterm_relax_cutoff_hz = 15
+rates.tpa_rate = 0.65
+rates.tpa_breakpoint = 0.35
+sticks.smoothing_factor = 30
 
 angle.kp = 5
 angle.max_tilt_deg = 60

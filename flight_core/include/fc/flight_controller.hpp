@@ -11,6 +11,7 @@
 //     correcting there only winds the motors up; and on the bench with no propellers the yaw
 //     loop, answered by nothing but the rotors' own inertia, ran them away;
 //   - the attitude estimate fuses the gyro and the accelerometer (attitude.hpp);
+//   - the sticks are smoothed, and how fast they are moving worked out (stick_shaper.hpp);
 //   - from then on, in angle mode the angle loop turns the sticks' tilt into rate setpoints
 //     (angle.hpp), in acro the sticks set them directly, and the rate loop (rate_controller.hpp)
 //     and the mixer (mixer.hpp) make the commands.
@@ -26,6 +27,7 @@
 #include "fc/quaternion.hpp"
 #include "fc/rate_controller.hpp"
 #include "fc/runaway.hpp"
+#include "fc/stick_shaper.hpp"
 #include "fc/types.hpp"
 
 #include <array>
@@ -39,6 +41,7 @@ struct Config {
     float loop_dt{0.001F};
     float gyro_cutoff_hz{60.0F}; // the gyro's low-pass filter; 0 means none
     RateConfig rates{};          // acro rates, the rate PIDs and their D-term filters
+    StickConfig sticks{};        // how much the sticks are smoothed
     AngleConfig angle{};         // angle mode's tilt limit and gain
     AttitudeConfig attitude{};   // the estimator
     CalibrationConfig calibration{};
@@ -71,10 +74,13 @@ struct State {
     Vec3 accel_g{};                       // the accelerometer, as the sample gave it
     Quat attitude{};                      // the estimate
     float accel_trust{};                  // how far it trusted the accelerometer, 0 .. 1
-    AttitudeCommand command{};            // from the sticks (in failsafe: level, throttle down)
+    // From the sticks, smoothed (in failsafe: level, throttle down, at once).
+    AttitudeCommand command{};
     Vec3 rate_setpoint_dps{};
     std::array<PidTerms, 3> pid{}; // roll, pitch, yaw
     MotorOutputs motors{};
+    // The radio's readings a second, as measured from RcInput::frame; 100 until it has been.
+    float rc_frames_hz{kStickFramesAssumedHz};
 };
 
 class FlightController {
@@ -100,8 +106,9 @@ public:
     // settings (a log's header) to see that it is out of date.
     [[nodiscard]] std::uint32_t config_version() const noexcept;
 
-    // Takes the rate loop's and the angle loop's settings, the gyro cut-off and the motor idle
-    // from `cfg`, in flight, for tuning: the controllers keep their state. The rest of `cfg` is
+    // Takes the rate loop's and the angle loop's settings, the sticks' smoothing, the gyro
+    // cut-off and the motor idle from `cfg`, in flight, for tuning: the controllers keep their
+    // state. The rest of `cfg` is
     // ignored; the step, the calibration, the estimator, arming and runaway takeoff prevention
     // are set once, by the constructor.
     void set_config(const Config& cfg) noexcept;
@@ -119,6 +126,7 @@ private:
     GyroCalibrator calibrator_;
     AttitudeEstimator estimator_;
     Pt1Filter3 gyro_filter_;
+    StickShaper sticks_;
     RateController rates_;
     Arming arming_;
     RunawayGuard runaway_;

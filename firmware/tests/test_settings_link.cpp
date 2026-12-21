@@ -161,8 +161,8 @@ struct Fixture {
 
 } // namespace
 
-TEST_CASE("There are 35 settings and setting 3 is the angle limit, as the examples have it") {
-    CHECK(fw::setting_count() == 35);
+TEST_CASE("There are 42 settings and setting 3 is the angle limit, as the examples have it") {
+    CHECK(fw::setting_count() == 42);
     REQUIRE(fw::setting_info(3));
     CHECK(fw::setting_info(3)->name == "angle.max_tilt_deg");
 }
@@ -211,7 +211,7 @@ TEST_CASE("SET moves a value outside the limits to the nearest limit") {
 
 TEST_CASE("SETTING past the end is refused") {
     Fixture f;
-    std::array<std::uint8_t, 2> data{35, 0};
+    std::array<std::uint8_t, 2> data{42, 0};
     std::array<std::uint8_t, proto::kMspMaxPacket> request{};
     const auto size =
         proto::msp_encode(proto::MspDirection::Request, fw::kMsgSetting, data, request);

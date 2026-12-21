@@ -9,14 +9,20 @@ namespace fc {
 
 AttitudeCommand attitude_command_from_rc(const RcInput& rc, const AngleConfig& cfg,
                                          const RateConfig& rates) noexcept {
-    const Vec3 rate = rate_setpoint_dps(rc, rates);
+    return attitude_command_from_rates(rate_setpoint_dps(rc, rates), rc.throttle, cfg, rates);
+}
+
+AttitudeCommand attitude_command_from_rates(Vec3 stick_rate_dps, float throttle,
+                                            const AngleConfig& cfg,
+                                            const RateConfig& rates) noexcept {
+    const Vec3 rate = stick_rate_dps;
     const Vec3 full = full_stick_rate_dps(rates);
     const auto share = [](float r, float at_full) { return at_full > 0.0F ? r / at_full : 0.0F; };
     AttitudeCommand cmd;
     cmd.roll_deg = share(rate.x, full.x) * cfg.max_tilt_deg;
     cmd.pitch_deg = share(rate.y, full.y) * cfg.max_tilt_deg;
     cmd.yaw_rate_dps = rate.z;
-    cmd.throttle = rc.throttle;
+    cmd.throttle = throttle;
     return cmd;
 }
 
