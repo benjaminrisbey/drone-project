@@ -189,9 +189,24 @@ What writing it settled:
 - **The power supply is the chip's own regulator,** the LDO. The H743 has no other built in,
   and both firmwares choose it.
 
-Still to decide: when to turn the CPU's caches on. They are off, which costs speed. The
-instruction cache is safe to turn on; the data cache needs the DMA buffers' memory marked as not
-cached first (the linker script says how).
+- **The instruction cache is on,** switched on last in `board::init()`. Without it every
+  instruction is fetched from flash, three bus cycles a read at this speed; with it the code
+  that is running is where the CPU has it at once. It holds only code read from flash, so
+  nothing has to be kept in step with it: no DMA touches what it holds, and the one part of
+  flash the firmware writes, the settings' sector, has no code in it. A restart switches it
+  off, which is how the jump to the chip's loader finds it.
+
+Measured on the board on 20 December 2026, the same firmware with the cache off and on: the
+slowest control step in 20 s, disarmed, went from 60 to 47 µs, and the one step that is slow,
+the step a flight log begins in, from 357 to 180 µs. In the self-test (the debug
+build), reading the settings' sector went from 9.2 to 6.2 ms and a DShot600 frame, with the
+work of building it, from 56 to 46 µs. What waits for hardware didn't move: a battery reading,
+35 µs; 32 KiB from the card, 3.1 ms. The self-test passed all 24 of its checks with the cache
+on, the fault handler's and the three that erase and write the settings' sector among them, and
+the firmware still restarted into the chip's loader when asked.
+
+Still to decide: when to turn the data cache on. It is off, which costs speed, and needs the
+DMA buffers' memory marked as not cached first (the linker script says how).
 
 ## Step 2: the self-test, over USB
 
@@ -692,9 +707,10 @@ LIVE > t=56115 ms, disarmed, won't arm: no radio link, flags: angle mode  [0.3 m
   62 to 64; with the battery's poll taken out of the loop, 56; with the poll moved to once a
   step, 62; and the final build, which has the poll and differs from the first only in a few
   lines that run once at start-up, 56. The battery isn't read inside a step, and no build
-  changed a step's own code. The CPU's caches are off, and without them a program's speed
-  depends on where each build happens to put its code in flash, which is the likely cause and
-  hasn't been shown. A step has 1000 us.
+  changed a step's own code. The CPU's caches were off then, and without them a program's
+  speed depends on where each build happens to put its code in flash, which is the likely
+  cause and hasn't been shown. (The instruction cache has been on since
+  [20 December](#step-1-build-and-blink).) A step has 1000 us.
 
 ### With a battery
 
