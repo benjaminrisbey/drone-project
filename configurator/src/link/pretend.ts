@@ -321,11 +321,18 @@ function pretendSettings(): Setting[] {
   }
   for (const axis of ['roll', 'pitch', 'yaw']) {
     const isYaw = axis === 'yaw'
-    add(`rates.${axis}.kp`, '', 0, 0.05, isYaw ? 0.003 : 0.0012)
-    add(`rates.${axis}.ki`, '', 0, 0.05, isYaw ? 0.007 : 0.003)
-    add(`rates.${axis}.kd`, '', 0, 0.001, isYaw ? 0 : 0.000016)
-    add(`rates.${axis}.i_limit`, '', 0, 1, 0.15)
-    add(`rates.${axis}.output_limit`, '', 0, 1, 1)
+    const isPitch = axis === 'pitch'
+    add(`rates.${axis}.kp`, '', 0, 0.05, isPitch ? 0.00151 : 0.00144)
+    add(`rates.${axis}.ki`, '', 0, 0.05, isPitch ? 0.0205 : 0.0196)
+    add(
+      `rates.${axis}.kd`,
+      '',
+      0,
+      0.001,
+      isYaw ? 0 : isPitch ? 0.000018 : 0.000016,
+    )
+    add(`rates.${axis}.i_limit`, '', 0, 1, isYaw ? 0.32 : 0.4)
+    add(`rates.${axis}.output_limit`, '', 0, 1, isYaw ? 0.4 : 0.5)
     add(`rates.${axis}.d_cutoff_hz`, 'Hz', 0, 500, 50)
   }
   add('rates.i_throttle_min', '', 0, 0.5, 0.05)
@@ -341,5 +348,18 @@ function pretendSettings(): Setting[] {
   for (const axis of ['roll', 'pitch', 'yaw']) {
     add(`rates.expo.${axis}`, '', 0, 1, 0)
   }
+  for (const axis of ['roll', 'pitch', 'yaw']) {
+    add(
+      `rates.${axis}.kf`,
+      '',
+      0,
+      0.00007,
+      axis === 'pitch' ? 0.0000086 : 0.0000083,
+    )
+  }
+  add('rates.iterm_relax_cutoff_hz', 'Hz', 0, 50, 15)
+  add('rates.tpa_rate', '', 0, 1, 0.65)
+  add('rates.tpa_breakpoint', '', 0, 0.99, 0.35)
+  add('sticks.smoothing_factor', '', 0, 250, 30)
   return settings
 }

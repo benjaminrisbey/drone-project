@@ -66,9 +66,9 @@ The fields Betaflight logs by default, in its names and units:
 | Fields | What | Units |
 |---|---|---|
 | `loopIteration`, `time` | Steps since arming; the step's time | µs |
-| `axisP`, `axisI`, `axisD`, `axisF` | The rate loop's terms, roll, pitch, yaw | 1000 is the mixer's whole range. `axisF` is 0: we have no feedforward |
+| `axisP`, `axisI`, `axisD`, `axisF` | The rate loop's terms, roll, pitch, yaw | 1000 is the mixer's whole range. `axisF` is the feedforward term |
 | `rcCommand` | The sticks | Roll, pitch, yaw −500 to 500; throttle 1000 to 2000 |
-| `setpoint` | The rates asked for, then the throttle | °/s; 0 to 1000 |
+| `setpoint` | The rates asked for, then the throttle, both after the sticks' smoothing (`rcCommand` is before it) | °/s; 0 to 1000 |
 | `vbatLatest` | The battery | 0.01 V |
 | `gyroADC`, `gyroUnfilt` | The gyro after its filter, and before | °/s |
 | `accSmooth` | The accelerometer | 2048 is 1 g |

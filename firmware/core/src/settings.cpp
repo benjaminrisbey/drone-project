@@ -81,6 +81,18 @@ constexpr std::array kRows{
     Row{"rates.expo.roll", "", 0.0F, 1.0F, FW_FIELD(rates.expo.x)},
     Row{"rates.expo.pitch", "", 0.0F, 1.0F, FW_FIELD(rates.expo.y)},
     Row{"rates.expo.yaw", "", 0.0F, 1.0F, FW_FIELD(rates.expo.z)},
+    // Feedforward: the push a moving stick gives, per degree a second of its speed each second.
+    // Up to four times Betaflight's default.
+    Row{"rates.roll.kf", "", 0.0F, 0.00007F, FW_FIELD(rates.roll.kf)},
+    Row{"rates.pitch.kf", "", 0.0F, 0.00007F, FW_FIELD(rates.pitch.kf)},
+    Row{"rates.yaw.kf", "", 0.0F, 0.00007F, FW_FIELD(rates.yaw.kf)},
+    // 0 turns I-term relax off. Betaflight's own limits: 1 to 50.
+    Row{"rates.iterm_relax_cutoff_hz", "Hz", 0.0F, 50.0F, FW_FIELD(rates.iterm_relax_cutoff_hz)},
+    // How much of D comes off by full throttle, and the throttle it starts at.
+    Row{"rates.tpa_rate", "", 0.0F, 1.0F, FW_FIELD(rates.tpa_rate)},
+    Row{"rates.tpa_breakpoint", "", 0.0F, 0.99F, FW_FIELD(rates.tpa_breakpoint)},
+    // The sticks' smoothing: Betaflight's rc_smoothing_auto_factor, 0 the lightest.
+    Row{"sticks.smoothing_factor", "", 0.0F, 250.0F, FW_FIELD(sticks.smoothing_factor)},
 };
 
 #undef FW_FIELD

@@ -78,7 +78,9 @@ TEST_CASE("controller in the sim: the simulation's motor commands are exactly up
         for (long i = 0; i < steps; ++i) {
             const std::optional<sim::HardHit> hit = sim::step(s, phase.rc, flight_test::kDt);
             const fc::State& fc_state = s.controller.state();
-            const fc::MotorOutputs twin_out = twin.update(s.imu_sample, phase.rc, flight_test::kDt);
+            // What the simulation's radio sent: the sticks, with the frame's count.
+            const fc::MotorOutputs twin_out =
+                twin.update(s.imu_sample, s.rc_sent, flight_test::kDt);
             REQUIRE(twin_out.m == fc_state.motors.m);
             highest_m = std::max(highest_m, -s.quad.state().position_m.z);
             saw_angle = saw_angle || (fc_state.arm_state != fc::ArmState::Disarmed &&

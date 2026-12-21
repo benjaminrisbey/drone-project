@@ -13,15 +13,15 @@ void Pid::set_gains(const PidGains& gains) noexcept {
     integral_ = std::clamp(integral_, -gains_.i_limit, gains_.i_limit);
 }
 
-float Pid::update(float setpoint, float measurement, float dt, bool integrate) noexcept {
+float Pid::update(float setpoint, float measurement, float dt, const PidStep& step) noexcept {
     const float error = setpoint - measurement;
 
     terms_.p = gains_.kp * error;
 
-    if (integrate) {
-        integral_ =
-            std::clamp(integral_ + (gains_.ki * error * dt), -gains_.i_limit, gains_.i_limit);
-    }
+    // `!(a > b)` is also true for a share that isn't a number, which then adds nothing.
+    const float share = !(step.i_share > 0.0F) ? 0.0F : std::min(step.i_share, 1.0F);
+    integral_ =
+        std::clamp(integral_ + (gains_.ki * error * dt * share), -gains_.i_limit, gains_.i_limit);
     terms_.i = integral_;
 
     terms_.d = 0.0F;
@@ -31,12 +31,16 @@ float Pid::update(float setpoint, float measurement, float dt, bool integrate) n
             d_filter_cutoff_hz_ = gains_.d_cutoff_hz;
             d_filter_dt_ = dt;
         }
-        terms_.d = d_filter_.apply(-gains_.kd * (measurement - last_measurement_) / dt);
+        // The filter runs on the whole D, so a change of scale doesn't jolt what it holds.
+        terms_.d =
+            d_filter_.apply(-gains_.kd * (measurement - last_measurement_) / dt) * step.d_scale;
     }
     last_measurement_ = measurement;
     has_last_ = true;
 
-    float out = terms_.p + terms_.i + terms_.d;
+    terms_.f = gains_.kf * step.setpoint_rate;
+
+    float out = terms_.p + terms_.i + terms_.d + terms_.f;
     if (gains_.output_limit > 0.0F) {
         out = std::clamp(out, -gains_.output_limit, gains_.output_limit);
     }

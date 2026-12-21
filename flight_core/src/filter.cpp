@@ -82,4 +82,32 @@ Vec3 Pt2Filter3::value() const noexcept {
     return second_.value();
 }
 
+Pt3Filter::Pt3Filter(float cutoff_hz, float dt) noexcept {
+    configure(cutoff_hz, dt);
+}
+
+void Pt3Filter::configure(float cutoff_hz, float dt) noexcept {
+    for (Pt1Filter& stage : stages_) {
+        stage.configure(cutoff_hz * kPt3CutoffCorrection, dt);
+    }
+}
+
+float Pt3Filter::apply(float input) noexcept {
+    float value = input;
+    for (Pt1Filter& stage : stages_) {
+        value = stage.apply(value);
+    }
+    return value;
+}
+
+void Pt3Filter::reset(float value) noexcept {
+    for (Pt1Filter& stage : stages_) {
+        stage.reset(value);
+    }
+}
+
+float Pt3Filter::value() const noexcept {
+    return stages_[2].value();
+}
+
 } // namespace fc

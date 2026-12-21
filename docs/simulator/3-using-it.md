@@ -71,6 +71,14 @@ quad won't arm) and ARM off. A missing MODE reads down instead: angle mode.
 With none, the caller must send false, as both windows do: the quad then won't arm, and in
 flight goes into [failsafe](../flight-controller/4-arming-and-failsafe.md#failsafe).
 
+**The sticks reach the controller in frames,** as a real radio's do, and the controller
+[smooths them and works out its feedforward](../flight-controller/3-settings.md#the-sticks) by
+how often they come. `sim::step()` counts a new frame (`fc::RcInput::frame`) 150 times a second
+of simulated time: `SimState::radio_hz`, a common rate for the links quads are flown with.
+`SimRunner::advance()` counts one each time it is called instead, since a window reads its
+joystick once for each picture it draws: 60 a second on a 60 Hz screen, which the controller
+smooths more heavily, as it would a slow radio.
+
 ## The link to the flight controller
 
 A step reaches the controller only through an `FcLink` (`fc_link.hpp`): the IMU sample and sticks
@@ -89,12 +97,12 @@ controller. A step returns its hard hit, if any, and knows nothing of edges or p
 sim::SimState s; // s = sim::SimState{} starts again, and clears the map and settings too
 fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle);
 rc.roll = 0.5F;
-flight_test::run(s, rc, 1.5F); // 1,500 steps on these sticks
+flight_test::run(s, rc, 1.5F); // 1.5 s on these sticks
 ```
 
 [`flight_helpers.hpp`](https://github.com/benjaminrisbey/drone-project/blob/main/sim/tests/flight_helpers.hpp)
 has `idle()`, `run()`, `hover_throttle()` and `take_off()`, which arms and leaves the quad
-hovering at 20 m. The acro step-response flight is in
+hovering at 20 m. The acro step-response flight, a stick flicked over in 40 ms, is in
 [`acro_step.hpp`](https://github.com/benjaminrisbey/drone-project/blob/main/sim/tests/acro_step.hpp)
 because [Unreal's](5-unreal.md#tests) automation test flies it too. How to run the tests is on
 [Changing it](7-changing-it.md#tests).

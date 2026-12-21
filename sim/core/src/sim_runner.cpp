@@ -13,7 +13,10 @@ SimSnapshot SimRunner::advance(float frame_time_s, const fc::RcInput& rc,
     if (commands.reset) {
         reset();
     }
+    // The sticks were read once for this frame: one reading of the radio's, counted.
     sticks_ = rc;
+    sticks_.frame = ++frames_;
+    state_.radio_hz = 0.0F; // the count above is the one the controller goes by
 
     SimEvents events;
     const int steps = clock_.advance(frame_time_s);

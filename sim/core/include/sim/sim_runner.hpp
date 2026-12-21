@@ -88,7 +88,8 @@ private:
     StepClock clock_;
     InProcessLink link_{state_.controller};
     std::optional<Bounds> bounds_;
-    fc::RcInput sticks_{}; // this frame's
+    fc::RcInput sticks_{};   // this frame's
+    std::uint32_t frames_{}; // how many times the sticks have been handed over
 };
 
 } // namespace sim

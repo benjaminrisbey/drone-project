@@ -34,6 +34,12 @@ struct RcInput {
     bool rth_switch{};
     Mode mode{Mode::Angle};
     bool link_ok{};
+    // Counts the readings from the radio: whoever fills this in changes it each time a new one
+    // has come (the firmware gives its receiver's count of frames, a window its count of
+    // frames drawn). The flight controller takes the sticks in when it changes, and measures
+    // from it how often they are read, to smooth them by (stick_shaper.hpp). Left alone, the
+    // sticks are taken in 100 times a second, as from a radio that sends that many.
+    std::uint32_t frame{};
 };
 
 // Normalised motor commands, 0 .. 1 each (0 stops the motor), in Betaflight motor order

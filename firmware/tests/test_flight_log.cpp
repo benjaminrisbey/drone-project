@@ -99,9 +99,9 @@ int disarm_reason(const std::string& log) {
 
 TEST_CASE("Flight log: a frame in Betaflight's units, on its axes") {
     fc::State s;
-    s.pid[0] = {.p = 0.1F, .i = 0.02F, .d = -0.003F};
-    s.pid[1] = {.p = 0.2F};
-    s.pid[2] = {.p = 0.3F};
+    s.pid[0] = {.p = 0.1F, .i = 0.02F, .d = -0.003F, .f = 0.05F};
+    s.pid[1] = {.p = 0.2F, .f = 0.01F};
+    s.pid[2] = {.p = 0.3F, .f = -0.004F};
     s.rate_setpoint_dps = {.x = 100.0F, .y = -50.0F, .z = 20.0F};
     s.command.throttle = 0.4F;
     s.gyro_dps = {.x = 10.0F, .y = 20.0F, .z = 30.0F};
@@ -120,7 +120,7 @@ TEST_CASE("Flight log: a frame in Betaflight's units, on its axes") {
     CHECK(m.p == Three{100, -200, -300});
     CHECK(m.i[0] == 20);
     CHECK(m.d[0] == -3);
-    CHECK(m.f == Three{});
+    CHECK(m.f == Three{50, -10, 4});
     // The sticks times 500, its yaw negative to the right; the throttle 1000 .. 2000.
     CHECK(m.rc_command == Four{250, 250, -250, 1300});
     CHECK(m.setpoint == Four{100, 50, -20, 400});
@@ -156,6 +156,10 @@ TEST_CASE("Flight log: the header names Betaflight 4.5's format, and the setting
     cfg.rates.roll.kp = 0.00144F;
     cfg.rates.roll.ki = 0.0196F;
     cfg.rates.roll.kd = 0.000016F;
+    // Betaflight's own F, 120, 125 and 120, through its scale: x 0.013754 x 0.01 / 1000.
+    cfg.rates.roll.kf = 0.0000165F;
+    cfg.rates.pitch.kf = 0.0000172F;
+    cfg.rates.yaw.kf = 0.0000165F;
     std::array<std::uint8_t, 4096> out{};
     proto::BlackboxHeader h{out};
     fw::flight_log_header(h, cfg, "0.1.0", "TBS-LUCID-H7", 25004);
@@ -165,13 +169,49 @@ TEST_CASE("Flight log: the header names Betaflight 4.5's format, and the setting
          {"H Product:Blackbox flight data recorder by Nicholas Sherlock\n",
           "H Firmware type:Cleanflight\n",
           "H Firmware revision:drone-project 0.1.0 (as Betaflight 4.5.0) TBS-LUCID-H7\n",
-          "H rollPID:45,80,30\n", "H rates_type:3\n", "H rc_rates:7,7,7\n", "H rates:67,67,67\n",
-          "H rc_expo:0,0,0\n", "H looptime:1000\n", "H vbatref:2500\n", "H motorOutput:48,2047\n",
-          "H gyro_scale:0x3f800000\n", "H gyro_lpf1_static_hz:60\n", "H acc_lpf_hz:2500\n",
-          "H dshot_idle_value:550\n"}) {
+          "H rollPID:45,80,30\n",
+          "H rates_type:3\n",
+          "H rc_rates:7,7,7\n",
+          "H rates:67,67,67\n",
+          "H rc_expo:0,0,0\n",
+          "H looptime:1000\n",
+          "H vbatref:2500\n",
+          "H motorOutput:48,2047\n",
+          "H gyro_scale:0x3f800000\n",
+          "H gyro_lpf1_static_hz:60\n",
+          "H acc_lpf_hz:2500\n",
+          "H dshot_idle_value:550\n",
+          "H ff_weight:120,125,120\n",
+          "H feedforward_averaging:1\n",
+          "H feedforward_smooth_factor:65\n",
+          "H feedforward_jitter_factor:7\n",
+          "H feedforward_boost:15\n",
+          "H feedforward_max_rate_limit:90\n",
+          "H iterm_relax:1\n",
+          "H iterm_relax_type:1\n",
+          "H iterm_relax_cutoff:15\n",
+          "H tpa_mode:1\n",
+          "H tpa_rate:65\n",
+          "H tpa_breakpoint:1350\n",
+          "H rc_smoothing:1\n",
+          "H rc_smoothing_auto_factor:30\n",
+          "H rc_smoothing_auto_factor_throttle:30\n"}) {
         CAPTURE(line);
         CHECK(text.find(line) != std::string::npos);
     }
+    INFO("the header is " << h.size() << " bytes");
+    CHECK(h.size() < 3072); // the room the firmware keeps for it (FlightLog::header_)
+}
+
+TEST_CASE("Flight log: the header says I-term relax is off when it has no cut-off") {
+    fc::Config cfg;
+    cfg.rates.iterm_relax_cutoff_hz = 0.0F;
+    std::array<std::uint8_t, 4096> out{};
+    proto::BlackboxHeader h{out};
+    fw::flight_log_header(h, cfg, "0.1.0", "TBS-LUCID-H7", 25004);
+    REQUIRE(h.ok());
+    const std::string text(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(h.size()));
+    CHECK(text.find("H iterm_relax:0\n") != std::string::npos);
 }
 
 TEST_CASE("Flight log: arming begins a log, each armed step adds a frame, disarming ends it") {

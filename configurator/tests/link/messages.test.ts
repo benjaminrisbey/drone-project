@@ -49,7 +49,7 @@ import { exampleData, examplePacket } from '../helpers/packets.ts'
 // What the example packets in firmware/tests/settings_link/packets.txt carry.
 const HELLO_FIELDS: Hello = {
   listVersion: 3,
-  settingCount: 35,
+  settingCount: 42,
   firmwareVersion: '0.1.0',
   board: 'TBS-LUCID-H7',
 }

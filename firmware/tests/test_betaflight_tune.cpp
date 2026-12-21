@@ -22,6 +22,7 @@ namespace {
 constexpr double kPtermScale = 0.032029;
 constexpr double kItermScale = 0.244381;
 constexpr double kDtermScale = 0.000529;
+constexpr double kFeedforwardScale = 0.013754 * 0.01; // F is a percentage
 constexpr double kMixerScaling = 1000.0;
 
 // The file's settings, as the settings page reads them: `name = value`, # for a comment.
@@ -58,7 +59,7 @@ std::optional<std::size_t> setting_index(const std::string& name) {
 
 TEST_CASE("The Betaflight tune names only settings the firmware has, each inside its limits") {
     const auto tune = load_tune();
-    REQUIRE(tune.size() == 26);
+    REQUIRE(tune.size() == 33);
     for (const auto& [name, value] : tune) {
         INFO(name);
         const auto index = setting_index(name);
@@ -96,6 +97,18 @@ TEST_CASE("The Betaflight tune is Betaflight's default PIDs, through Betaflight'
     CHECK_THAT(tune.at("rates.roll.i_limit"), WithinRel(0.8 * 0.5, 1e-9));
     CHECK_THAT(tune.at("rates.pitch.i_limit"), WithinRel(0.8 * 0.5, 1e-9));
     CHECK_THAT(tune.at("rates.yaw.i_limit"), WithinRel(0.8 * 0.4, 1e-9));
+
+    // Half of F 120, 125 and 120 (the file says why half).
+    check("rates.roll.kf", 0.5 * 120, kFeedforwardScale);
+    check("rates.pitch.kf", 0.5 * 125, kFeedforwardScale);
+    check("rates.yaw.kf", 0.5 * 120, kFeedforwardScale);
+
+    // iterm_relax_cutoff 15; tpa_rate 65, a percentage; tpa_breakpoint 1350, a throttle from
+    // 1000 to 2000; rc_smoothing_auto_factor 30.
+    CHECK(tune.at("rates.iterm_relax_cutoff_hz") == 15.0);
+    CHECK(tune.at("rates.tpa_rate") == 65 / 100.0);
+    CHECK_THAT(tune.at("rates.tpa_breakpoint"), WithinRel((1350 - 1000) / 1000.0, 1e-9));
+    CHECK(tune.at("sticks.smoothing_factor") == 30.0);
 
     // Angle strength 50 is 50 / 10 deg/s per degree (pid_init.c), and angle_limit is 60.
     CHECK(tune.at("angle.kp") == 5.0);

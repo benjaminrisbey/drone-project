@@ -55,6 +55,15 @@ void run(fc::FlightController& ctrl, const fc::ImuSample& imu, const fc::RcInput
     }
 }
 
+// Long enough for the sticks' smoothing to have caught up with a stick or the throttle that has
+// just been moved (stick_shaper.hpp): a tenth of a second, 46 of its time constants. A test of
+// what the controller does with the sticks, not of how soon, runs this after moving them.
+constexpr std::uint32_t kSettleSteps = 100;
+
+void settle(fc::FlightController& ctrl, const fc::ImuSample& imu, const fc::RcInput& rc) {
+    run(ctrl, imu, rc, kSettleSteps);
+}
+
 // Powered up still and level with ARM off, so the gyro calibrates; then ARM on, throttle down.
 fc::FlightController armed(fc::Mode mode = fc::Mode::Acro, const fc::Config& cfg = {}) {
     fc::FlightController ctrl(cfg);
@@ -342,7 +351,7 @@ TEST_CASE("flight controller: in acro the sticks set the rates, scaled by the co
     rc.roll = 0.5F;
     rc.pitch = 0.5F; // forward: nose down
     rc.yaw = -0.5F;
-    ctrl.update(still(), rc, kDt);
+    settle(ctrl, still(), rc);
     CHECK(ctrl.state().mode == fc::Mode::Acro);
     CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(100.0, 1e-3));
     CHECK_THAT(ctrl.state().rate_setpoint_dps.y, WithinAbs(-150.0, 1e-3));
@@ -360,7 +369,7 @@ TEST_CASE("flight controller: in angle mode the sticks set a tilt, and its error
     rc.roll = 1.0F;
     rc.pitch = -0.5F; // pulled back: nose up
     rc.yaw = 0.5F;
-    ctrl.update(still(), rc, kDt);
+    settle(ctrl, still(), rc);
     CHECK(ctrl.state().mode == fc::Mode::Angle);
     CHECK_THAT(ctrl.state().command.roll_deg, WithinAbs(20.0, 1e-4));
     CHECK_THAT(ctrl.state().command.pitch_deg, WithinAbs(10.0, 1e-4));
@@ -395,7 +404,7 @@ fc::RcInput angle_throttle(float throttle) {
 TEST_CASE("flight controller: angle mode levels from the estimate", "[flight_controller]") {
     fc::FlightController ctrl = armed_on_a_slope(10.0F);
     // Throttle up, sticks centred: back towards level at kp 6 dps per degree.
-    ctrl.update(still(10.0F), angle_throttle(0.5F), kDt);
+    settle(ctrl, still(10.0F), angle_throttle(0.5F));
     CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-60.0, 0.1));
     CHECK_THAT(ctrl.state().rate_setpoint_dps.y, WithinAbs(0.0, 0.1));
 }
@@ -416,12 +425,13 @@ TEST_CASE("flight controller: angle mode's levelling grows with the throttle unt
           "reaches takeoff_throttle, and then stays whole until disarmed",
           "[flight_controller]") {
     fc::FlightController ctrl = armed_on_a_slope(10.0F);
-    ctrl.update(still(10.0F), angle_throttle(0.125F), kDt); // half of 0.25
+    settle(ctrl, still(10.0F), angle_throttle(0.125F)); // half of 0.25
     CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-30.0, 0.1));
-    ctrl.update(still(10.0F), angle_throttle(0.25F), kDt);
+    // Just past it: the smoothed throttle closes on what the stick asks and needn't ever equal it.
+    settle(ctrl, still(10.0F), angle_throttle(0.26F));
     CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-60.0, 0.1));
     // Raised once, it stays whole with the throttle down again, as in a flip in the air.
-    ctrl.update(still(10.0F), angle_throttle(0.0F), kDt);
+    settle(ctrl, still(10.0F), angle_throttle(0.0F));
     CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-60.0, 0.1));
 
     // Disarmed and armed again: back to the share.
@@ -444,18 +454,20 @@ TEST_CASE("flight controller: before take-off the throttle down clears the I ter
     run(ctrl, still(), rc, 200);
     REQUIRE(ctrl.state().pid[0].i > 0.05F);
     rc.throttle = 0.0F;
-    ctrl.update(still(), rc, kDt);
+    settle(ctrl, still(), rc);
     CHECK(ctrl.state().pid[0].i == 0.0F);
 
     // Taken off: the throttle past takeoff_throttle once. Down again, as in a flip, the I term
     // holds still.
     rc.throttle = 0.3F;
     run(ctrl, still(), rc, 200);
-    const float gathered = ctrl.state().pid[0].i;
-    REQUIRE(gathered > 0.05F);
+    REQUIRE(ctrl.state().pid[0].i > 0.05F);
     rc.throttle = 0.0F;
-    run(ctrl, still(), rc, 10);
-    CHECK(ctrl.state().pid[0].i == gathered);
+    settle(ctrl, still(), rc); // the smoothed throttle comes down through the floor
+    const float held = ctrl.state().pid[0].i;
+    CHECK(held > 0.05F);
+    run(ctrl, still(), rc, 200);
+    CHECK(ctrl.state().pid[0].i == held);
 }
 
 TEST_CASE("flight controller: a quad that races off as it takes off is disarmed, until ARM is "
@@ -489,11 +501,12 @@ TEST_CASE("flight controller: a quad that races off as it takes off is disarmed,
 
 TEST_CASE("flight controller: after a steady take-off, hard flying never disarms",
           "[flight_controller]") {
-    // Half a second at 40 % throttle with no push to speak of stands runaway prevention down.
+    // Half a second at 40 % throttle or more with no push to speak of stands runaway prevention
+    // down. (45 %: the smoothed throttle closes on the stick's and needn't ever equal it.)
     fc::FlightController ctrl = armed();
     fc::RcInput rc = sticks(true);
-    rc.throttle = 0.4F;
-    run(ctrl, still(), rc, 600);
+    rc.throttle = 0.45F;
+    run(ctrl, still(), rc, 700);
     fc::ImuSample rolling = still();
     rolling.gyro_dps.x = 500.0F; // enough to trip it before the stand-down
     run(ctrl, rolling, rc, 300);
@@ -558,6 +571,7 @@ TEST_CASE("flight controller: level and still, every motor gets the throttle",
     fc::FlightController ctrl = armed();
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.4F;
+    settle(ctrl, still(), rc);
     const fc::MotorOutputs out = ctrl.update(still(), rc, kDt);
     for (const float m : out.m) {
         CHECK_THAT(m, WithinAbs(0.4, 1e-6));
@@ -582,6 +596,7 @@ TEST_CASE("flight controller: a roll rate error speeds up the motors that turn t
         fc::RcInput rc = sticks(true);
         rc.throttle = 0.5F;
         rc.roll = 0.5F;
+        settle(ctrl, still(), rc);
         const fc::MotorOutputs out = ctrl.update(still(), rc, kDt);
         CHECK(out.m[2] > out.m[0]);
         CHECK(out.m[3] > out.m[1]);
@@ -629,7 +644,7 @@ TEST_CASE("flight controller: the rate PIDs' gains come from the config", "[flig
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.5F;
     rc.roll = 0.25F; // 90 dps
-    ctrl.update(still(), rc, kDt);
+    settle(ctrl, still(), rc);
     CHECK_THAT(ctrl.state().pid[0].p, WithinAbs(0.002 * 90.0, 1e-5));
     CHECK_THAT(ctrl.state().pid[0].output, WithinAbs(0.002 * 90.0, 1e-5));
 }
@@ -671,7 +686,7 @@ TEST_CASE("flight controller: set_config changes the gains in flight, still arme
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.5F;
     rc.roll = 0.25F; // 90 dps
-    ctrl.update(still(), rc, kDt);
+    settle(ctrl, still(), rc);
     CHECK(ctrl.state().arm_state == fc::ArmState::Armed);
     CHECK(ctrl.config().rates.roll.kp == 0.002F);
     CHECK_THAT(ctrl.state().pid[0].p, WithinAbs(0.002 * 90.0, 1e-5));
@@ -828,7 +843,10 @@ TEST_CASE("flight controller: how far the throttle must be raised comes from the
     fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.15F; // above the idle, so the motors follow it, uncorrected
-    CHECK(all_at(ctrl.update(rolling_right(), rc, kDt), 0.15F));
+    settle(ctrl, rolling_right(), rc);
+    for (const float m : ctrl.update(rolling_right(), rc, kDt).m) {
+        CHECK_THAT(m, WithinAbs(0.15, 1e-6));
+    }
     CHECK_FALSE(ctrl.state().throttle_raised);
     rc.throttle = 0.2F;
     const fc::MotorOutputs out = ctrl.update(rolling_right(), rc, kDt);
@@ -849,7 +867,7 @@ TEST_CASE("flight controller: disarming forgets that the throttle was raised",
     ctrl.update(still(), rc, kDt);
     CHECK_FALSE(ctrl.state().throttle_raised);
 
-    ctrl.update(still(), sticks(false), kDt);
+    settle(ctrl, still(), sticks(false)); // the throttle down
     ctrl.update(still(), sticks(true), kDt);
     REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
     CHECK_FALSE(ctrl.state().throttle_raised);
@@ -989,7 +1007,7 @@ TEST_CASE("flight controller: a sample with a NaN or an infinity flies on the la
     fc::FlightController ctrl = armed();
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.4F;
-    ctrl.update(still(), rc, kDt);
+    settle(ctrl, still(), rc);
 
     // As Betaflight flies on its last reading: the motors don't stop for one bad sample.
     const fc::MotorOutputs held = ctrl.update(with_value(field, bad), rc, kDt);
@@ -1114,4 +1132,148 @@ TEST_CASE("flight controller: with zero inputs it stays stopped", "[flight_contr
     CHECK(stopped(ctrl.state().motors));
     CHECK_FALSE(ctrl.state().imu_fault);
     CHECK(std::isfinite(ctrl.state().attitude.w));
+}
+
+// ---------------------------------------------------------------------------
+// The sticks' smoothing and feedforward, through the whole controller
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Steps the controller with a radio that sends a frame every 7 steps (143 a second), the sticks
+// as `at(step)` gives them. Returns the last state.
+template <typename SticksAt>
+fc::State fly_with_radio(fc::FlightController& ctrl, std::uint32_t steps, SticksAt at) {
+    fc::RcInput sent = at(0U);
+    for (std::uint32_t i = 0; i < steps; ++i) {
+        if (i % 7U == 0U) {
+            sent = at(i);
+            sent.frame = 1U + (i / 7U);
+        }
+        ctrl.update(still(), sent, kDt);
+    }
+    return ctrl.state();
+}
+
+} // namespace
+
+TEST_CASE("flight controller: it measures how often the radio's frames come",
+          "[flight_controller]") {
+    fc::FlightController ctrl;
+    CHECK(ctrl.state().rc_frames_hz == fc::kStickFramesAssumedHz);
+    const fc::State state = fly_with_radio(ctrl, 1000, [](std::uint32_t) { return sticks(false); });
+    CHECK_THAT(state.rc_frames_hz, WithinAbs(1000.0 / 7.0, 1.5));
+}
+
+TEST_CASE("flight controller: in acro a moving stick shows in the F term, and a held one doesn't",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.rates.max_rate_dps = {.x = 1000.0F, .y = 1000.0F, .z = 1000.0F};
+    cfg.rates.center_dps = cfg.rates.max_rate_dps; // a straight line
+    cfg.rates.roll.kf = 0.00001F;
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    fly_with_radio(ctrl, 700, [](std::uint32_t) {
+        fc::RcInput rc = sticks(true);
+        rc.throttle = 0.5F;
+        return rc;
+    });
+    // Roll moved at 3 a second for 0.2 s: 3000 dps a second, so F is 0.00001 x 3000.
+    const fc::State moving = fly_with_radio(ctrl, 200, [](std::uint32_t step) {
+        fc::RcInput rc = sticks(true);
+        rc.throttle = 0.5F;
+        rc.roll = static_cast<float>(step) * kDt * 3.0F;
+        return rc;
+    });
+    CHECK_THAT(moving.pid[0].f, WithinAbs(0.03, 0.002));
+    CHECK(moving.pid[1].f == 0.0F);
+    // Held where it got to: nothing.
+    const fc::State held = fly_with_radio(ctrl, 300, [](std::uint32_t) {
+        fc::RcInput rc = sticks(true);
+        rc.throttle = 0.5F;
+        rc.roll = 0.6F;
+        return rc;
+    });
+    CHECK(std::fabs(held.pid[0].f) < 1e-4F);
+    CHECK_THAT(held.rate_setpoint_dps.x, WithinAbs(600.0, 0.1));
+}
+
+TEST_CASE("flight controller: in angle mode roll and pitch get no feedforward, and yaw does",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed(fc::Mode::Angle);
+    const auto hover = [](std::uint32_t) {
+        fc::RcInput rc = sticks(true, fc::Mode::Angle);
+        rc.throttle = 0.5F;
+        return rc;
+    };
+    fly_with_radio(ctrl, 700, hover);
+    const fc::State moving = fly_with_radio(ctrl, 150, [](std::uint32_t step) {
+        fc::RcInput rc = sticks(true, fc::Mode::Angle);
+        rc.throttle = 0.5F;
+        rc.roll = static_cast<float>(step) * kDt * 3.0F;
+        rc.pitch = rc.roll;
+        rc.yaw = rc.roll;
+        return rc;
+    });
+    CHECK(moving.pid[0].f == 0.0F);
+    CHECK(moving.pid[1].f == 0.0F);
+    CHECK(moving.pid[2].f > 0.01F);
+}
+
+TEST_CASE("flight controller: failsafe's command is level with the throttle down at once, and "
+          "takes no feedforward from sticks it can't trust",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed(fc::Mode::Acro);
+    // Flying, the yaw stick on the move, when the link drops.
+    fly_with_radio(ctrl, 700, [](std::uint32_t) {
+        fc::RcInput rc = sticks(true);
+        rc.throttle = 0.5F;
+        return rc;
+    });
+    const fc::State before = fly_with_radio(ctrl, 100, [](std::uint32_t step) {
+        fc::RcInput rc = sticks(true);
+        rc.throttle = 0.5F;
+        rc.yaw = static_cast<float>(step) * kDt * 3.0F;
+        return rc;
+    });
+    REQUIRE(before.pid[2].f > 0.01F);
+    REQUIRE(before.command.throttle > 0.4F);
+    fc::RcInput lost = sticks(true);
+    lost.throttle = 0.5F;
+    lost.yaw = 0.3F;
+    lost.link_ok = false;
+    ctrl.update(still(), lost, kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    // Not eased down through the smoothing: this step.
+    CHECK(ctrl.state().command.throttle == 0.0F);
+    CHECK(ctrl.state().command.yaw_rate_dps == 0.0F);
+    CHECK(ctrl.state().pid[2].f == 0.0F);
+}
+
+TEST_CASE("flight controller: set_config takes the sticks' smoothing in flight",
+          "[flight_controller]") {
+    // The same stick, put over at the same moment, with the lightest smoothing and with a
+    // heavy one: 30 ms on, the light one has arrived and the heavy one hasn't.
+    const auto setpoint_after_30_ms = [](float factor) {
+        fc::FlightController ctrl = armed();
+        fc::Config cfg = ctrl.config();
+        cfg.sticks.smoothing_factor = factor;
+        ctrl.set_config(cfg);
+        REQUIRE(ctrl.config().sticks.smoothing_factor == factor);
+        fc::RcInput rc = sticks(true);
+        run(ctrl, still(), rc, 200);
+        rc.roll = 0.5F;
+        run(ctrl, still(), rc, 30);
+        return ctrl.state().rate_setpoint_dps.x;
+    };
+    // Uncounted, the radio is taken to send 100 a second: cut-offs of 150 Hz and 15 Hz. The
+    // stick is read up to 10 ms after it moved, leaving the filters 20 to 30 ms: 60 or more of
+    // the light one's time constants (0.54 ms a stage), and 4 to 5.5 of the heavy one's
+    // (5.4 ms), by when its three stages are 70 to 90 % of the way.
+    const float light = setpoint_after_30_ms(0.0F);
+    const float heavy = setpoint_after_30_ms(90.0F);
+    INFO("half stick asks for 185 dps: " << light << " with the lightest smoothing, " << heavy
+                                         << " with a factor of 90");
+    CHECK_THAT(light, WithinAbs(185.0, 1.0));
+    CHECK(heavy < 0.9F * light);
+    CHECK(heavy > 0.7F * light);
 }

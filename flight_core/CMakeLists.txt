@@ -13,6 +13,7 @@ add_library(
   src/rate_controller.cpp
   src/rc.cpp
   src/runaway.cpp
+  src/stick_shaper.cpp
   src/version.cpp
 )
 add_library(drone::flight_core ALIAS flight_core)

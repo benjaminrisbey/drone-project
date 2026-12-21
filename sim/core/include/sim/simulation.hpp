@@ -28,6 +28,10 @@ namespace sim {
     return cfg;
 }
 
+// How many frames a second the simulation's radio sends unless told otherwise: a common rate
+// for the radio links quads are flown with (ExpressLRS and Crossfire both have a 150 Hz mode).
+inline constexpr float kRadioHz = 150.0F;
+
 // Everything the simulation steps forward. `state = SimState{}` starts again: the quad on the
 // ground, its motors stopped, the controller just powered up.
 struct SimState {
@@ -38,6 +42,13 @@ struct SimState {
     fc::FlightController controller{controller_config()};
     fc::ImuSample imu_sample{}; // the last sample the controller was given
     std::uint64_t time_us{};    // simulated time
+    // The radio: step() counts a new frame (fc::RcInput::frame) radio_hz times a second of
+    // simulated time, and the controller takes the sticks in at each, as it does a real radio's.
+    // Between frames the sticks it flies on are the last frame's; the switches and the link
+    // reach it at once. 0: step() passes the caller's own count on, for a caller that knows
+    // when its sticks were read (a window counts the frames it draws).
+    float radio_hz{kRadioHz};
+    fc::RcInput rc_sent{}; // what the controller was last given: the sticks, with their count
     // The map's surfaces, owned by whoever loaded the map. None: only the flat ground.
     const Surfaces* surfaces{nullptr};
     // The flat ground's height, world z (down is +): 0 at the take-off point unless a map sets it.
@@ -46,8 +57,9 @@ struct SimState {
     Foliage foliage; // what leaves and bushes do to the quad
 };
 
-// Moves the simulation on by dt seconds with the sticks `rc`, flying the controller at the other
-// end of `link`. Returns the hardest hit that would have crashed a real quad, if there was one.
+// Moves the simulation on by dt seconds with the sticks `rc`, sent by the simulation's radio
+// (SimState::radio_hz), flying the controller at the other end of `link`. Returns the hardest
+// hit that would have crashed a real quad, if there was one.
 std::optional<HardHit> step(SimState& state, FcLink& link, const fc::RcInput& rc, float dt);
 
 // The same, flying the SimState's own controller.

@@ -208,3 +208,75 @@ TEST_CASE("pt2 filter configure changes the cut-off but keeps the output", "[fil
     f.configure(50.0F, kDt);
     CHECK(f.value().x == 2.0F);
 }
+
+// ---------------------------------------------------------------------------
+// Three in a row: PT3
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// How much of a sine at `hz` comes through a PT3 with the cut-off `cutoff_hz`: the biggest
+// output over the second of the two seconds it is fed.
+double pt3_gain_at(float hz, float cutoff_hz) {
+    fc::Pt3Filter f(cutoff_hz, kDt);
+    double biggest = 0.0;
+    const int steps = static_cast<int>(std::lround(2.0F / kDt));
+    for (int i = 0; i < steps; ++i) {
+        const float t = static_cast<float>(i) * kDt;
+        const float out = f.apply(std::sin(2.0F * std::numbers::pi_v<float> * hz * t));
+        if (i >= steps / 2) {
+            biggest = std::max(biggest, static_cast<double>(std::fabs(out)));
+        }
+    }
+    return biggest;
+}
+
+} // namespace
+
+TEST_CASE("pt3 filter with no cut-off passes its input straight through", "[filter]") {
+    fc::Pt3Filter f;
+    CHECK(f.apply(3.5F) == 3.5F);
+    fc::Pt3Filter off(0.0F, kDt);
+    CHECK(off.apply(-2.0F) == -2.0F);
+}
+
+TEST_CASE("pt3 filter is 3 dB down at its cut-off, and far steeper past it than a pt1",
+          "[filter]") {
+    // The three together, not each of them, are at 1 / sqrt 2 at the cut-off.
+    CHECK_THAT(pt3_gain_at(20.0F, 20.0F), WithinAbs(1.0 / std::numbers::sqrt2, 0.02));
+    // Well below it, nearly everything comes through.
+    CHECK(pt3_gain_at(2.0F, 20.0F) > 0.98);
+    // At five times the cut-off each stage's own cut-off (1.96 times it) is 2.55 times below:
+    // each leaves 1 / sqrt(1 + 2.55^2) = 0.365, so the three leave 0.049. A PT1 leaves 0.196.
+    CHECK_THAT(pt3_gain_at(100.0F, 20.0F), WithinAbs(0.049, 0.01));
+}
+
+TEST_CASE("pt3 filter answers a step with no corner at the start and no overshoot", "[filter]") {
+    fc::Pt3Filter f(30.0F, kDt);
+    float last = 0.0F;
+    float first_move = 0.0F;
+    float biggest_move = 0.0F;
+    for (int i = 0; i < 200; ++i) {
+        const float out = f.apply(1.0F);
+        if (i == 0) {
+            first_move = out;
+        }
+        biggest_move = std::max(biggest_move, out - last);
+        CHECK(out >= last); // never back down
+        CHECK(out <= 1.0F); // never past the input
+        last = out;
+    }
+    // A PT1's biggest move is its first. This one starts gently: its first is each stage's
+    // gain cubed (0.31 here, so 0.03), under a third of its biggest.
+    CHECK(first_move < 0.33F * biggest_move);
+    CHECK_THAT(last, WithinAbs(1.0, 1e-3));
+}
+
+TEST_CASE("pt3 filter reset sets all three stages, and configure keeps the output", "[filter]") {
+    fc::Pt3Filter f(25.0F, kDt);
+    f.reset(4.0F);
+    CHECK(f.value() == 4.0F);
+    CHECK_THAT(f.apply(4.0F), WithinAbs(4.0, 1e-6)); // with a stage left at 0 it would sag
+    f.configure(80.0F, kDt);
+    CHECK(f.value() == f.apply(f.value()));
+}

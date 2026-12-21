@@ -1,5 +1,6 @@
-// First-order low-pass ("PT1") filters, as Betaflight uses on the gyro and on the D term, and
-// two of them in a row ("PT2"), as it uses on the accelerometer.
+// First-order low-pass ("PT1") filters, as Betaflight uses on the gyro and on the D term; two of
+// them in a row ("PT2"), as it uses on the accelerometer; and three ("PT3"), as it uses on the
+// sticks.
 #pragma once
 
 #include "fc/types.hpp"
@@ -74,6 +75,30 @@ public:
 private:
     Pt1Filter3 first_;
     Pt1Filter3 second_;
+};
+
+// Three PT1 filters in a row ("PT3"), for one number. A step in comes out as a smooth S with no
+// corner at its start, which is what a stick reading that arrives in steps, a few hundred a
+// second, needs before a loop that runs thousands of times a second acts on it. Each of the three
+// is set up for kPt3CutoffCorrection times the cut-off, so that together they are 3 dB down at
+// cutoff_hz, as Betaflight's is (pt3FilterGain).
+inline constexpr float kPt3CutoffCorrection = 1.961459F; // 1 / sqrt(cbrt 2 - 1)
+
+class Pt3Filter {
+public:
+    // Passes its input straight through until it is given a cut-off.
+    Pt3Filter() = default;
+    Pt3Filter(float cutoff_hz, float dt) noexcept;
+
+    // A cut-off of 0 or less means no filtering. Keeps the current output.
+    void configure(float cutoff_hz, float dt) noexcept;
+    float apply(float input) noexcept;
+    // All three stages set to `value`, as if the input had been that for a long time.
+    void reset(float value = 0.0F) noexcept;
+    [[nodiscard]] float value() const noexcept;
+
+private:
+    std::array<Pt1Filter, 3> stages_{};
 };
 
 } // namespace fc

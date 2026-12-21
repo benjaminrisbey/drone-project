@@ -603,6 +603,8 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
 
     g_link_ok = g_receiver.link_ok(now_ms);
     fc::RcInput rc = fw::rc_from_channels(g_receiver.channels_us(), g_link_ok);
+    // So that the controller takes the sticks in once a frame, and can tell how often they come.
+    rc.frame = g_receiver.rc_frames();
     // A motor's direction being sent counts as the tool still talking: it outlasts the 2 s hold,
     // and arming would cut it short, perhaps with the ESC turning the new way unsaved. So does a
     // save, which can outlast the hold too: no arming until the settings are stored.

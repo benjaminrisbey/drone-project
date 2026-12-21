@@ -332,6 +332,7 @@ struct WindowFrame {
 struct OldWindowLoop {
     sim::StepClock clock;
     sim::SimState state;
+    std::uint32_t frames{}; // the sticks are read once a frame: one reading of the radio's
 
     void reset() {
         const fc::Config tuned = state.controller.config();
@@ -366,8 +367,11 @@ struct OldWindowLoop {
         state.surfaces = f.map_on ? &map : nullptr;
         const int steps = clock.advance(f.frame_time_s);
         hit = std::nullopt;
+        fc::RcInput sticks = f.rc;
+        sticks.frame = ++frames;
+        state.radio_hz = 0.0F; // the window's own count stands
         for (int i = 0; i < steps; ++i) {
-            hit = sim::harder(hit, sim::step(state, f.rc, sim::kStepDt));
+            hit = sim::harder(hit, sim::step(state, sticks, sim::kStepDt));
         }
         left_map = state.surfaces != nullptr && !sim::within(bounds, state.quad.state().position_m);
         if (left_map) {

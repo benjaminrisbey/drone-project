@@ -39,7 +39,14 @@ std::optional<HardHit> step(SimState& state, FcLink& link, const fc::RcInput& rc
     // The IMU's clock is 32-bit microseconds, wrapping after 71 minutes like a microcontroller's.
     const auto t_us = static_cast<std::uint32_t>(state.time_us);
     state.imu_sample = state.imu.sample(state.quad.state(), t_us, dt, vibration(state.quad));
-    const fc::MotorOutputs motors = link.update(state.imu_sample, rc, dt);
+    state.rc_sent = rc;
+    if (state.radio_hz > 0.0F) {
+        // The frames since the simulation began, and one, so that the first isn't 0.
+        const double frames =
+            static_cast<double>(state.time_us) * 1e-6 * static_cast<double>(state.radio_hz);
+        state.rc_sent.frame = 1U + static_cast<std::uint32_t>(frames);
+    }
+    const fc::MotorOutputs motors = link.update(state.imu_sample, state.rc_sent, dt);
 
     std::optional<HardHit> hit = state.quad.step(motors, dt, ground_under(state));
     state.foliage.push_through(state.quad.state(), state.surfaces, dt);
