@@ -346,6 +346,56 @@ bool check_chip() {
     return device == 0x450U;
 }
 
+// One region of the memory protection unit, read back: whether it is on, starts at `start`, is
+// `size_field` in size, and is ordinary memory that is never cached.
+bool region_never_cached(std::uint32_t region, std::uintptr_t start, std::uint32_t size_field) {
+    MPU->RNR = region;
+    const std::uint32_t rasr = MPU->RASR;
+    constexpr std::uint32_t kKind = MPU_RASR_TEX_Msk | MPU_RASR_C_Msk | MPU_RASR_B_Msk;
+    return (MPU->RBAR & MPU_RBAR_ADDR_Msk) == start && (rasr & MPU_RASR_ENABLE_Msk) != 0 &&
+           ((rasr & MPU_RASR_SIZE_Msk) >> MPU_RASR_SIZE_Pos) == size_field &&
+           (rasr & kKind) == (4U << MPU_RASR_TEX_Pos);
+}
+
+// How long the CPU takes to read 8 KiB of the program's own flash, a word at a time.
+std::uint32_t read_flash_us() {
+    const auto* words = reinterpret_cast<const volatile std::uint32_t*>(FLASH_BANK1_BASE);
+    std::uint32_t sum = 0;
+    const std::uint32_t start = hal::micros();
+    for (std::size_t i = 0; i < 2048; ++i) {
+        sum += words[i];
+    }
+    (void)sum;
+    return hal::micros() - start;
+}
+
+// The caches, as board::init() left them: both on, and the two stretches of memory that change
+// without the CPU writing them (the buffers DMA uses, and the settings' sector of flash) marked
+// as never cached, in every mode the CPU runs in.
+bool check_caches() {
+    const bool icache = (SCB->CCR & SCB_CCR_IC_Msk) != 0;
+    const bool dcache = (SCB->CCR & SCB_CCR_DC_Msk) != 0;
+    put(icache ? "instruction cache on" : "instruction cache OFF");
+    put(dcache ? ", data cache on" : ", data cache OFF");
+    constexpr std::uint32_t kUnitOn =
+        MPU_CTRL_ENABLE_Msk | MPU_CTRL_PRIVDEFENA_Msk | MPU_CTRL_HFNMIENA_Msk;
+    const bool unit_on = (MPU->CTRL & kUnitOn) == kUnitOn;
+    const bool buffers = region_never_cached(0, 0x24000000U, ARM_MPU_REGION_SIZE_512KB);
+    const bool settings = region_never_cached(1, 0x081E0000U, ARM_MPU_REGION_SIZE_128KB);
+    put(unit_on ? "; never cached: " : "; the memory protection unit is OFF; never cached: ");
+    put(buffers ? "AXI SRAM (the DMA's buffers)" : "NOT AXI SRAM");
+    put(settings ? ", the settings' sector" : ", NOT the settings' sector");
+    // Not a pass or a fail, only what the data cache is worth: the same flash read twice.
+    const std::uint32_t first_us = read_flash_us();
+    const std::uint32_t second_us = read_flash_us();
+    put("; 8 KiB of flash read in ");
+    put_u32(first_us);
+    put(" us, and again in ");
+    put_u32(second_us);
+    put(" us");
+    return icache && dcache && unit_on && buffers && settings;
+}
+
 // The chip's own USB loader, which this report leaves through: is it where
 // board::restart_into_loader() looks for it? Its stack is printed because the report's page is
 // RAM the loader must leave alone.
@@ -1319,6 +1369,47 @@ bool check_sd_card_again() {
     return longest_us < 2000U;
 }
 
+// The card's driver and the data cache. A buffer that isn't in .dma_buffers is refused, for a
+// read and for a write, before anything is asked of the card. And one that is, is never in the
+// cache: filled by the CPU and read back, so that a cache would hold it, then read into from
+// the card, it shows the card's block at once, not what the CPU put there.
+bool check_sd_card_buffers() {
+    hal::SdCard card;
+    const std::span<std::uint8_t> block = std::span{g_sd_buffer}.first(hal::kSdBlock);
+    const std::span<std::uint8_t> again =
+        std::span{g_sd_buffer}.subspan(hal::kSdBlock, hal::kSdBlock);
+    if (!card.init(board::kSdCard) || !card.read(0, block)) {
+        put("no card to try it on");
+        return false;
+    }
+    alignas(4) static std::array<std::uint8_t, hal::kSdBlock> elsewhere{}; // in DTCM
+    // The write is asked for at the block after the card's last, which no card would store:
+    // so that if it were ever not refused here, nothing on the card could come to harm.
+    if (card.read(0, elsewhere) || card.start_write(card.blocks(), elsewhere) ||
+        card.poll() != hal::SdCard::Write::Idle) {
+        put("a buffer outside .dma_buffers was NOT refused");
+        return false;
+    }
+    put("a buffer outside .dma_buffers is refused, for a read and for a write");
+
+    std::ranges::fill(again, std::uint8_t{0xA5});
+    std::uint32_t seen = 0;
+    for (const std::uint8_t byte : again) {
+        seen += byte == 0xA5 ? 1U : 0U;
+    }
+    if (seen != again.size() || !card.read(0, again)) {
+        put("; but the card then wouldn't read");
+        return false;
+    }
+    if (!std::ranges::equal(block, again)) {
+        put("; but a block read into a buffer the CPU had just filled doesn't show: the CPU "
+            "still sees what it wrote");
+        return false;
+    }
+    put("; a block read into a buffer the CPU had just filled shows at once");
+    return card.answers();
+}
+
 // The sector, read only: nothing is erased or written here.
 bool check_settings_flash() {
     // How long the firmware spends on this as it starts: every flash word is read once, with
@@ -1928,6 +2019,7 @@ struct Check {
 
 constexpr std::array kChecks{
     Check{.name = "chip", .run = check_chip},
+    Check{.name = "caches", .run = check_caches},
     Check{.name = "USB loader", .run = check_loader},
     Check{.name = "clock", .run = check_clock},
     Check{.name = "IMU 1", .run = check_imu},
@@ -1946,6 +2038,7 @@ constexpr std::array kChecks{
     Check{.name = "PWM", .run = check_pwm},
     Check{.name = "SD card", .run = check_sd_card},
     Check{.name = "SD card, started again", .run = check_sd_card_again},
+    Check{.name = "SD card, its buffers", .run = check_sd_card_buffers},
     Check{.name = "settings flash", .run = check_settings_flash},
     Check{.name = "USB", .run = check_usb},
 };

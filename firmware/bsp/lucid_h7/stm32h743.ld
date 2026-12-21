@@ -19,15 +19,18 @@
  *     Put every buffer a DMA stream or the SD card touches here:
  *       alignas(32) [[gnu::section(".dma_buffers")]] std::array<std::uint8_t, 64> spi1_rx;
  *     The section is NOLOAD: the startup code does not zero it, so initialise it in code.
- *     If the D-cache is ever turned on, make this region non-cacheable with the MPU
- *     (it starts at 0x24000000, so a power-of-two MPU region from there covers it).
+ *     All of AXI SRAM is kept out of the D-cache (board.cpp marks it non-cacheable with the MPU
+ *     before it switches the cache on), so put nothing else there: it would be read and written
+ *     without the cache, to no purpose. The card's driver refuses a buffer that isn't in this
+ *     section (chip/stm32h7/sdmmc.cpp).
  *   - .report in the top 8 KiB of DTCM: the page of text a program leaves for the computer to
  *     read back through the chip's USB loader (report.hpp). Not zeroed or copied, and at a fixed
  *     address, 0x2001E000, which scripts/run-selftest-dfu.sh reads. (It was the top 4 KiB until
  *     the self-test's report outgrew that.)
  *   - The last 128 KiB flash sector (bank 2, sector 7) is kept out of FLASH for settings.
  *     It is in bank 2, so it can be erased and written while code runs from bank 1, and so that
- *     saving unlocks only a bank the program isn't in (chip/stm32h7/system.cpp).
+ *     saving unlocks only a bank the program isn't in (chip/stm32h7/system.cpp). It too is
+ *     kept out of the D-cache (board.cpp), so that what is read after a save is what was saved.
  *
  * Symbols used by ST's startup file (startup_stm32h743xx.s):
  *   _estack, _sidata, _sdata, _edata, _sbss, _ebss
@@ -201,8 +204,8 @@ SECTIONS
     KEEP(*(.report))
   } > REPORT
 
-  /* Buffers that DMA reads or writes. Not zeroed or copied by the startup code.
-   * 32-byte aligned so a buffer never shares a cache line with other data. */
+  /* Buffers that DMA reads or writes. Not zeroed or copied by the startup code, and never held
+   * in the D-cache (board.cpp). The only thing in AXI SRAM. */
   .dma_buffers (NOLOAD) :
   {
     . = ALIGN(32);

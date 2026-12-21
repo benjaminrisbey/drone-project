@@ -310,11 +310,8 @@ hal::FlashSave step_writing(std::uint32_t now_ms) noexcept {
     if (g_save.offset >= g_save.bytes.size()) {
         FLASH->CR2 &= ~FLASH_CR_PG;
         FLASH->CR2 |= FLASH_CR_LOCK;
-        // If the data cache is ever turned on, it may hold the sector as it was.
-        if ((SCB->CCR & SCB_CCR_DC_Msk) != 0) {
-            SCB_InvalidateDCache_by_Addr(const_cast<std::uint8_t*>(__settings_start),
-                                         static_cast<std::int32_t>(settings_size()));
-        }
+        // What is read back next is what the flash holds: the sector is memory the data cache
+        // never holds (the board's start-up marks it so before it switches the cache on).
         g_save.stage = Stage::CheckingWritten;
         g_save.offset = 0;
         return hal::FlashSave::Busy;

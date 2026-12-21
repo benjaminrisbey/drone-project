@@ -1,6 +1,8 @@
 // The microSD card: blocks of 512 bytes, read and written by the chip's SD controller over four
 // data lines (SD's "4-bit" bus), its own DMA moving the bytes. So every buffer given here must be
-// where that DMA reaches: in .dma_buffers (the linker script says which memory that is).
+// where that DMA reaches, and where the CPU's data cache doesn't stand between them: in
+// .dma_buffers (the linker script says which memory that is). read() and start_write() refuse
+// one that isn't.
 //
 // Starting the card and reading wait for the card, so they are for while the quad is disarmed:
 // up to a second for init(), a millisecond or two for a read. The start-up also comes in steps,
@@ -77,16 +79,16 @@ public:
     // Its CID register: the maker, the product name and the serial number, as the card gave it.
     [[nodiscard]] std::array<std::uint32_t, 4> cid() const noexcept;
 
-    // Reads whole blocks from block `lba` into `out`, waiting. False on any error, or while
-    // poll() says Busy.
+    // Reads whole blocks from block `lba` into `out`, waiting. False on any error, while
+    // poll() says Busy, or if `out` isn't in .dma_buffers.
     bool read(std::uint32_t lba, std::span<std::uint8_t> out) noexcept;
     // The longest read() waits before it gives the card up, for a caller to plan with.
     static constexpr std::uint32_t kMostReadMs = 125;
 
     // Starts writing `data`, whole blocks, at block `lba`; `data` must stay as it is until
-    // poll() says Idle or Failed. False, starting nothing, while poll() says Busy, or once the
-    // card is Gone. If the card refuses the write's command, that is a write gone wrong like any
-    // other: true, and poll() says how it ended.
+    // poll() says Idle or Failed. False, starting nothing, while poll() says Busy, once the
+    // card is Gone, or if `data` isn't in .dma_buffers. If the card refuses the write's command,
+    // that is a write gone wrong like any other: true, and poll() says how it ended.
     bool start_write(std::uint32_t lba, std::span<const std::uint8_t> data) noexcept;
 
     // Moves a write on: call it often. Returns where it has got to.

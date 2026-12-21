@@ -205,8 +205,34 @@ work of building it, from 56 to 46 µs. What waits for hardware didn't move: a b
 on, the fault handler's and the three that erase and write the settings' sector among them, and
 the firmware still restarted into the chip's loader when asked.
 
-Still to decide: when to turn the data cache on. It is off, which costs speed, and needs the
-DMA buffers' memory marked as not cached first (the linker script says how).
+- **The data cache is on too,** switched on after it. It holds what the CPU reads from
+  flash: constants, and the numbers the compiler keeps beside the code. Nothing else of the
+  firmware's is in memory it caches: the variables and the stack are in DTCM, which no cache
+  stands in front of.
+- **What changes without the CPU writing it is never cached.** Two stretches of memory are
+  marked so, with the chip's memory protection unit, before the cache goes on: AXI SRAM, where
+  the buffers are that DMA and the card's controller read and write (`.dma_buffers`), and the
+  settings' sector of flash, which a save erases and writes. Cached, the CPU would read what a
+  buffer held before the card's data arrived, and the check after a save would read the sector
+  as it was. So no driver cleans or empties the cache round a transfer: no memory that would
+  need it is ever in the cache. The card's driver refuses a buffer that isn't in
+  `.dma_buffers`.
+- **Nothing is stored to memory that is cached.** That matters on this chip: its Cortex-M7 can
+  lose a store to cached "write-through" memory (ST's errata sheet ES0392, 2.1.1), and flash is
+  written by storing to its addresses. The settings' sector being out of the cache puts the
+  firmware clear of it.
+
+It is worth little here, because so little of what the firmware reads is cached memory. The
+same day, with the data cache on as well: the slowest step, disarmed, 47 to 44 µs; the step a
+flight log begins in, 180 to 153 µs; reading the settings' sector in the self-test, 6.2 to
+5.4 ms; a DShot600 frame, 46 to 44 µs. A log written over 10 s, armed from the radio, went
+through `blackbox_decode` with no frame missing. The self-test
+passed all 26 of its checks, the two new ones among them: `caches` reads the set-up back, and
+`SD card, its buffers` has a buffer outside `.dma_buffers` refused, and reads the card's first
+block into a buffer the CPU had just filled, to see that the block shows at once.
+
+Betaflight switches both caches on as well, after setting up its regions, and leaves its AXI
+SRAM buffers cached, each user doing its own cache maintenance (`memprot_stm32h7xx.c`).
 
 ## Step 2: the self-test, over USB
 
@@ -242,6 +268,7 @@ board holds the self-test, until the firmware is sent again.
 | Line | Checks |
 |---|---|
 | `chip` | The chip's identity register: an H743, and which revision (V may run at 480 MHz) |
+| `caches` | Both of the CPU's caches are on, and the memory protection unit marks AXI SRAM (the DMA's buffers) and the settings' sector as never cached. It also times 8 KiB of flash read twice, for what the data cache is worth |
 | `USB loader` | The loader is where `restart_into_loader()` looks for it, with a stack in RAM and code in ROM |
 | `clock` | 400 MHz from the crystal; 100 ticks of the millisecond count take 100 000 us and 40 000 000 CPU cycles, to one part in a thousand |
 | `serial port` | The receiver's port, USART6, at 420 000 baud, hears 256 bytes it sends itself, in order, with none lost: its TX line is joined to its receiver inside the chip |
@@ -568,8 +595,10 @@ Not tested:
   flash words twice.
 - ~~**The flight firmware's own save** on this board.~~ Done in
   [step 9](#the-firmware-on-the-board), over the settings link.
-- **The data cache.** It is off. The driver empties it over the sector after a save if it is
-  ever on, and that line has never run.
+- **The data cache.** The settings' sector is memory it never holds
+  ([Step 1](#step-1-build-and-blink)), so what is read back after a save is what the flash
+  holds. (When this step was written the cache was off, and the driver had a line to empty it
+  over the sector that had never run. It is gone.)
 
 ## Step 7: the battery
 
