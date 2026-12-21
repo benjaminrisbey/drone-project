@@ -1,4 +1,4 @@
-// The ten messages of the settings link that the page sends: their numbers, and their data as
+// The eleven messages of the settings link that the page sends: their numbers, and their data as
 // fields. The layouts are on the wiki's "The settings link" page. (The firmware knows more:
 // LOADER, which is for the scripts that send it a new program, and LOGS and LOG_READ.)
 
@@ -14,14 +14,15 @@ export const SAVE = 0x5012
 export const RESET = 0x5013
 export const MOTORS = 0x5020
 export const DIRECTION = 0x5021
+export const CALIBRATE = 0x5022
 
 /**
  * The version of the message list this code speaks. 2: LIVE's reason not to arm can be "tilted",
  * "sensor fault" or "runaway takeoff". 3: STARTUP, LIVE's reason not to arm can be "a part
  * didn't start", and LIVE says where the flight log is and counts what the log and the motor
- * outputs left out.
+ * outputs left out. 4: CALIBRATE.
  */
-export const LIST_VERSION = 3
+export const LIST_VERSION = 4
 
 export interface Hello {
   listVersion: number
@@ -191,6 +192,16 @@ export interface MotorDirection {
   /** The ESC's reversed way, and not its normal one. */
   reversed: boolean
 }
+
+/** How CALIBRATE's measurement ended, in the order of its reply's byte. */
+const CALIBRATE_RESULTS = ['measured', 'moved', 'not level'] as const
+
+/**
+ * What CALIBRATE's reply says. "measured": the accelerometer's level offsets are in use, with
+ * angle mode's trims at 0, and not yet saved. "moved": the quad turned or was knocked. "not
+ * level": it read too far from 1 g straight up. After either of those nothing was changed.
+ */
+export type CalibrateResult = (typeof CALIBRATE_RESULTS)[number]
 
 const MOTOR_COUNT = 4
 // The flags' bits.
@@ -435,6 +446,20 @@ export function parseDirection(data: Uint8Array): MotorDirection {
     throw new RangeError('the direction is neither normal nor reversed')
   }
   return { motor, reversed: way === 1 }
+}
+
+export function encodeCalibrate(result: CalibrateResult): Uint8Array {
+  return new ByteWriter().u8(CALIBRATE_RESULTS.indexOf(result)).done()
+}
+
+export function parseCalibrate(data: Uint8Array): CalibrateResult {
+  const result = CALIBRATE_RESULTS[new ByteReader(data).u8()]
+  if (result === undefined) {
+    throw new RangeError(
+      'the calibration ended in a way this page does not know',
+    )
+  }
+  return result
 }
 
 /** Angles, rates and percentages travel as whole tenths. */

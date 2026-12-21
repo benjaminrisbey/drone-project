@@ -33,7 +33,7 @@ struct SettingInfo {
 // How many settings there are: the rows of the table in settings.cpp, which checks this against
 // itself as it compiles. Here so that what depends on it, such as the size of the record kept in
 // flash (settings_store.hpp), is known while compiling too.
-inline constexpr std::size_t kSettingCount = 42;
+inline constexpr std::size_t kSettingCount = 45;
 
 [[nodiscard]] std::size_t setting_count() noexcept;
 

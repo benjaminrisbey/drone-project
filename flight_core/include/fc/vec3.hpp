@@ -68,6 +68,11 @@ constexpr Vec3 elementwise_quotient(Vec3 a, Vec3 b) noexcept {
     return {.x = a.x / b.x, .y = a.y / b.y, .z = a.z / b.z};
 }
 
+// No component is a NaN or an infinity.
+inline bool finite(Vec3 v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
 inline float length(Vec3 v) noexcept {
     return std::sqrt(dot(v, v));
 }

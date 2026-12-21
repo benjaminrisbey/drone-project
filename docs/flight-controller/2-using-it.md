@@ -18,7 +18,7 @@ can run inside the firmware's control loop.
 
 | Argument | What it holds |
 |---|---|
-| `fc::ImuSample imu` | `gyro_dps` and `accel_g` in the [body frame](1-conventions.md#axes), and the time `t_us`. Give the gyro as it's read: the calibration takes its bias off |
+| `fc::ImuSample imu` | `gyro_dps` and `accel_g` in the [body frame](1-conventions.md#axes), and the time `t_us`. Give both as they're read: the calibration takes the gyro's bias off, and the accelerometer's level offsets come off inside (`accel_offset_g`) |
 | `fc::RcInput rc` | `roll`, `pitch` and `yaw` from -1 to +1 and `throttle` from 0 to 1, after stick shaping; `arm_switch`; `mode`; `link_ok`; `frame`, a count of the radio's readings. (`rth_switch` isn't used) |
 | `float dt` | Seconds since the last step |
 
@@ -68,5 +68,14 @@ can run inside the firmware's control loop.
    [smoothing and feedforward](3-settings.md#the-sticks) by that. Left alone, it reads the
    sticks 100 times a second.
 6. **Tune in flight with `set_config()`.** It takes new rates, angle-loop settings, the sticks'
-   smoothing, gyro cut-off and `motor_idle`, and the controllers keep what they've built up. Everything else in the
-   [settings](3-settings.md) is fixed when the controller is made.
+   smoothing, gyro cut-off, `motor_idle` and the accelerometer's level offsets, and the
+   controllers keep what they've built up. Everything else in the [settings](3-settings.md)
+   is fixed when the controller is made.
+7. **Measure the accelerometer's level with `fc::AccelCalibrator`,** if your accelerometer is
+   a real one. `start()` it with the quad standing level and still, then `add()` each step's
+   accelerometer reading as the IMU gave it, the controller's `state().gyro_raw_dps` and the
+   step's time, while disarmed. After a second its `state()` is `Done`, with `offset_g()` to
+   put in `Config::accel_offset_g`, or `Moved` or `NotLevel`, with nothing to use. The
+   firmware does this when its settings link is asked
+   ([CALIBRATE](../firmware/3-settings-link.md#the-accelerometers-level)); the simulators'
+   accelerometers have no offsets and don't.

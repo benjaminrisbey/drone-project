@@ -895,8 +895,19 @@ the attitude:
   motors on the board (the readings 0.002 g apart, one from the next). The
   [estimate](../flight-controller/index.md) trusts the accelerometer less the further its
   filtered reading is from 1 g, and not at all 0.05 g away, so that 1.2 % costs it a quarter
-  of its trust before anything shakes it. Nothing corrects the accelerometer's scale or offset
-  yet. How hard the motors shake it isn't known either: that waits for a flight.
+  of its trust before anything shakes it. Since 21 December 2026 the firmware can measure the
+  accelerometer's level and take it off
+  ([CALIBRATE](3-settings-link.md#the-accelerometers-level)), which puts a level quad's
+  reading at 1 g. How hard the motors shake it isn't known: that waits for a flight.
+- **Measuring the accelerometer's level, on the board,** 21 December 2026, out of its frame,
+  on USB. Lying flat on the desk it read roll 1.8° and pitch -0.7°. CALIBRATE answered
+  "measured" after 999 ms with offsets of -0.012, -0.032 and -0.012 g (the last is the 1.2 %
+  above), and the board then read 0.0° and 0.0°. Five settings changed, the three offsets and
+  the two trims, which went from 2.4° and -1.4° to 0; the live view said "unsaved", and no
+  step was missed. Propped at 37° of roll it answered "not level" after 999 ms and changed
+  nothing. Turned in the hand, the gyro reading 60 to 90 °/s, it answered "moved" at once and
+  changed nothing. Nothing was saved: this was the bare board on a desk, and the measurement that
+  counts is the one made with it in the frame, the quad standing on a level surface.
 - **Asked for its right side down, the drone read positive roll,** which is what the firmware
   means by it.
 - **Nose lifted reads as positive pitch.** The first go held a tilt each way and no note of
@@ -945,7 +956,8 @@ the attitude:
 - **Flat on the desk it reads roll 3.9 and pitch -2.2 deg.** The desk, the drone's feet or
   how the board sits in the frame: not looked into. Since 18 December 2026 the settings
   `angle.trim_roll_deg` and `angle.trim_pitch_deg` trim it: on a surface known to be level, set
-  them to what the live view reads.
+  them to what the live view reads. Since 21 December 2026 the settings page's **Measure
+  level** does it instead, and puts the trims back to 0.
 - **No step missed** in the 99 s.
 
 Not done:
@@ -1447,8 +1459,8 @@ What else the diff says:
 - **ARM is above 1700 µs** in Betaflight, and above 1500 µs in ours. The switch sends 2000.
 - **Its accelerometer was calibrated** (`acc_calibration = -58,95,19`): offsets of about
   0.03 and 0.05 g, the same size as the 3.9° and -2.2° the desk showed
-  ([the gyro, by hand](#the-gyro-by-hand)). The axes differ from ours, so set the level trims
-  from our own live view rather than from these.
+  ([the gyro, by hand](#the-gyro-by-hand)). The axes differ from ours, so measure ours afresh
+  with the settings page's **Measure level** rather than carry these over.
 - **It sent bidirectional DShot,** for the RPM filter. Ours sends plain DShot, which the ESC has
   armed on.
 

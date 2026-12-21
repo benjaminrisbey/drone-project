@@ -12,6 +12,8 @@ browser (docs/firmware/3-settings-link.md).
     settings_link.py PORT save              store the settings in flash (save_check.py, beside
                                             this file, checks the loop runs on through it)
     settings_link.py PORT reset             every setting back to its default, in memory
+    settings_link.py PORT calibrate         measure the accelerometer's level offsets: the quad
+                                            level and still for a second. In memory, until a save
     settings_link.py PORT loader            restart the board into its USB loader, for a new program
     settings_link.py PORT direction N WAY   tell motor N's ESC (1 to 4) which way to turn, and to
                                             keep it: WAY is normal or reversed. Propellers off.
@@ -40,6 +42,7 @@ import time
 HELLO, LIVE, SETTING, SET, SAVE, RESET = 0x5000, 0x5001, 0x5010, 0x5011, 0x5012, 0x5013
 STARTUP = 0x5003
 DIRECTION = 0x5021
+CALIBRATE = 0x5022
 LOADER = 0x5030
 LOGS, LOG_READ = 0x5040, 0x5041
 
@@ -263,6 +266,15 @@ def main():
             raise SystemExit(f"LOADER ! refused: armed, in failsafe, or a board with no loader "
                              f"to restart into  [{ms:.1f} ms]")
         print(f"LOADER > the board is restarting into its loader  [{ms:.1f} ms]")
+    elif command == "calibrate":
+        direction, d, ms = ask(fd, CALIBRATE, timeout=3.0)
+        if direction != ">":
+            raise SystemExit("CALIBRATE ! refused: armed, no IMU, the gyro still settling after "
+                             "power-up, or a save or a direction change under way")
+        endings = ["measured: the offsets are in use and angle mode's trims are 0, unsaved",
+                   "the quad moved: nothing was changed",
+                   "the quad isn't level: nothing was changed"]
+        print(f"CALIBRATE > {endings[d[0]]}  [{ms:.0f} ms]")
     elif command == "direction":
         if len(args) != 2 or args[0] not in ("1", "2", "3", "4") or args[1] not in ("normal",
                                                                                  "reversed"):

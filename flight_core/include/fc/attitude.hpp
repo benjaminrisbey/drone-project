@@ -76,6 +76,68 @@ private:
     bool done_{};
 };
 
+// The most an accelerometer's level offset may be, on any axis: Config::accel_offset_g is held
+// within it, and a calibration that comes out beyond it is refused. An accelerometer chip's own
+// error is a few hundredths of a g, and a flight controller mounted a few degrees off level adds
+// the sine of that: 0.2 g is 11.5 degrees, past which the quad wasn't standing level at all.
+inline constexpr float kAccelOffsetMaxG = 0.2F;
+
+struct AccelCalibrationConfig {
+    float duration_s{1.0F}; // how long the readings are averaged for
+    // A gyro reading this far from zero on any axis, its bias already removed, means the quad
+    // was turning: carried, or knocked.
+    float still_dps{5.0F};
+    // An accelerometer reading this far, on any axis, from the average so far means it was
+    // knocked or pushed along.
+    float knock_g{0.1F};
+};
+
+// Measures the accelerometer's level offsets: what it reads, beyond 1 g straight up, while the
+// quad stands level and still. Betaflight's accelerometer calibration: it averages the readings
+// and takes 1 g off the vertical axis, and what is left is subtracted from every reading from
+// then on (Config::accel_offset_g). That takes out the chip's own error and the tilt the flight
+// controller is mounted at, as one: neither can be told from the other with the quad one way up.
+//
+// Betaflight averages whatever comes. This refuses a measurement it can tell is wrong: the quad
+// moved while it was being made, or the result says it wasn't level (kAccelOffsetMaxG).
+class AccelCalibrator {
+public:
+    enum class State : std::uint8_t {
+        Idle,      // no measurement has been asked for, or one was abandoned
+        Measuring, // averaging
+        Done,      // offset_g() is the measurement
+        Moved,     // ended: the quad turned, or was knocked
+        NotLevel,  // ended: the average was too far from 1 g straight up
+    };
+
+    AccelCalibrator() noexcept;
+    explicit AccelCalibrator(const AccelCalibrationConfig& cfg) noexcept;
+
+    // Begins a measurement, dropping any before it.
+    void start() noexcept;
+    // Abandons the measurement under way, if there is one: back to Idle.
+    void abandon() noexcept;
+
+    // Feeds one sample while Measuring (at any other time it is ignored): the accelerometer as
+    // the IMU read it, with no offset taken off, in g; the gyro with its bias removed, in
+    // degrees per second; and the seconds since the last. A sample with a NaN or an infinity in
+    // it abandons the measurement: there is no telling what the sensor is doing.
+    void add(Vec3 accel_g, Vec3 gyro_dps, float dt) noexcept;
+
+    [[nodiscard]] State state() const noexcept;
+    // The offsets measured, in g. Zero unless Done.
+    [[nodiscard]] Vec3 offset_g() const noexcept;
+
+private:
+    AccelCalibrationConfig cfg_;
+    State state_{State::Idle};
+    Vec3 first_g_{}; // the first reading: the rest are summed as their distance from it, which
+    Vec3 sum_g_{};   // keeps the sum small enough for a float to hold every reading's last bits
+    std::uint32_t count_{};
+    float elapsed_s_{};
+    Vec3 offset_g_{};
+};
+
 // Roll and pitch from the accelerometer alone, assuming it feels only gravity's reaction (1 g up):
 // right only while the quad isn't accelerating. Yaw can't be told from gravity, so it is 0.
 [[nodiscard]] Euler tilt_from_accel(Vec3 accel_g) noexcept;

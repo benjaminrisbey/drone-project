@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Link, REPLY_TIMEOUT_MS } from '../../src/link/link.ts'
 import {
+  CALIBRATE,
   DIRECTION,
   encodeDirection,
   encodeIndex,
@@ -10,6 +11,7 @@ import {
   HELLO,
   LIVE,
   MOTORS,
+  parseCalibrate,
   parseDirection,
   parseFault,
   parseHello,
@@ -23,7 +25,11 @@ import {
   SETTING,
 } from '../../src/link/messages.ts'
 import { encodePacket, NO_DATA } from '../../src/link/msp.ts'
-import { NO_FAULT, PretendFlightController } from '../../src/link/pretend.ts'
+import {
+  NO_FAULT,
+  PRETEND_ACCEL_OFFSETS,
+  PretendFlightController,
+} from '../../src/link/pretend.ts'
 import {
   NO_FAULT_FIELDS,
   UNDEFINED_INSTRUCTION_FIELDS,
@@ -90,7 +96,7 @@ const NONE_REVERSED = [false, false, false, false]
 describe('hello', () => {
   it('says which message list it speaks and how many settings it has', async () => {
     expect(parseHello(await link.ask(HELLO))).toEqual({
-      listVersion: 3,
+      listVersion: 4,
       settingCount: pretend.settings.length,
       firmwareVersion: '0.0.0',
       board: 'pretend flight controller',
@@ -216,6 +222,11 @@ describe.each(['armed', 'failsafe'] as const)('while %s', (state) => {
     expect(pretend.motorsReversed).toEqual(NONE_REVERSED)
   })
 
+  it('refuses to measure its accelerometer, and changes nothing', async () => {
+    await expect(link.ask(CALIBRATE)).rejects.toMatchObject(REFUSED)
+    expect(held('accel.offset_g.x').value).toBe(0)
+  })
+
   it('still answers hello, fault, setting and live', async () => {
     await expect(link.ask(HELLO)).resolves.toBeDefined()
     await expect(link.ask(FAULT)).resolves.toBeDefined()
@@ -224,6 +235,87 @@ describe.each(['armed', 'failsafe'] as const)('while %s', (state) => {
       state,
       armBlock: 'nothing',
     })
+  })
+})
+
+describe('measuring its accelerometer', () => {
+  /** Asks for the measurement. Resolves with how it ended. */
+  async function calibrate() {
+    return parseCalibrate(await link.ask(CALIBRATE))
+  }
+
+  it('answers the example request with the example reply', async () => {
+    expect(await answerTo(examplePacket('calibrate request'))).toEqual(
+      examplePacket('calibrate reply measured'),
+    )
+  })
+
+  it('answers the example request with the example refusal while armed', async () => {
+    pretend.state = 'armed'
+    expect(await answerTo(examplePacket('calibrate request'))).toEqual(
+      examplePacket('calibrate refusal'),
+    )
+  })
+
+  it('holds the offsets it measured, and puts angle mode’s trims at 0', async () => {
+    await set('angle.trim_roll_deg', 2.4)
+    await set('angle.trim_pitch_deg', -1.4)
+
+    expect(await calibrate()).toBe('measured')
+    expect(held('accel.offset_g.x').value).toBe(
+      Math.fround(PRETEND_ACCEL_OFFSETS.x),
+    )
+    expect(held('accel.offset_g.y').value).toBe(
+      Math.fround(PRETEND_ACCEL_OFFSETS.y),
+    )
+    expect(held('accel.offset_g.z').value).toBe(
+      Math.fround(PRETEND_ACCEL_OFFSETS.z),
+    )
+    expect(held('angle.trim_roll_deg').value).toBe(0)
+    expect(held('angle.trim_pitch_deg').value).toBe(0)
+  })
+
+  it('measures offsets that are inside their settings’ limits', () => {
+    for (const axis of ['x', 'y', 'z'] as const) {
+      const { lowest, highest } = held(`accel.offset_g.${axis}`)
+      expect(PRETEND_ACCEL_OFFSETS[axis]).toBeGreaterThan(lowest)
+      expect(PRETEND_ACCEL_OFFSETS[axis]).toBeLessThan(highest)
+    }
+  })
+
+  it('leaves the other settings alone, and stores nothing', async () => {
+    await set('angle.kp', 7)
+    const stored = [...pretend.stored]
+
+    expect(await calibrate()).toBe('measured')
+    expect(held('angle.kp').value).toBe(7)
+    expect(pretend.stored).toEqual(stored)
+    expect(parseLive(await link.ask(LIVE)).unsaved).toBe(true)
+  })
+
+  it.each(['moved', 'not level'] as const)(
+    'says when it %s, and changes nothing',
+    async (ending) => {
+      pretend.calibrationEnds = ending
+      await set('angle.trim_roll_deg', 2.4)
+
+      expect(await calibrate()).toBe(ending)
+      expect(held('accel.offset_g.x').value).toBe(0)
+      expect(held('angle.trim_roll_deg').value).toBe(Math.fround(2.4))
+    },
+  )
+
+  it('ends the motor test', async () => {
+    await spin([5, 5, 5, 5])
+    await calibrate()
+    expect(await motorsInLive()).toEqual([0, 0, 0, 0])
+  })
+
+  it('refuses while it sends a direction', async () => {
+    await turn(1, true)
+    await expect(link.ask(CALIBRATE)).rejects.toMatchObject(REFUSED)
+    await pass(2100)
+    expect(await calibrate()).toBe('measured')
   })
 })
 

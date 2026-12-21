@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../../index.html?raw'
 import type { Transport } from '../../src/link/link.ts'
 import {
+  CALIBRATE,
   DIRECTION,
   encodeHello,
   encodeMotors,
@@ -247,7 +248,7 @@ describe('connecting', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 4,
+        listVersion: 5,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -256,7 +257,7 @@ describe('connecting', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(text('status')).toBe(
-      'This page speaks version 3 of the message list, and the firmware speaks version 4.',
+      'This page speaks version 4 of the message list, and the firmware speaks version 5.',
     )
     expect(transport.closed).toBe(true)
   })
@@ -554,6 +555,99 @@ describe('saving and resetting', () => {
   })
 })
 
+describe('measuring level', () => {
+  beforeEach(async () => {
+    openPage()
+    await connect()
+  })
+
+  it('shows the offsets the flight controller measured, and the trims at 0', async () => {
+    type('angle.trim_roll_deg', '2.4')
+    type('angle.trim_pitch_deg', '-1.4')
+    button('write').click()
+    await noteSays('Wrote 2 changes.')
+    button('save').click()
+    await noteSays('Saved.')
+    const stored = [...pretend.stored]
+
+    button('calibrate').click()
+    await noteSays('Measured.')
+    expect(box('accel.offset_g.x').value).toBe('0.028')
+    expect(box('accel.offset_g.y').value).toBe('-0.046')
+    expect(box('accel.offset_g.z').value).toBe('-0.012')
+    expect(box('angle.trim_roll_deg').value).toBe('0')
+    expect(box('angle.trim_pitch_deg').value).toBe('0')
+    expect(listedChanges()).toEqual([])
+    // In memory only, until Save.
+    expect(pretend.stored).toEqual(stored)
+    await unsavedWarningIs(true)
+
+    button('save').click()
+    await noteSays('Saved.')
+    expect(pretend.stored).toContain(Math.fround(0.028))
+    await unsavedWarningIs(false)
+  })
+
+  it.each([
+    ['moved', 'the quad moved'],
+    ['not level', 'not standing level'],
+  ] as const)(
+    'says when the quad %s, and shows nothing changed',
+    async (ending, words) => {
+      pretend.calibrationEnds = ending
+
+      button('calibrate').click()
+      await noteSays(words)
+      expect(text('note')).toContain('Nothing was changed.')
+      expect(box('accel.offset_g.x').value).toBe('0')
+      await unsavedWarningIs(false)
+    },
+  )
+
+  it('says why when the flight controller refuses', async () => {
+    // Armed since the last live reading, so the button is still there to press.
+    pretend.state = 'armed'
+    button('calibrate').click()
+    await noteSays('It could not measure')
+    expect(held('accel.offset_g.x')).toBe(0)
+  })
+
+  it('can’t be pressed over a change that is still being typed', () => {
+    expect(button('calibrate').disabled).toBe(false)
+    type('angle.kp', '7')
+    expect(button('calibrate').disabled).toBe(true)
+    button('discard').click()
+    expect(button('calibrate').disabled).toBe(false)
+  })
+
+  it('holds the controls still while it measures', async () => {
+    // The board keeps CALIBRATE's answer back until the test lets it go.
+    let letGo: () => void = () => {}
+    const reader = new PacketReader()
+    const realWrite = pretend.write.bind(pretend)
+    vi.spyOn(pretend, 'write').mockImplementation(async (bytes) => {
+      if (reader.read(bytes).some((packet) => packet.message === CALIBRATE)) {
+        letGo = () => void realWrite(bytes)
+      } else {
+        void realWrite(bytes)
+      }
+    })
+
+    button('calibrate').click()
+    await vi.waitFor(() =>
+      expect(text('note')).toBe('Measuring. Keep the quad still.'),
+    )
+    expect(button('calibrate').disabled).toBe(true)
+    expect(button('save').disabled).toBe(true)
+    expect(boxesAreLocked()).toBe(true)
+
+    letGo()
+    await noteSays('Measured.')
+    expect(button('calibrate').disabled).toBe(false)
+    expect(boxesAreLocked()).toBe(false)
+  })
+})
+
 describe('while the drone is not disarmed', () => {
   beforeEach(async () => {
     openPage()
@@ -569,6 +663,7 @@ describe('while the drone is not disarmed', () => {
       expect(boxesAreLocked()).toBe(true)
       expect(button('save').disabled).toBe(true)
       expect(button('reset').disabled).toBe(true)
+      expect(button('calibrate').disabled).toBe(true)
       expect(element<HTMLInputElement>('restore').disabled).toBe(true)
       // Looking is still allowed.
       expect(button('backup').disabled).toBe(false)
@@ -1287,6 +1382,7 @@ describe('the motor test', () => {
         boxesAreLocked(),
         button('save').disabled,
         button('reset').disabled,
+        button('calibrate').disabled,
         element<HTMLInputElement>('restore').disabled,
         button('disconnect').disabled,
         propsOff().disabled,
@@ -1668,13 +1764,14 @@ describe('whatever the user and the board do', () => {
         setTimeout(end, pick([50, 300, 600]))
       }
 
-      // Each action with how often it is picked, out of 30.
+      // Each action with how often it is picked, out of 31.
       const actions: [times: number, action: () => void][] = [
         [9, typeInto(somewhereInside)],
         [1, typeInto(() => pick(['abc', '1e9', '']))],
         [6, write],
         [2, () => press('save')],
         [1, () => press('reset')],
+        [1, () => press('calibrate')],
         [1, () => press('discard')],
         [1, () => press('disconnect')],
         [5, () => press('connect-pretend')],

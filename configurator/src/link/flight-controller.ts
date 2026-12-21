@@ -2,6 +2,7 @@
 
 import { Link, LinkError } from './link.ts'
 import {
+  CALIBRATE,
   DIRECTION,
   encodeDirection,
   encodeIndex,
@@ -12,6 +13,7 @@ import {
   LIST_VERSION,
   LIVE,
   MOTORS,
+  parseCalibrate,
   parseDirection,
   parseFault,
   parseHello,
@@ -26,6 +28,7 @@ import {
   SET,
   SETTING,
   STARTUP,
+  type CalibrateResult,
   type FaultReport,
   type Hello,
   type Live,
@@ -37,6 +40,8 @@ import { NO_DATA } from './msp.ts'
 
 /** Storing the settings in the chip's flash may take this long. */
 const SAVE_TIMEOUT_MS = 3000
+/** Measuring the accelerometer takes a second: its answer may take this long. */
+const CALIBRATE_TIMEOUT_MS = 3000
 
 /** The firmware speaks a version of the message list that this page doesn't. */
 export class WrongVersionError extends Error {
@@ -87,6 +92,20 @@ export async function setValue(
 /** Stores the settings, so they are kept over a restart. */
 export async function save(link: Link): Promise<void> {
   await link.ask(SAVE, NO_DATA, { timeoutMs: SAVE_TIMEOUT_MS })
+}
+
+/**
+ * Measures the accelerometer's level offsets, with the quad standing level and still: a second
+ * of readings. Resolves with how it ended. If it was measured, the flight controller now uses
+ * the offsets and has put angle mode's trims at 0, in memory: saving keeps them. It refuses
+ * while armed, with no accelerometer, or before its gyro has settled after power-up.
+ */
+export async function calibrateAccelerometer(
+  link: Link,
+): Promise<CalibrateResult> {
+  return parseCalibrate(
+    await link.ask(CALIBRATE, NO_DATA, { timeoutMs: CALIBRATE_TIMEOUT_MS }),
+  )
 }
 
 /** Puts every setting back to its default, in memory. */

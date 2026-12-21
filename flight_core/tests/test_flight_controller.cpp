@@ -1277,3 +1277,102 @@ TEST_CASE("flight controller: set_config takes the sticks' smoothing in flight",
     CHECK(heavy < 0.9F * light);
     CHECK(heavy > 0.7F * light);
 }
+
+namespace {
+
+// What a level, still IMU reads if its accelerometer's offsets are `offset_g`.
+fc::ImuSample level_with_offsets(fc::Vec3 offset_g) {
+    fc::ImuSample s;
+    s.accel_g = {.x = offset_g.x, .y = offset_g.y, .z = offset_g.z - 1.0F};
+    return s;
+}
+
+// Offsets the size of the ones the Lucid's accelerometer has: they read as 2.6 degrees of roll
+// and 1.6 of pitch, and as 1.2 % too much gravity.
+constexpr fc::Vec3 kOffsets{.x = 0.028F, .y = -0.046F, .z = -0.012F};
+
+} // namespace
+
+TEST_CASE("flight controller: an accelerometer with offsets reads a level quad as tilted",
+          "[flight_controller]") {
+    fc::FlightController ctrl;
+    run(ctrl, level_with_offsets(kOffsets), sticks(false), kCalibrationSamples + 2000);
+    CHECK_THAT(roll_deg(ctrl), WithinAbs(2.6, 0.1));
+    CHECK_THAT(pitch_deg(ctrl), WithinAbs(1.6, 0.1));
+    // 1.2 % from 1 g uses up a quarter of the 5 % the estimate trusts it within.
+    CHECK_THAT(ctrl.state().accel_trust, WithinAbs(0.75, 0.03));
+}
+
+TEST_CASE("flight controller: the accelerometer's level offsets come off every reading",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.accel_offset_g = kOffsets;
+    fc::FlightController ctrl(cfg);
+    run(ctrl, level_with_offsets(kOffsets), sticks(false), kCalibrationSamples);
+    // Level from the first step with an estimate: it starts from the reading less its offsets.
+    CHECK_THAT(roll_deg(ctrl), WithinAbs(0.0, 0.01));
+    CHECK_THAT(pitch_deg(ctrl), WithinAbs(0.0, 0.01));
+    run(ctrl, level_with_offsets(kOffsets), sticks(false), 2000);
+    CHECK_THAT(roll_deg(ctrl), WithinAbs(0.0, 0.01));
+    CHECK_THAT(pitch_deg(ctrl), WithinAbs(0.0, 0.01));
+    CHECK_THAT(ctrl.state().accel_trust, WithinAbs(1.0, 0.001));
+    // State's accelerometer is the reading less the offsets: 1 g straight up.
+    CHECK_THAT(ctrl.state().accel_g.x, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(ctrl.state().accel_g.y, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(ctrl.state().accel_g.z, WithinAbs(-1.0, 1e-6));
+}
+
+TEST_CASE("flight controller: the offsets come off a reading that stands in for a bad one too",
+          "[flight_controller]") {
+    fc::Config cfg;
+    cfg.accel_offset_g = kOffsets;
+    fc::FlightController ctrl(cfg);
+    run(ctrl, level_with_offsets(kOffsets), sticks(false), kCalibrationSamples + 100);
+    ctrl.update(with_value(0, kNaN), sticks(false), kDt);
+    REQUIRE(ctrl.state().imu_fault);
+    CHECK_THAT(ctrl.state().accel_g.x, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(ctrl.state().accel_g.z, WithinAbs(-1.0, 1e-6));
+    CHECK_THAT(roll_deg(ctrl), WithinAbs(0.0, 0.01));
+}
+
+TEST_CASE("flight controller: set_config takes the accelerometer's offsets, and the estimate "
+          "follows",
+          "[flight_controller]") {
+    fc::FlightController ctrl;
+    run(ctrl, level_with_offsets(kOffsets), sticks(false), kCalibrationSamples + 2000);
+    REQUIRE_THAT(roll_deg(ctrl), WithinAbs(2.6, 0.1));
+
+    fc::Config cfg = ctrl.config();
+    cfg.accel_offset_g = kOffsets;
+    ctrl.set_config(cfg);
+    CHECK(ctrl.config().accel_offset_g.x == kOffsets.x);
+    CHECK(ctrl.config().accel_offset_g.y == kOffsets.y);
+    CHECK(ctrl.config().accel_offset_g.z == kOffsets.z);
+    // Disarmed, the estimate believes the accelerometer within a second.
+    run(ctrl, level_with_offsets(kOffsets), sticks(false), 2000);
+    CHECK_THAT(roll_deg(ctrl), WithinAbs(0.0, 0.02));
+    CHECK_THAT(pitch_deg(ctrl), WithinAbs(0.0, 0.02));
+    CHECK_THAT(ctrl.state().accel_trust, WithinAbs(1.0, 0.001));
+}
+
+TEST_CASE("flight controller: an offset that can't be one is not used", "[flight_controller]") {
+    fc::Config cfg;
+    cfg.accel_offset_g = {.x = kNaN, .y = 0.5F, .z = -kInf};
+    SECTION("handed to the constructor") {
+        const fc::FlightController ctrl(cfg);
+        CHECK(ctrl.config().accel_offset_g.x == 0.0F);
+        CHECK(ctrl.config().accel_offset_g.y == fc::kAccelOffsetMaxG);
+        CHECK(ctrl.config().accel_offset_g.z == 0.0F);
+    }
+    SECTION("handed to set_config") {
+        fc::FlightController ctrl;
+        ctrl.set_config(cfg);
+        CHECK(ctrl.config().accel_offset_g.x == 0.0F);
+        CHECK(ctrl.config().accel_offset_g.y == fc::kAccelOffsetMaxG);
+        CHECK(ctrl.config().accel_offset_g.z == 0.0F);
+        // And the estimate has no NaN in it.
+        run(ctrl, still(), sticks(false), kCalibrationSamples + 10);
+        CHECK(std::isfinite(roll_deg(ctrl)));
+        CHECK(std::isfinite(pitch_deg(ctrl)));
+    }
+}

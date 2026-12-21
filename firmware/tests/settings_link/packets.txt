@@ -6,8 +6,8 @@
 
 hello request: 24 58 3C 00 00 50 00 00 7D
 
-# List version 3, 42 settings, firmware "0.1.0", board "TBS-LUCID-H7".
-hello reply: 24 58 3E 00 00 50 16 00 03 2A 00 05 30 2E 31 2E 30 0C 54 42 53 2D 4C 55 43 49 44 2D 48 37 88
+# List version 4, 45 settings, firmware "0.1.0", board "TBS-LUCID-H7".
+hello reply: 24 58 3E 00 00 50 16 00 04 2D 00 05 30 2E 31 2E 30 0C 54 42 53 2D 4C 55 43 49 44 2D 48 37 FF
 
 # Setting 3.
 setting request: 24 58 3C 00 10 50 02 00 03 00 2E
@@ -102,6 +102,14 @@ direction refusal: 24 58 21 00 21 50 00 00 B1
 # Motor 4 back to the ESC's normal way (0).
 direction normal request: 24 58 3C 00 21 50 02 00 03 00 32
 direction normal reply: 24 58 3E 00 21 50 02 00 03 00 32
+
+# Measure the accelerometer's level offsets. The reply comes when the measurement has ended,
+# about a second on, with one byte: 0 measured, 1 the quad moved, 2 it wasn't level.
+calibrate request: 24 58 3C 00 22 50 00 00 7E
+calibrate reply measured: 24 58 3E 00 22 50 01 00 00 40
+calibrate reply moved: 24 58 3E 00 22 50 01 00 01 95
+calibrate reply not level: 24 58 3E 00 22 50 01 00 02 3F
+calibrate refusal: 24 58 21 00 22 50 00 00 7E
 
 # Restart into the chip's own loader, for the next program. The reply comes before the restart.
 loader request: 24 58 3C 00 30 50 00 00 5A

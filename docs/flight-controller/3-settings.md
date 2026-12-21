@@ -14,7 +14,7 @@ the same pull request.
 | `angle.max_tilt_deg` | 55° | Full stick in angle mode, and the most tilt any command may ask for |
 | `angle.kp` | 6 | °/s of rotation asked for per degree of tilt error: levels the quad well inside a second |
 | `angle.max_rate_dps` | 300 °/s | The fastest angle mode will rotate to reach its tilt |
-| `angle.trim_roll_deg`, `angle.trim_pitch_deg` | 0° | The roll and pitch the estimate reads with the quad standing level, which angle mode then holds as level. Stand the quad on a level surface, read its attitude on the settings page's live view, and set these to it |
+| `angle.trim_roll_deg`, `angle.trim_pitch_deg` | 0° | The roll and pitch the estimate reads with the quad standing level, which angle mode then holds as level. Stand the quad on a level surface, read its attitude on the settings page's live view, and set these to it. Measuring the accelerometer's level (`accel_offset_g`, [below](#sensing)) does the same job better and puts these back to 0 |
 | `angle.takeoff_throttle` | 0.25 | After arming, angle mode levels with a share of its force in proportion to the throttle, until the throttle first reaches this; then in full until it disarms. [Why](4-arming-and-failsafe.md#arming) |
 
 ## The rate loop
@@ -194,6 +194,7 @@ every step of it a kick to the motors. So, as in Betaflight:
 | `loop_dt` | 0.001 s | The step the gyro filter is set up for: 1 kHz. The firmware sets its IMU's rate instead, 0.000125 s on our board, and the simulators step at the same |
 | `gyro_cutoff_hz` | 60 Hz | Low-pass filter on the gyro, for the rate loop. 0 turns it off |
 | `sensor_hold_s` | 0.02 s | How long a bad IMU reading is flown through on the last good one before the motors stop ([A bad sensor reading](4-arming-and-failsafe.md#a-bad-sensor-reading)) |
+| `accel_offset_g` | 0 g on each axis | What the accelerometer reads beyond 1 g straight up with the quad standing level and still. Taken off every reading before the filter and the estimate see it, as Betaflight's `acc_calibration` is. Held within 0.2 g, and one that isn't a number counts as 0. `AccelCalibrator` measures it, and the firmware's settings link asks for that ([CALIBRATE](../firmware/3-settings-link.md#the-accelerometers-level)) |
 | `calibration.samples` | 1000 | Gyro readings averaged at start-up, as two halves: 1 s at 1 kHz. It counts readings, so at another rate change it with `loop_dt`: the firmware and the simulators set 8000. While disarmed, every later still second is averaged the same way and replaces the bias |
 | `calibration.motion_threshold_dps` | 8 °/s | A reading this far from the average means the quad was knocked: calibration starts again |
 | `calibration.steady_dps` | 0.1 °/s | The two halves' averages must agree this closely. Further apart, the quad was still being moved, too gently to be a knock: the earlier half is dropped and the later one waits for the next |
@@ -222,8 +223,8 @@ every step of it a kick to the motors. So, as in Betaflight:
 
 ## Changing them
 
-- **In flight:** `set_config()` takes new `rates`, `angle`, `sticks`, `gyro_cutoff_hz` and
-  `motor_idle`. Everything else is fixed when the controller is made.
+- **In flight:** `set_config()` takes new `rates`, `angle`, `sticks`, `gyro_cutoff_hz`,
+  `motor_idle` and `accel_offset_g`. Everything else is fixed when the controller is made.
 - **Tuning the rate loop:** P first, then D, then I, then F, flying the simulator after each
   change. The flick test in `sim/tests/test_acro_loop.cpp` must still pass, and so must its
   tests with the commands arriving late, on the quick quad and with the throttle open: the

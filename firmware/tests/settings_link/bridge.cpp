@@ -3,7 +3,8 @@
 // settings page's own code talks to it (configurator/tests/firmware.test.ts), which checks the two
 // ends of the link against each other on the PC.
 //
-//   settings_link_bridge [--armed | --failsafe] [--no-save] [--changed]
+//   settings_link_bridge [--armed | --failsafe] [--no-save] [--changed] [--trimmed]
+//                        [--calibration-moved | --calibration-not-level]
 //                        [--live-example-1 | --live-example-2 | --live-example-3]
 //                        [--fault-undefined-instruction | --fault-bus-error]
 //                        [--startup-failures | --startup-partly]
@@ -156,6 +157,16 @@ public:
         return true;
     }
 
+    // No IMU here: a measurement that starts has ended by the next time the link asks, as the
+    // arguments choose.
+    bool start_accel_calibration() override {
+        measurement.state = calibration_ends;
+        return true;
+    }
+    [[nodiscard]] fw::AccelCalibration accel_calibration() const override {
+        return measurement;
+    }
+
     // Nothing here to restart, and the settings page never asks.
     bool restart_into_loader() override {
         return false;
@@ -175,6 +186,10 @@ public:
     fc::ArmState state{fc::ArmState::Disarmed};
     bool save_works{true};
     bool save_under_way{false};
+    // What a calibration measures, and how it ends.
+    fw::AccelCalibration measurement{.state = fc::AccelCalibrator::State::Idle,
+                                     .offset_g = {.x = 0.028F, .y = -0.046F, .z = -0.012F}};
+    fc::AccelCalibrator::State calibration_ends{fc::AccelCalibrator::State::Done};
     int live_example{0};
     std::optional<fw::FaultReport> fault_report;
     fw::StartUp started;
@@ -197,6 +212,13 @@ int main(int argc, char** argv) {
             host.state = fc::ArmState::Failsafe;
         } else if (arg == "--no-save") {
             host.save_works = false;
+        } else if (arg == "--calibration-moved") {
+            host.calibration_ends = fc::AccelCalibrator::State::Moved;
+        } else if (arg == "--calibration-not-level") {
+            host.calibration_ends = fc::AccelCalibrator::State::NotLevel;
+        } else if (arg == "--trimmed") { // angle mode's trims set, for a calibration to clear
+            host.cfg.angle.trim_roll_deg = 2.4F;
+            host.cfg.angle.trim_pitch_deg = -1.4F;
         } else if (arg == "--changed") {
             host.cfg.angle.kp += 1.0F; // in use, and not what is saved
         } else if (arg == "--live-example-1") {
@@ -229,7 +251,8 @@ int main(int argc, char** argv) {
     while (std::fread(&byte, 1, 1, stdin) == 1) {
         std::size_t size = link.on_byte(byte, answer);
         if (size == 0) {
-            size = link.poll(answer); // the rest of the loop's pass: a save's answer
+            size = link.poll(
+                answer); // the rest of the loop's pass: a save's or a calibration's answer
         }
         if (size > 0) {
             std::fwrite(answer.data(), 1, size, stdout);

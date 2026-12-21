@@ -154,6 +154,9 @@ fw::StartUp g_start_up; // which parts didn't start, and how the saved settings 
 // is until the save ends, and whether there is one.
 std::array<std::uint8_t, fw::kSettingsRecordSize> g_settings_record{};
 bool g_saving = false;
+// Measures the accelerometer's level offsets when the settings link asks (CALIBRATE): step()
+// feeds it the readings, and the link takes its answer.
+fc::AccelCalibrator g_accel_calibrator;
 
 // The flight log's buffers, where the card's DMA reaches (the linker script's .dma_buffers): the
 // log's bytes on their way to the card, 128 KiB, three seconds of them, for the card's pauses;
@@ -543,6 +546,23 @@ public:
         return true;
     }
 
+    // step() feeds the measurement from here on. Not without an IMU, nor before the gyro has
+    // its bias, which is what the measurement tells "still" by; and one thing at a time, as
+    // save() has it. The motor test ends: a turning motor shakes the accelerometer.
+    bool start_accel_calibration() override {
+        const fc::State& state = g_controller.state();
+        if (!g_imu_ok || !state.calibrated || state.imu_fault || g_motor_direction.busy()) {
+            return false;
+        }
+        g_motor_test.stop();
+        g_accel_calibrator.start();
+        return true;
+    }
+
+    [[nodiscard]] fw::AccelCalibration accel_calibration() const override {
+        return {.state = g_accel_calibrator.state(), .offset_g = g_accel_calibrator.offset_g()};
+    }
+
     // Only says yes: the main loop restarts once it has sent the reply (leave_for_the_loader).
     // Not while a motor's ESC is being told which way to turn, for the reason save() gives.
     bool restart_into_loader() override {
@@ -607,8 +627,10 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     rc.frame = g_receiver.rc_frames();
     // A motor's direction being sent counts as the tool still talking: it outlasts the 2 s hold,
     // and arming would cut it short, perhaps with the ESC turning the new way unsaved. So does a
-    // save, which can outlast the hold too: no arming until the settings are stored.
-    const bool talking = tool_talking(now_ms) || g_motor_direction.busy() || g_saving;
+    // save, which can outlast the hold too: no arming until the settings are stored. And so
+    // does the accelerometer's calibration, which changes what "level" is when it ends.
+    const bool measuring = g_accel_calibrator.state() == fc::AccelCalibrator::State::Measuring;
+    const bool talking = tool_talking(now_ms) || g_motor_direction.busy() || g_saving || measuring;
     if (talking) {
         g_arm_hold = true;
     } else if (g_arm_hold && !rc.arm_switch) {
@@ -626,6 +648,16 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     // While the motor test runs, its values instead. It runs only while disarmed, when the
     // outputs are all stopped anyway, and it ends itself if the quad arms.
     const bool disarmed = g_controller.state().arm_state == fc::ArmState::Disarmed;
+    // The accelerometer's calibration, while one is being made: the reading as the IMU gave it,
+    // before the offsets in use come off, and the gyro less its bias. A step with no good
+    // reading, or an armed one, ends it with nothing measured.
+    if (measuring) {
+        if (disarmed && !g_controller.state().imu_fault) {
+            g_accel_calibrator.add(imu.accel_g, g_controller.state().gyro_raw_dps, dt);
+        } else {
+            g_accel_calibrator.abandon();
+        }
+    }
     if (g_motor_direction.busy() && disarmed && g_steps % kStepsAMs != 0) {
         // A motor's ESC is being told which way to turn, a frame a millisecond: that is the
         // pace the ESC took the change at on the bench, and this step is between two of its

@@ -94,6 +94,10 @@ our quad (`fc::mode_from_switch()`).
   With the motors running, most of what it reads is vibration, far bigger than the tilt's share
   of gravity. Read sample by sample it would almost never be trusted, and the estimate would be
   left to the gyro, which drifts: a fifth of a degree a second is 12° in a minute.
+- **The accelerometer's level offsets come off first,** before the filter: what it reads beyond
+  1 g straight up with the quad standing level, measured once and kept as a
+  [setting](3-settings.md#sensing). Without them a level quad reads as tilted by a few
+  degrees, and angle mode holds that tilt.
 - **A long dash in angle mode leans a little further than asked.** A quad that tilts and speeds
   away reads close to 1 g along its own mast, which says "level", and that pulls the estimate
   towards level: about 3° in the simulator, over 4 s. Any estimate made from a gyro and an

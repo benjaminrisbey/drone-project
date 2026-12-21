@@ -5,6 +5,7 @@ import { byId, make } from './dom.ts'
 import { describeFault } from './fault.ts'
 import { describeStartUp } from './start-up.ts'
 import {
+  calibrateAccelerometer,
   readFault,
   readStartUp,
   readLive,
@@ -21,6 +22,7 @@ import { Link, LinkError, type Transport } from '../link/link.ts'
 import { showLive } from './live-view.ts'
 import {
   LIST_VERSION,
+  type CalibrateResult,
   type FaultReport,
   type StartUp,
   type Hello,
@@ -90,6 +92,7 @@ export function startPage(parts: PageParts): () => void {
   const unsavedNote = byId('unsaved', HTMLElement)
   const saveButton = byId('save', HTMLButtonElement)
   const resetButton = byId('reset', HTMLButtonElement)
+  const calibrateButton = byId('calibrate', HTMLButtonElement)
   const backupButton = byId('backup', HTMLButtonElement)
   const restoreInput = byId('restore', HTMLInputElement)
   const liveList = byId('live', HTMLElement)
@@ -150,6 +153,8 @@ export function startPage(parts: PageParts): () => void {
     saveButton.disabled = frozen || edited
     backupButton.disabled = busy || edited
     resetButton.disabled = frozen
+    // It changes five settings on the flight controller, so not over ones still being typed.
+    calibrateButton.disabled = frozen || edited
     restoreInput.disabled = frozen
     disconnectButton.disabled = busy
     locked.hidden = !armed
@@ -350,6 +355,33 @@ export function startPage(parts: PageParts): () => void {
       await resetToDefaults(current.link)
       await showWhatItHolds(current)
       return 'Every setting is back at its default.'
+    })
+  }
+
+  /**
+   * Has the flight controller measure what its accelerometer is off by, and shows what it holds
+   * afterwards: a measurement changes the three offsets and puts angle mode's trims at 0.
+   */
+  function calibrate(): Promise<void> {
+    return run(async (current) => {
+      note.textContent = 'Measuring. Keep the quad still.'
+      let result: CalibrateResult
+      try {
+        result = await calibrateAccelerometer(current.link)
+      } catch (error) {
+        if (error instanceof LinkError && error.failure === 'refused') {
+          return 'It could not measure: it is armed, it has no accelerometer, or its gyro is still settling after power-up. Try again in a moment.'
+        }
+        throw error
+      }
+      if (result === 'moved') {
+        return 'Not measured: the quad moved. Leave it still and measure again. Nothing was changed.'
+      }
+      if (result === 'not level') {
+        return 'Not measured: the quad is not standing level. Nothing was changed.'
+      }
+      await showWhatItHolds(current)
+      return 'Measured. Level now reads as level, and angle mode’s trims are 0. Save to keep it.'
     })
   }
 
@@ -575,6 +607,7 @@ export function startPage(parts: PageParts): () => void {
   discardButton.addEventListener('click', discard)
   saveButton.addEventListener('click', () => void saveSettings())
   resetButton.addEventListener('click', () => void reset())
+  calibrateButton.addEventListener('click', () => void calibrate())
   backupButton.addEventListener('click', backup)
   restoreInput.addEventListener('change', () => void restore())
   propsOff.addEventListener('change', refresh)
