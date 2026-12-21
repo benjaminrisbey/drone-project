@@ -85,12 +85,25 @@ AttitudeEstimator::AttitudeEstimator(const AttitudeConfig& cfg) noexcept : cfg_(
 void AttitudeEstimator::reset(Quat attitude) noexcept {
     q_ = normalized(attitude);
     integral_rps_ = {};
+    accel_filter_fed_ = false;
 }
 
-void AttitudeEstimator::update(Vec3 gyro_dps, Vec3 accel_g, float dt, bool fast) noexcept {
+void AttitudeEstimator::update(Vec3 gyro_dps, Vec3 accel_raw_g, float dt, bool fast) noexcept {
     Vec3 rate_rps = gyro_dps / kDegPerRad;
 
-    // How far to trust the accelerometer this step.
+    // The accelerometer with the vibration filtered out of it. The first reading is taken whole:
+    // a filter that started from nothing would read less than 1 g until it caught up.
+    if (dt != accel_filter_dt_) {
+        accel_filter_.configure(cfg_.accel_cutoff_hz, dt); // keeps what it holds
+        accel_filter_dt_ = dt;
+    }
+    if (!accel_filter_fed_) {
+        accel_filter_.reset(accel_raw_g);
+        accel_filter_fed_ = true;
+    }
+    const Vec3 accel_g = accel_filter_.apply(accel_raw_g);
+
+    // How far to trust it this step.
     const float accel_length_g = length(accel_g);
     trust_ =
         cfg_.accel_band_g > 0.0F

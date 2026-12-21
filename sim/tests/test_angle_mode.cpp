@@ -66,7 +66,8 @@ TEST_CASE("angle mode: at fixed throttle a long full-stick dash leans only a lit
     // whenever the reading is near 1 g it pulls the estimate towards level, and flying on that
     // estimate the real tilt creeps past the limit. Sinking, though, the props meet air from below
     // and push harder, the reading moves away from 1 g, and the estimator, which trusts the
-    // accelerometer only near 1 g, ignores most of it.
+    // accelerometer only near 1 g, ignores most of it. (The reading is filtered first, so it is
+    // the quad's acceleration that loses it its trust, not the motors' shaking.)
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.roll = 1.0F;
@@ -84,7 +85,15 @@ TEST_CASE("angle mode: pitch stick forward tilts the nose down", "[angle mode]")
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
     rc.pitch = 0.6F;
     flight_test::run(s, rc, 1.5F);
-    CHECK_THAT(pitch_deg(s), WithinAbs(-tilt_for_stick_deg(0.6F), 2.0)); // about 21 degrees
+    // About 21 degrees, on the estimate the angle loop flies by.
+    const float estimate_deg =
+        fc::rad_to_deg(fc::to_euler(s.controller.state().attitude).pitch_rad);
+    CHECK_THAT(estimate_deg, WithinAbs(-tilt_for_stick_deg(0.6F), 1.0));
+    // The quad itself leans a little further. With the throttle left at the hover it speeds
+    // away, and the accelerometer, reading close to 1 g along the quad's own mast, pulls the
+    // estimate towards level (the next test but one says more).
+    CHECK_THAT(pitch_deg(s), WithinAbs(-tilt_for_stick_deg(0.6F), 3.0));
+    CHECK(pitch_deg(s) < estimate_deg);
 }
 
 TEST_CASE("angle mode: letting go of the sticks levels the quad within a second", "[angle mode]") {

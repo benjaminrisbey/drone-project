@@ -60,6 +60,8 @@ proto::BlackboxMain flight_log_frame(std::uint32_t iteration, const FlightLogSte
     m.vbat_cv = (static_cast<std::int32_t>(step.battery_mv) + 5) / 10;
     m.gyro = betaflight_axes(s.gyro_dps, 1.0F);
     m.gyro_raw = betaflight_axes(s.gyro_raw_dps, 1.0F);
+    // As it was read, not as the estimator filters it: so that a log shows how hard the motors
+    // shake it, and the estimator can be run again over the log, reading for reading.
     m.acc = betaflight_axes(s.accel_g, static_cast<float>(proto::kBlackboxAcc1G));
     for (std::size_t i = 0; i < m.motor.size(); ++i) {
         m.motor[i] = proto::dshot_throttle(step.motors[i]);
@@ -128,6 +130,10 @@ void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
     pid("yawPID", r.yaw);
     h.line("gyro_lpf1_static_hz", whole(cfg.gyro_cutoff_hz));
     h.line("dterm_lpf1_static_hz", whole(r.roll.d_cutoff_hz));
+    // In hundredths of a hertz, as Betaflight writes it. Its accSmooth is the accelerometer after
+    // this filter; ours is the reading before it (flight_log_frame()), and the header still says
+    // what the estimator's filter was.
+    h.line("acc_lpf_hz", whole(cfg.attitude.accel_cutoff_hz * 100.0F));
     h.line("dshot_idle_value", whole(cfg.motor_idle * 10000.0F));
     h.line("debug_mode", 0);
 }

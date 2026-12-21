@@ -7,8 +7,14 @@
 // filter compares "down" from the accelerometer with "down" from its own attitude and feeds the
 // difference back into the gyro rate (proportional) and into a bias estimate (integral). Gravity
 // says nothing about heading, so yaw is the gyro's alone and drifts slowly.
+//
+// The accelerometer is low-pass filtered first, as Betaflight's is. With the motors running most
+// of what it reads is vibration: far bigger than the tilt's share of gravity, and as often one
+// way as the other, so its average is still gravity. Sample by sample it would be mistrusted
+// nearly all the time (see accel_band_g), and the estimate left to the gyro and its drift.
 #pragma once
 
+#include "fc/filter.hpp"
 #include "fc/quaternion.hpp"
 #include "fc/types.hpp"
 
@@ -80,9 +86,17 @@ struct AttitudeConfig {
     // while `fast`. A leftover bias only ever causes a small, steady error; a big error is a bad
     // start or a fooled accelerometer, and learning it as a "bias" would leave a slow tail.
     float ki_max_error{0.1F};
-    // The accelerometer is trusted fully when it reads exactly 1 g, less the further it is from
-    // that, and not at all accel_band_g away: then the quad is speeding up, slowing down or
-    // turning hard, and the accelerometer is lying.
+    // The accelerometer's low-pass filter, a PT2 (filter.hpp); 0 means none. Betaflight's
+    // acc_lpf_hz, and its default. It costs the estimate nothing in speed: 25 Hz is hundreds of
+    // times quicker than kp lets the accelerometer move the estimate.
+    float accel_cutoff_hz{25.0F};
+    // The filtered accelerometer is trusted fully when it reads exactly 1 g, less the further it
+    // is from that, and not at all accel_band_g away: then the quad is speeding up, slowing down
+    // or turning hard, and the accelerometer is lying. Betaflight trusts it fully out to 10 % and
+    // not at all past it (imuIsAccelerometerHealthy). Ours is the narrower on purpose: a quad
+    // that tilts and speeds away reads close to 1 g along its own mast, which says "level", and
+    // the more that is trusted the further the estimate is pulled off (in the simulator, 3.4
+    // degrees in a 4 s dash with this band and 4.7 with Betaflight's).
     float accel_band_g{0.05F};
     // Trusted less the faster the quad rotates, and not at all from this rate up: in a flip the
     // accelerometer reads the thrust swinging round with the quad, not which way is down. Not
@@ -96,14 +110,17 @@ public:
     AttitudeEstimator() noexcept;
     explicit AttitudeEstimator(const AttitudeConfig& cfg) noexcept;
 
-    // Starts again from `attitude`, forgetting the learned bias.
+    // Starts again from `attitude`, forgetting the learned bias and what the accelerometer's
+    // filter holds: the next reading is taken whole.
     void reset(Quat attitude = Quat{}) noexcept;
 
     // Advances the estimate by one sample of dt seconds: gyro in degrees per second (with the
-    // start-up bias already removed), accelerometer in g, both in the body frame. `fast` trusts the
+    // start-up bias already removed), accelerometer in g as it was read (the filtering is done
+    // here), both in the body frame. Neither may hold a NaN or an infinity: the filter would
+    // keep it. `fast` trusts the
     // accelerometer far more (kp_fast) and skips the rate gate: right while sitting still before
     // take-off, so the estimate settles in a fraction of a second; wrong in flight.
-    void update(Vec3 gyro_dps, Vec3 accel_g, float dt, bool fast = false) noexcept;
+    void update(Vec3 gyro_dps, Vec3 accel_raw_g, float dt, bool fast = false) noexcept;
 
     [[nodiscard]] Quat attitude() const noexcept;
     [[nodiscard]] Euler euler() const noexcept;
@@ -116,6 +133,9 @@ private:
     AttitudeConfig cfg_;
     Quat q_{};
     Vec3 integral_rps_{}; // added to the gyro rate: minus the learned bias, rad/s
+    Pt2Filter3 accel_filter_;
+    float accel_filter_dt_{}; // the step accel_filter_ was set up for, so a change is noticed
+    bool accel_filter_fed_{}; // it has had a reading since the last reset()
     float trust_{};
 };
 

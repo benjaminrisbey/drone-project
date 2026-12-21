@@ -845,6 +845,12 @@ the attitude:
   [measured in step 3](#which-way-round-the-imus-sit). The gyro's readings, added up over a
   movement, come to the same angle within 1 deg, each way on both axes. So the map serves the
   gyro too, as the chip's data sheet said, and the gyro's scale is right.
+- **The accelerometer reads 1.012 g lying still,** 20 December 2026, over an 11 s log with no
+  motors on the board (the readings 0.002 g apart, one from the next). The
+  [estimate](../flight-controller/index.md) trusts the accelerometer less the further its
+  filtered reading is from 1 g, and not at all 0.05 g away, so that 1.2 % costs it a quarter
+  of its trust before anything shakes it. Nothing corrects the accelerometer's scale or offset
+  yet. How hard the motors shake it isn't known either: that waits for a flight.
 - **Asked for its right side down, the drone read positive roll,** which is what the firmware
   means by it.
 - **Nose lifted reads as positive pitch.** The first go held a tilt each way and no note of

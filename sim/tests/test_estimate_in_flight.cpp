@@ -105,6 +105,50 @@ TEST_CASE("estimate in flight: within 2 degrees of the truth through 20 s of acr
     CHECK(hard_hits == 0);
 }
 
+namespace {
+
+// The accelerometer's trust, averaged over 10 s of hovering in angle mode, with the motors
+// shaking it `vibration_g` at full prop speed and the estimator's filter at `cutoff_hz`.
+double hover_trust(float vibration_g, float cutoff_hz) {
+    fc::Config cfg{.loop_dt = flight_test::kDt};
+    cfg.attitude.accel_cutoff_hz = cutoff_hz;
+    sim::SimState s;
+    s.controller = fc::FlightController{cfg};
+    sim::ImuNoise noise;
+    noise.accel_vibration_g = vibration_g;
+    s.imu = sim::ImuModel{noise};
+    const fc::RcInput rc = flight_test::take_off(s, fc::Mode::Angle, 100.0F);
+    double trust = 0.0;
+    const int n = 10000;
+    for (int i = 0; i < n; ++i) {
+        sim::step(s, rc, flight_test::kDt);
+        trust += static_cast<double>(s.controller.state().accel_trust) / n;
+    }
+    return trust;
+}
+
+} // namespace
+
+TEST_CASE("estimate in flight: the accelerometer keeps its trust in a hover, the motors shaking it",
+          "[estimate]") {
+    const float cutoff_hz = fc::AttitudeConfig{}.accel_cutoff_hz;
+    const float vibration_g = sim::ImuNoise{}.accel_vibration_g;
+    const double trust = hover_trust(vibration_g, cutoff_hz);
+    const double unfiltered = hover_trust(vibration_g, 0.0F);
+    INFO("trust " << trust << ", unfiltered " << unfiltered);
+    CHECK(trust > 0.75);
+    CHECK(unfiltered < 0.5);
+    // Shaken five times as hard, a rough quad, it is still trusted four times as much as it
+    // would be unfiltered. (The simulator's vibration is the same at every frequency. A real
+    // quad's is mostly at its motors' speeds, far above the filter, which then takes more out.)
+    const double rough = hover_trust(5.0F * vibration_g, cutoff_hz);
+    const double rough_unfiltered = hover_trust(5.0F * vibration_g, 0.0F);
+    INFO("rough: trust " << rough << ", unfiltered " << rough_unfiltered);
+    CHECK(rough > 0.35);
+    CHECK(rough_unfiltered < 0.15);
+    CHECK(rough > 3.0 * rough_unfiltered);
+}
+
 TEST_CASE("estimate in flight: back within 2 degrees soon after a full roll", "[estimate]") {
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 100.0F);

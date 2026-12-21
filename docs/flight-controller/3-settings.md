@@ -126,7 +126,8 @@ the tilt `max_tilt_deg` times its rate over the rate at full stick. Half stick t
 | `attitude.ki` | 0.01 | How fast the estimate learns a gyro bias the calibration missed |
 | `attitude.ki_max_error` | 0.1 | It only learns while the error is small, about 6° |
 | `attitude.max_bias_dps` | 5 °/s | The most bias it will learn |
-| `attitude.accel_band_g` | 0.05 g | The accelerometer is trusted fully at exactly 1 g, and not at all this far from it |
+| `attitude.accel_cutoff_hz` | 25 Hz | Low-pass filter on the accelerometer, before the estimate uses it: two first-order filters in a row, as Betaflight's `acc_lpf_hz`. 0 turns it off |
+| `attitude.accel_band_g` | 0.05 g | The filtered accelerometer is trusted fully at exactly 1 g, and not at all this far from it. Betaflight trusts it fully out to 0.1 g and not at all past that |
 | `attitude.accel_max_rate_dps` | 50 °/s | The accelerometer is trusted less the faster the quad rotates, on all three axes together (yaw included), and not at all from this rate up |
 
 ## Arming

@@ -127,3 +127,84 @@ TEST_CASE("pt1 filter for three axes filters each one on its own", "[filter]") {
     CHECK(f.value().x == 3.0F);
     CHECK(f.value().z == 1.0F);
 }
+
+// ---------------------------------------------------------------------------
+// PT2: two PT1 filters in a row
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// As sine_gain, through a PT2's x axis.
+float pt2_sine_gain(float cutoff_hz, float hz) {
+    fc::Pt2Filter3 f(cutoff_hz, kDt);
+    float peak = 0.0F;
+    for (int i = 0; i < 5000; ++i) {
+        const float t = static_cast<float>(i) * kDt;
+        const fc::Vec3 out = f.apply(
+            {.x = std::sin(2.0F * std::numbers::pi_v<float> * hz * t), .y = 0.0F, .z = 0.0F});
+        if (i >= 3000) {
+            peak = std::max(peak, std::fabs(out.x));
+        }
+    }
+    return peak;
+}
+
+} // namespace
+
+TEST_CASE("pt2 filter passes its input straight through until given a cut-off", "[filter]") {
+    fc::Pt2Filter3 f;
+    const fc::Vec3 out = f.apply({.x = 3.0F, .y = -7.5F, .z = 0.25F});
+    CHECK(out.x == 3.0F);
+    CHECK(out.y == -7.5F);
+    CHECK(out.z == 0.25F);
+    fc::Pt2Filter3 off(0.0F, kDt);
+    CHECK(off.apply({.x = 2.0F, .y = 0.0F, .z = 0.0F}).x == 2.0F);
+}
+
+TEST_CASE("pt2 filter brings a sine at the cut-off down to 1/sqrt 2", "[filter]") {
+    // The pair together, not each of the two: that is what the cut-off's correction is for.
+    CHECK_THAT(pt2_sine_gain(20.0F, 20.0F), WithinAbs(1.0 / std::sqrt(2.0), 0.02));
+}
+
+TEST_CASE("pt2 filter lets a sine well below the cut-off through", "[filter]") {
+    CHECK(pt2_sine_gain(80.0F, 5.0F) > 0.99F);
+}
+
+TEST_CASE("pt2 filter cuts a sine ten times the cut-off to about a fortieth", "[filter]") {
+    // Each of the two is a PT1 at 1.554 times the cut-off, so 6.44 times its own:
+    // 1 / (1 + 6.44^2) = 0.0236 for the continuous pair. A PT1 leaves a tenth.
+    const double continuous = 1.0 / (1.0 + ((10.0 / 1.553774) * (10.0 / 1.553774)));
+    CHECK_THAT(pt2_sine_gain(20.0F, 200.0F), WithinAbs(continuous, 0.01));
+    CHECK(pt2_sine_gain(20.0F, 200.0F) < 0.5F * sine_gain(20.0F, 200.0F));
+}
+
+TEST_CASE("pt2 filter settles on a constant input, each axis on its own", "[filter]") {
+    fc::Pt2Filter3 f(25.0F, kDt);
+    fc::Vec3 out;
+    for (int i = 0; i < 1000; ++i) {
+        out = f.apply({.x = 1.0F, .y = -2.0F, .z = 0.0F});
+    }
+    CHECK_THAT(out.x, WithinAbs(1.0, 1e-4));
+    CHECK_THAT(out.y, WithinAbs(-2.0, 1e-4));
+    CHECK(out.z == 0.0F);
+}
+
+TEST_CASE("pt2 filter reset sets both of the two, so the output stays where it is put",
+          "[filter]") {
+    fc::Pt2Filter3 f(25.0F, kDt);
+    f.reset({.x = 5.0F, .y = -1.0F, .z = 0.5F});
+    CHECK(f.value().x == 5.0F);
+    // Fed the same value, it doesn't move: with only the second of the two set, it would sag
+    // towards the first.
+    const fc::Vec3 out = f.apply({.x = 5.0F, .y = -1.0F, .z = 0.5F});
+    CHECK_THAT(out.x, WithinAbs(5.0, 1e-6));
+    CHECK_THAT(out.y, WithinAbs(-1.0, 1e-6));
+    CHECK_THAT(out.z, WithinAbs(0.5, 1e-6));
+}
+
+TEST_CASE("pt2 filter configure changes the cut-off but keeps the output", "[filter]") {
+    fc::Pt2Filter3 f(10.0F, kDt);
+    f.reset({.x = 2.0F, .y = 0.0F, .z = 0.0F});
+    f.configure(50.0F, kDt);
+    CHECK(f.value().x == 2.0F);
+}

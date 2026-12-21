@@ -68,6 +68,7 @@ struct State {
     Vec3 gyro_dps{};                      // calibrated and filtered: what the rate loop measures
     Vec3 accel_g{};                       // the accelerometer, as the sample gave it
     Quat attitude{};                      // the estimate
+    float accel_trust{};                  // how far it trusted the accelerometer, 0 .. 1
     AttitudeCommand command{};            // from the sticks (in failsafe: level, throttle down)
     Vec3 rate_setpoint_dps{};
     std::array<PidTerms, 3> pid{}; // roll, pitch, yaw

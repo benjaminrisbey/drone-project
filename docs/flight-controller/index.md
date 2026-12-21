@@ -87,6 +87,14 @@ our quad (`fc::mode_from_switch()`).
 - **Angle mode rights an upside-down quad the short way round,** rolling whichever way is
   nearer to level.
 - **The accelerometer is ignored in hard turns and flips,** when it's wrong about where down is.
+- **The accelerometer is filtered before the estimate uses it,** at 25 Hz, as Betaflight's is.
+  With the motors running, most of what it reads is vibration, far bigger than the tilt's share
+  of gravity. Read sample by sample it would almost never be trusted, and the estimate would be
+  left to the gyro, which drifts: a fifth of a degree a second is 12° in a minute.
+- **A long dash in angle mode leans a little further than asked.** A quad that tilts and speeds
+  away reads close to 1 g along its own mast, which says "level", and that pulls the estimate
+  towards level: about 3° in the simulator, over 4 s. Any estimate made from a gyro and an
+  accelerometer alone has this, Betaflight's too; it goes as the quad stops speeding up.
 - **Heading drifts slowly,** because there's no compass.
 - **Angle mode is for flying the right way up.** Its angles stop making sense with the nose
   pointing straight up or down.
