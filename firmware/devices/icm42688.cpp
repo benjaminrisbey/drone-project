@@ -60,6 +60,9 @@ constexpr std::array<BankedRegister, 6> kAntiAlias{{
 }};
 constexpr std::uint8_t kGyroConfig0 = 0x4F;
 constexpr std::uint8_t kAccelConfig0 = 0x50;
+// Both of those: the range in bits 7:5, and the output rate in bits 3:0 (0110 is 1 kHz).
+constexpr unsigned kRangeShift = 5;
+constexpr std::uint8_t kRate1kHz = 0x06;
 constexpr std::uint8_t kIntConfig1 = 0x64;
 constexpr std::uint8_t kIntSource0 = 0x65;
 constexpr std::uint8_t kWhoAmIReg = 0x75;
@@ -110,9 +113,11 @@ bool Icm42688::init() {
     (void)spi_.write_reg(kIntConfig1, 0x00);
     // "Data ready" drives INT1.
     (void)spi_.write_reg(kIntSource0, 0x08);
-    // Full scale in bits 7:5 (000 = +-2000 deg/s, +-16 g), output rate in bits 3:0 (0110 = 1 kHz).
-    (void)spi_.write_reg(kGyroConfig0, 0x06);
-    (void)spi_.write_reg(kAccelConfig0, 0x06);
+    // The ranges the header says the counts are in, and 1000 samples a second.
+    (void)spi_.write_reg(kGyroConfig0,
+                         static_cast<std::uint8_t>((kGyroRange.select << kRangeShift) | kRate1kHz));
+    (void)spi_.write_reg(
+        kAccelConfig0, static_cast<std::uint8_t>((kAccelRange.select << kRangeShift) | kRate1kHz));
     // Gyro and accelerometer on, low-noise mode. Then 200 us without register writes, and the gyro
     // takes 30 ms to give good data.
     (void)spi_.write_reg(kPwrMgmt0, 0x0F);

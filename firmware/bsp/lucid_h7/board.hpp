@@ -117,8 +117,10 @@ inline constexpr hal::Pin kImu2Int{hal::Port::E, 15};
 // The gyro's axes are the accelerometer's (the chip's data sheet), so the same map serves both.
 // Watched on the board on 17 December 2026, tilting the drone by hand: the gyro agrees with the
 // accelerometer in sign and in size (docs/firmware/5-lucid-h7.md, "The gyro, by hand").
-inline constexpr fw::AxisMap kImuAxes{.from = {1, 0, 2}, .sign = {1, -1, 1}};
-inline constexpr fw::AxisMap kImu2Axes{.from = {0, 1, 2}, .sign = {-1, -1, 1}};
+inline constexpr fw::AxisMap kImuAxes{.from = {fw::Axis::Y, fw::Axis::X, fw::Axis::Z},
+                                      .sign = {1, -1, 1}};
+inline constexpr fw::AxisMap kImu2Axes{.from = {fw::Axis::X, fw::Axis::Y, fw::Axis::Z},
+                                       .sign = {-1, -1, 1}};
 static_assert(fw::is_rotation(kImuAxes) && fw::is_rotation(kImu2Axes));
 
 // Motors 1 and 2 are TIM3's channels 3 and 4; motors 3 and 4 are TIM5's channels 1 and 2. Both

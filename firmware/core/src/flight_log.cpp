@@ -1,5 +1,7 @@
 #include "fw/flight_log.hpp"
 
+#include "fw/battery.hpp"
+
 #include <proto/dshot.hpp>
 
 #include <algorithm>
@@ -101,7 +103,10 @@ void flight_log_header(proto::BlackboxHeader& h, const fc::Config& cfg,
     h.line("motorOutput", {proto::kDshotThrottleMin, proto::kDshotThrottleMax});
     h.line("acc_1G", proto::kBlackboxAcc1G);
     h.line("vbatscale", 110);
-    h.line("vbatcellvoltage", {330, 350, 430});
+    // The cell's lowest, warning and highest voltages, in hundredths of a volt: the gauge's own
+    // lowest and highest, and Betaflight's warning between them.
+    h.line("vbatcellvoltage", {static_cast<std::int32_t>(BatteryGauge::kCellEmptyMv / 10U), 350,
+                               static_cast<std::int32_t>(BatteryGauge::kCellFullMv / 10U)});
     h.line("vbatref", (static_cast<std::int32_t>(battery_mv) + 5) / 10);
     h.line("looptime", whole(cfg.loop_dt * 1e6F));
     h.line("gyro_sync_denom", 1);

@@ -15,6 +15,11 @@ namespace proto {
 template <typename T, std::size_t Capacity> class RingBuffer {
     static_assert(Capacity >= 2 && (Capacity & (Capacity - 1)) == 0,
                   "Capacity must be a power of two");
+    // "Neither side ever waits" needs indexes the chip changes in one step. Where it can't, the
+    // compiler's library would use a lock, and an interrupt handler that waited for one held by
+    // the code it interrupted would wait for ever.
+    static_assert(std::atomic<std::size_t>::is_always_lock_free,
+                  "the indexes must be atomic without a lock");
 
 public:
     // Producer side. Returns false, and drops the item, when the queue is full.

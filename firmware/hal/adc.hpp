@@ -43,8 +43,8 @@ public:
     // The reading start() began, once it is finished; until then, nothing. Each is given once.
     [[nodiscard]] std::optional<std::uint16_t> result() noexcept;
 
-    // Both of those, waiting between them: under 0.1 ms. Nothing if it didn't finish in that
-    // time, or start() refused.
+    // Both of those, waiting between them: about 35 us. Nothing if start() refused, or the
+    // reading hasn't finished after 1 ms: it is then stopped, which can take as long again.
     [[nodiscard]] std::optional<std::uint16_t> read(AdcInput input) noexcept;
 
     // The supply's voltage, from a reading of reference(). 0 if the reading is 0.

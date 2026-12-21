@@ -9,7 +9,6 @@ namespace fw {
 
 namespace {
 
-constexpr std::size_t kHeaderSize = 4 + 4 + 2;
 constexpr std::size_t kCrcSize = 4;
 
 // A number that changes whenever a setting is added, removed, renamed or moved: a hash (FNV-1a)
@@ -34,7 +33,7 @@ std::uint32_t layout_id() noexcept {
 } // namespace
 
 std::size_t settings_record_size() noexcept {
-    return kHeaderSize + (4 * setting_count()) + kCrcSize;
+    return kSettingsRecordSize;
 }
 
 std::size_t encode_settings(const fc::Config& cfg, std::span<std::uint8_t> out) noexcept {

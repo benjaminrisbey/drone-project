@@ -10,6 +10,14 @@
 
 using Catch::Matchers::WithinAbs;
 
+namespace {
+
+// The scales of the ranges the IMU drivers set: +-2000 deg/s and +-16 g.
+constexpr float kGyroCountsPerDps = 16.4F;
+constexpr float kAccelCountsPerG = 2048.0F;
+
+} // namespace
+
 TEST_CASE("Channel microseconds map onto -1 .. +1") {
     CHECK(fw::channel_to_unit(1000) == -1.0F);
     CHECK(fw::channel_to_unit(1500) == 0.0F);
@@ -70,8 +78,8 @@ TEST_CASE("The link watchdog times out after 250 ms, across the counter's wrap t
 TEST_CASE("A chip flat and face up, at rest, reads (0, 0, -1) g in body axes") {
     fw::ImuRaw raw;
     raw.accel = {0, 0, 2048}; // +1 g on the chip's Z, which points up
-    const auto s = fw::imu_sample(raw, fw::kGyroCountsPerDps2000, fw::kAccelCountsPerG16,
-                                  fw::kChipFlatXForward, 7);
+    const auto s =
+        fw::imu_sample(raw, kGyroCountsPerDps, kAccelCountsPerG, fw::kChipFlatXForward, 7);
     CHECK(s.accel_g.x == 0.0F);
     CHECK(s.accel_g.y == 0.0F);
     CHECK(s.accel_g.z == -1.0F);
@@ -81,15 +89,15 @@ TEST_CASE("A chip flat and face up, at rest, reads (0, 0, -1) g in body axes") {
 TEST_CASE("Gyro counts become degrees a second in body axes") {
     fw::ImuRaw raw;
     raw.gyro = {164, 328, -164}; // chip X +10, Y +20, Z -10 deg/s
-    const auto s = fw::imu_sample(raw, fw::kGyroCountsPerDps2000, fw::kAccelCountsPerG16,
-                                  fw::kChipFlatXForward, 0);
+    const auto s =
+        fw::imu_sample(raw, kGyroCountsPerDps, kAccelCountsPerG, fw::kChipFlatXForward, 0);
     CHECK_THAT(s.gyro_dps.x, WithinAbs(10.0, 1e-4));
     CHECK_THAT(s.gyro_dps.y, WithinAbs(-20.0, 1e-4));
     CHECK_THAT(s.gyro_dps.z, WithinAbs(10.0, 1e-4));
 }
 
 TEST_CASE("An axis map can swap axes") {
-    const fw::AxisMap yaw90{.from = {1, 0, 2}, .sign = {1, -1, 1}};
+    const fw::AxisMap yaw90{.from = {fw::Axis::Y, fw::Axis::X, fw::Axis::Z}, .sign = {1, -1, 1}};
     const auto v = fw::to_body({1.0F, 2.0F, 3.0F}, yaw90);
     CHECK(v.x == 2.0F);
     CHECK(v.y == -1.0F);
@@ -99,17 +107,21 @@ TEST_CASE("An axis map can swap axes") {
 TEST_CASE("An axis map must turn the chip's axes, not mirror them") {
     CHECK(fw::is_rotation(fw::AxisMap{}));
     CHECK(fw::is_rotation(fw::kChipFlatXForward));
-    CHECK(fw::is_rotation({.from = {1, 0, 2}, .sign = {1, -1, 1}}));
-    CHECK(fw::is_rotation({.from = {0, 1, 2}, .sign = {-1, -1, 1}}));
-    CHECK(fw::is_rotation({.from = {1, 2, 0}, .sign = {1, 1, 1}}));
-    CHECK(fw::is_rotation({.from = {2, 0, 1}, .sign = {-1, 1, -1}}));
+    CHECK(fw::is_rotation({.from = {fw::Axis::Y, fw::Axis::X, fw::Axis::Z}, .sign = {1, -1, 1}}));
+    CHECK(fw::is_rotation({.from = {fw::Axis::X, fw::Axis::Y, fw::Axis::Z}, .sign = {-1, -1, 1}}));
+    CHECK(fw::is_rotation({.from = {fw::Axis::Y, fw::Axis::Z, fw::Axis::X}, .sign = {1, 1, 1}}));
+    CHECK(fw::is_rotation({.from = {fw::Axis::Z, fw::Axis::X, fw::Axis::Y}, .sign = {-1, 1, -1}}));
 
-    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 2}, .sign = {1, 1, -1}})); // one axis flipped
-    CHECK_FALSE(fw::is_rotation({.from = {1, 0, 2}, .sign = {1, 1, 1}}));  // two swapped
-    CHECK_FALSE(fw::is_rotation({.from = {0, 0, 2}, .sign = {1, 1, 1}}));  // one used twice
-    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 3}, .sign = {1, 1, 1}}));  // no such axis
-    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 2}, .sign = {1, 0, 1}}));  // not a sign
-    CHECK_FALSE(fw::is_rotation({.from = {0, 1, 2}, .sign = {1, 2, 1}}));
+    CHECK_FALSE(fw::is_rotation(
+        {.from = {fw::Axis::X, fw::Axis::Y, fw::Axis::Z}, .sign = {1, 1, -1}})); // one axis flipped
+    CHECK_FALSE(fw::is_rotation(
+        {.from = {fw::Axis::Y, fw::Axis::X, fw::Axis::Z}, .sign = {1, 1, 1}})); // two swapped
+    CHECK_FALSE(fw::is_rotation(
+        {.from = {fw::Axis::X, fw::Axis::X, fw::Axis::Z}, .sign = {1, 1, 1}})); // one used twice
+    CHECK_FALSE(fw::is_rotation(
+        {.from = {fw::Axis::X, fw::Axis::Y, fw::Axis::Z}, .sign = {1, 0, 1}})); // not a sign
+    CHECK_FALSE(
+        fw::is_rotation({.from = {fw::Axis::X, fw::Axis::Y, fw::Axis::Z}, .sign = {1, 2, 1}}));
 }
 
 TEST_CASE("Big-endian bytes make a signed 16-bit number") {

@@ -50,12 +50,25 @@ TEST_CASE("Settings survive a trip through the flash record") {
     fc::Config cfg;
     (void)fw::set_setting(cfg, 6, 0.007F);
     (void)fw::set_setting(cfg, 25, 90.0F);
-    std::array<std::uint8_t, 256> record{};
+    // A buffer of the record's size is all a record needs: nothing is left over.
+    std::array<std::uint8_t, fw::kSettingsRecordSize> record{};
     const auto size = fw::encode_settings(cfg, record);
+    REQUIRE(size == record.size());
     REQUIRE(size == fw::settings_record_size());
     fc::Config loaded;
-    REQUIRE(fw::decode_settings(std::span{record}.first(size), loaded));
+    REQUIRE(fw::decode_settings(record, loaded));
     CHECK(fw::same_settings(cfg, loaded));
+}
+
+TEST_CASE("A buffer a byte short of the record takes none of it") {
+    std::array<std::uint8_t, fw::kSettingsRecordSize - 1> small{};
+    CHECK(fw::encode_settings(fc::Config{}, small) == 0);
+}
+
+TEST_CASE("The table has as many settings as the firmware says it has") {
+    CHECK(fw::setting_count() == fw::kSettingCount);
+    CHECK(fw::setting_info(fw::kSettingCount - 1));
+    CHECK_FALSE(fw::setting_info(fw::kSettingCount));
 }
 
 TEST_CASE("Erased flash, or a damaged record, leaves the settings alone") {

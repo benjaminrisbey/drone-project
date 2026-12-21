@@ -4,8 +4,9 @@
 //
 // Starting the card and reading wait for the card, so they are for while the quad is disarmed:
 // up to a second for init(), a millisecond or two for a read. A write instead starts and then
-// runs by itself, and poll() moves it on: the control loop never waits for the card, which may
-// take a quarter of a second, now and then, to store what it was sent.
+// runs by itself, and poll() moves it on: the control loop never waits for the card to take or
+// store what it was sent, which may be a quarter of a second, now and then. Starting a write and
+// moving one on do wait for the card's answer to a command, a few microseconds.
 #pragma once
 
 #include "hal/gpio.hpp"
