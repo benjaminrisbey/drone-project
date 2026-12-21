@@ -58,6 +58,29 @@ LiveArmBlock live_arm_block(fc::ArmBlock block) noexcept {
     return LiveArmBlock::NoLink; // can't happen: every reason is listed
 }
 
+LiveLog live_log(bool card, LogPlanner::State planner, LogFileWriter::State writer) noexcept {
+    if (!card) {
+        return LiveLog::NoCard;
+    }
+    switch (writer) {
+    case LogFileWriter::State::Preparing:
+        return LiveLog::GettingReady;
+    case LogFileWriter::State::Ready:
+        return LiveLog::Ready;
+    case LogFileWriter::State::Logging:
+        return LiveLog::Logging;
+    case LogFileWriter::State::Ending:
+    case LogFileWriter::State::Done:
+        return LiveLog::Finishing;
+    case LogFileWriter::State::Failed:
+        return LiveLog::Failed;
+    case LogFileWriter::State::Off:
+        break;
+    }
+    // The writer has nothing: either its place is still being found, or there is none.
+    return planner == LogPlanner::State::Working ? LiveLog::GettingReady : LiveLog::Unusable;
+}
+
 void fill_from_state(const fc::State& state, LiveData& live) noexcept {
     constexpr float kDegPerRad = 180.0F / std::numbers::pi_v<float>;
     live.state = state.arm_state;
@@ -82,7 +105,7 @@ void encode_live(const LiveData& live, proto::ByteWriter& out) noexcept {
     flags |= live.angle_mode ? 0x02U : 0U;
     flags |= live.sensor_fault ? 0x04U : 0U;
     flags |= live.unsaved ? 0x08U : 0U;
-    flags |= live.logging ? 0x10U : 0U;
+    flags |= live.log == LiveLog::Logging ? 0x10U : 0U;
     out.u8(flags);
     for (const fc::Vec3& v : {live.attitude_deg, live.gyro_dps, live.rate_target_dps}) {
         out.i16(tenths_i16(v.x));
@@ -95,6 +118,10 @@ void encode_live(const LiveData& live, proto::ByteWriter& out) noexcept {
     out.u16(live.battery_mv);
     out.u16(saturate_u16(live.slowest_step_us));
     out.u16(saturate_u16(live.missed_steps));
+    out.u8(static_cast<std::uint8_t>(live.log));
+    out.u16(saturate_u16(live.log_frames_dropped));
+    out.u16(saturate_u16(live.motor_frames_skipped));
+    out.u16(saturate_u16(live.motor_restarts));
     const std::size_t count = std::min(live.channel_count, kLiveMaxChannels);
     out.u8(static_cast<std::uint8_t>(count));
     for (std::size_t i = 0; i < count; ++i) {

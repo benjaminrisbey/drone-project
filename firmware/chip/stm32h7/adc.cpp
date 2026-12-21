@@ -239,6 +239,18 @@ std::optional<std::uint16_t> Adc::result() noexcept {
     return static_cast<std::uint16_t>(ADC3->DR & 0xFFFFU); // reading it clears EOC
 }
 
+void Adc::abandon() noexcept {
+    if (!g_converting) {
+        return;
+    }
+    // ADSTP is only taken while a reading is going (ADSTART reads 1), and the converter clears
+    // both once it has stopped. start() looks at ADSTART, so it refuses until then.
+    if ((ADC3->CR & ADC_CR_ADSTART) != 0) {
+        write_cr(0, ADC_CR_ADSTP);
+    }
+    g_converting = false;
+}
+
 std::optional<std::uint16_t> Adc::read(AdcInput input) noexcept {
     if (!start(input)) {
         return std::nullopt;

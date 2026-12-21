@@ -103,7 +103,7 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Time since start | `u32` | ms |
 | State | `u8` | 0 disarmed, 1 armed, 2 failsafe |
 | Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list), 10 a part it can't fly without [didn't start](#what-didnt-start) (from version 3) |
-| Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved, 4 writing a flight log |
+| Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved, 4 writing a flight log (the flight log field below is then 3) |
 | Roll, pitch, yaw | 3 × `i16` | 0.1° |
 | Gyro roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
 | Rate target roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
@@ -111,15 +111,49 @@ LIVE's reply, field after field. Angles and rates have the signs on
 | Battery | `u16` | mV |
 | Slowest step | `u16` | µs |
 | Missed steps | `u16` | steps |
+| Flight log | `u8` | 0 no card, 1 getting ready, 2 ready, 3 writing, 4 finishing, 5 the card couldn't be read or has no room, 6 the card failed. From version 3 of the list, as the three fields below are |
+| Log frames left out | `u16` | frames |
+| Motor frames skipped | `u16` | frames |
+| Motor output restarts | `u16` | times |
 | Channel count | `u8` | how many follow |
 | Channels | count × `u16` | µs, channel 1 first, as the radio sent them |
 
 A field the board can't measure is 0: the battery's on a board with no way to measure it, and on
-the Lucid if its converter fails. Slowest step and missed steps count from start-up and
-stop at 65 535. The channel count is 0 until the first channels frame arrives from the receiver.
+the Lucid if its converter didn't start. It is also 0 while the converter's readings have
+stopped coming, for half a second or more: the firmware goes on asking, and the voltage comes
+back when a reading does. The radio is sent 0 V for as long. Slowest step, missed steps and
+the three counts after the flight log count from start-up and stop at 65 535. The channel count
+is 0 until the first channels frame arrives from the receiver.
 
-The page stops with an error on a state or "why it won't arm" number it doesn't know, so a new
-one needs both sides changed, and a new
+The flight log field says where the log on the microSD card is:
+
+| Value | Meaning |
+|---|---|
+| 0 | No card, or no FAT32 volume on it |
+| 1 | The next log's place on the card is being found, a sector each time round the loop. Arming now flies without a log |
+| 2 | Ready: arming starts a log |
+| 3 | A log is being written |
+| 4 | Disarmed, and what is left of the log is being written |
+| 5 | The card couldn't be read, its top folder is full, or it has no room. No log until a restart |
+| 6 | The card failed while a log was being written. No log until a restart. What was written before that is on the card |
+
+"Log frames left out" counts the frames the log being written, or the last one, went without:
+the card was too slow to make room for them, or had failed. The two motor counts are the
+DShot output's ([DShot](../protocols/2-dshot.md)). A frame is skipped when it is asked for while
+the one before is still going out, which the firmware's loop never does. The outputs are started
+afresh when a frame is still going out long after it should have ended, because the DMA or its
+timer has stopped: without that every later frame would be skipped. Both should stay 0, and a
+restart count that isn't is worth reporting.
+
+Checked on the Lucid on 19 December 2026, on USB alone, with a build made to go wrong twice.
+Its converter was switched off from 8 s to 11 s after start-up: the battery read 0 from 8.5 s
+and its voltage again at 11.2 s. And one frame's DMA stream was left with nothing asking it for
+a word, 9 s after start-up: within a few steps the restart count was 1, no frame was skipped,
+and no step was missed through either. The flight log read "ready" with the card in. The log's
+other states, and a count of frames left out, haven't been seen on the board: they need it armed.
+
+The page stops with an error on a state, a "why it won't arm" or a flight log number it doesn't
+know, so a new one needs both sides changed, and a new
 [version of the list](../configurator/index.md#changing-it).
 
 The time since start goes back only when the firmware has restarted. The page takes that as a

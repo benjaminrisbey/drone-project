@@ -8,6 +8,11 @@
 //
 // A reading of the pin is a share of the chip's own supply, so the supply's voltage is part of
 // every answer. SupplyMeter keeps that, from readings the chip takes of itself.
+//
+// BatteryReadings is what asks for the readings, one every 10 ms, and never waits for one. A
+// reading that doesn't come is given up and the next asked for, for as long as it takes: a
+// converter that was late once isn't left for dead. While no reading has come for half a
+// second the voltage is 0, "not measured", not the last one that did come.
 #pragma once
 
 #include <cstdint>
@@ -58,8 +63,10 @@ public:
     static constexpr float kSteadyMv = 100.0F;
     static constexpr std::uint32_t kSteadyMs = 1000;
 
-    // Takes the pack's voltage, BatteryMeter's, at now_ms. 0, for a board that hasn't measured
-    // yet or can't, is left out.
+    // Takes the pack's voltage, BatteryReadings', at now_ms. 0 is "not measured": on a board
+    // that can't, before the first reading, and while the readings have stopped. The voltage
+    // and what is left are then 0 too, so the radio shows no voltage, not the last one there
+    // was. The cells counted are kept: when the readings come back it is the same pack.
     void update(std::uint16_t pack_mv, std::uint32_t now_ms) noexcept;
 
     // The smoothed voltage, in millivolts: 0 until the first reading.
@@ -99,6 +106,90 @@ public:
 private:
     float volts_{};
     bool any_{};
+};
+
+// The chip's converter as BatteryReadings uses it: the board's, behind this (hal/battery.hpp),
+// or a pretend one in the tests.
+class BatteryConverter {
+public:
+    enum class Input : std::uint8_t {
+        Battery,   // the battery's pin
+        Reference, // the chip's own reference voltage, which says what its supply is
+    };
+
+    BatteryConverter(const BatteryConverter&) = delete;
+    BatteryConverter& operator=(const BatteryConverter&) = delete;
+    BatteryConverter(BatteryConverter&&) = delete;
+    BatteryConverter& operator=(BatteryConverter&&) = delete;
+
+    // Begins a reading and returns at once. False if it couldn't: nothing was begun.
+    virtual bool start(Input input) = 0;
+    // The reading start() began, once it is finished, and until then nothing. Each is given
+    // once. Of the battery's pin: its voltage as a share of the supply, 0 .. 1. Of the
+    // reference: the supply, in volts.
+    virtual std::optional<float> result() = 0;
+    // Gives up the reading start() began, without waiting. start() may refuse until the
+    // converter has let go of it.
+    virtual void abandon() = 0;
+
+protected:
+    BatteryConverter() = default;
+    ~BatteryConverter() = default;
+};
+
+class BatteryReadings {
+public:
+    static constexpr std::uint32_t kEveryMs = 10;
+    // One reading in this many is of the reference: once a second.
+    static constexpr std::uint32_t kReferenceEvery = 100;
+    // A reading takes about 35 us. One that hasn't come after this long is given up.
+    static constexpr std::uint32_t kGiveUpMs = 100;
+    // With no reading of the battery for this long, the voltage is 0 until one comes.
+    static constexpr std::uint32_t kStaleMs = 500;
+
+    // `scale` is BatteryMeter's.
+    BatteryReadings(BatteryConverter& converter, float scale) noexcept
+        : converter_{converter}, scale_{scale}, meter_{scale} {}
+
+    // As new: no readings, no supply.
+    void reset() noexcept;
+
+    // A measurement of the supply taken some other way, in volts: the ones a board waits for
+    // as it starts, so that the first reading of the battery has a supply to go with.
+    void add_supply(float volts) noexcept {
+        supply_.add(volts);
+    }
+    [[nodiscard]] std::optional<float> supply_volts() const noexcept {
+        return supply_.volts();
+    }
+
+    // Call on every pass of the main loop. It never waits: it asks for a reading, collects it
+    // on a later pass, or gives it up.
+    void poll(std::uint32_t now_ms) noexcept;
+
+    // The pack's voltage in millivolts, smoothed. 0 until the first reading, and while none
+    // has come for kStaleMs.
+    [[nodiscard]] std::uint16_t millivolts() const noexcept {
+        return fresh_ ? meter_.millivolts() : std::uint16_t{0};
+    }
+
+    // Readings that never came, or that the converter wouldn't begin: for the tests, and a
+    // debugger.
+    [[nodiscard]] std::uint32_t failed() const noexcept {
+        return failed_;
+    }
+
+private:
+    BatteryConverter& converter_;
+    float scale_;
+    BatteryMeter meter_;
+    SupplyMeter supply_;
+    std::optional<BatteryConverter::Input> reading_; // the one asked for and not yet collected
+    std::uint32_t asked_ms_{};                       // when a reading was last asked for
+    std::uint32_t last_ms_{};                        // when the battery's was last collected
+    std::uint32_t count_{};
+    std::uint32_t failed_{};
+    bool fresh_{};
 };
 
 } // namespace fw

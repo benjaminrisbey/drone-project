@@ -27,7 +27,9 @@ After start-up, `main()` goes round one loop for ever:
 1. **The receiver.** Take the bytes that have arrived, find the
    [CRSF](../protocols/1-crsf.md) frames in them and keep the newest channels. No good frame for
    250 ms means the radio link is lost.
-2. **The battery.** Keep its voltage up to date: the live data reports it. Just after a frame of
+2. **The battery.** Keep its voltage up to date: the live data reports it. A reading that
+   doesn't come is given up and the next asked for; with none for half a second the voltage
+   is 0 until one comes. Just after a frame of
    channels, at most ten times a second, send it back through the receiver for the radio
    ([telemetry](../protocols/1-crsf.md#telemetry)).
 3. **The flight log.** Move its writing to the microSD card on, without waiting for the card

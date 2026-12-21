@@ -72,7 +72,7 @@ const LIVE_FIELDS: Live = {
   angleMode: true,
   sensorFault: false,
   unsaved: false,
-  logging: false,
+  flightLog: 'ready',
   attitudeDeg: { roll: 1.5, pitch: -2, yaw: 90 },
   gyroDps: { roll: 12.3, pitch: -4.5, yaw: 0.7 },
   rateTargetDps: { roll: 10, pitch: -5, yaw: 0 },
@@ -80,6 +80,9 @@ const LIVE_FIELDS: Live = {
   batteryV: 16.8,
   slowestStepUs: 180,
   missedSteps: 0,
+  logFramesDropped: 0,
+  motorFramesSkipped: 0,
+  motorRestarts: 0,
   channelsUs: [1500, 1500, 1000, 1500],
 }
 
@@ -91,7 +94,7 @@ const LIVE_ARMED_FIELDS: Live = {
   angleMode: false,
   sensorFault: true,
   unsaved: true,
-  logging: false,
+  flightLog: 'writing',
   attitudeDeg: { roll: -45, pitch: 30.5, yaw: -179.9 },
   gyroDps: { roll: 250, pitch: -120.5, yaw: 5 },
   rateTargetDps: { roll: 300, pitch: -100, yaw: 0 },
@@ -99,6 +102,9 @@ const LIVE_ARMED_FIELDS: Live = {
   batteryV: 14.8,
   slowestStepUs: 412,
   missedSteps: 3,
+  logFramesDropped: 7,
+  motorFramesSkipped: 2,
+  motorRestarts: 1,
   channelsUs: [],
 }
 
@@ -110,7 +116,7 @@ const LIVE_FAILSAFE_FIELDS: Live = {
   angleMode: true,
   sensorFault: false,
   unsaved: false,
-  logging: false,
+  flightLog: 'card failed',
   attitudeDeg: { roll: 0, pitch: 0, yaw: 0 },
   gyroDps: { roll: 0, pitch: 0, yaw: 0 },
   rateTargetDps: { roll: 0, pitch: 0, yaw: 0 },
@@ -118,6 +124,9 @@ const LIVE_FAILSAFE_FIELDS: Live = {
   batteryV: 0,
   slowestStepUs: 65535,
   missedSteps: 65535,
+  logFramesDropped: 65535,
+  motorFramesSkipped: 65535,
+  motorRestarts: 65535,
   channelsUs: [988],
 }
 
@@ -328,15 +337,19 @@ describe('live data', () => {
       angleMode: false,
       sensorFault: false,
       unsaved: false,
-      logging: false,
     }
     expect(withFlags(0b0000)).toMatchObject(noFlags)
     expect(withFlags(0b0001)).toMatchObject({ ...noFlags, radioLinkUp: true })
     expect(withFlags(0b0010)).toMatchObject({ ...noFlags, angleMode: true })
     expect(withFlags(0b0100)).toMatchObject({ ...noFlags, sensorFault: true })
     expect(withFlags(0b1000)).toMatchObject({ ...noFlags, unsaved: true })
-    expect(withFlags(0b10000)).toMatchObject({ ...noFlags, logging: true })
-    expect(encodeLive(withFlags(0b11111))[flagAt]).toBe(0b11111)
+    // Bit 4, "writing a flight log", is read from the flight log's own field, and written
+    // from it: the example's log is ready, not being written.
+    expect(withFlags(0b10000)).toMatchObject({ ...noFlags, flightLog: 'ready' })
+    expect(encodeLive(withFlags(0b11111))[flagAt]).toBe(0b01111)
+    expect(
+      encodeLive({ ...withFlags(0b01111), flightLog: 'writing' })[flagAt],
+    ).toBe(0b11111)
   })
 
   // The numbers on the wiki's "The settings link" page.

@@ -73,10 +73,11 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   while armed.
 - **The live view** shows LIVE's readings ([Live data](../firmware/3-settings-link.md#live-data)),
   asked for ten times a second: the state and why it won't arm, the radio link, the mode,
-  whether the sensors are faulty, the attitude, the gyro, the rates aimed for, the motors, the
-  battery, the radio's channels, the slowest step, the missed steps and how long it's been
-  running. The battery reads 0 on a board that can't measure it, and about 2.6 V on the Lucid
-  with only the USB cable in
+  whether the sensors are faulty, where the flight log is (ready, being written, or why there
+  is none), the attitude, the gyro, the rates aimed for, the motors, the battery, the slowest
+  step, the missed steps, the motor outputs' two counts, the radio's channels and how long
+  it's been running. The battery reads 0 on a board that can't measure it and while its
+  readings have stopped, and about 2.6 V on the Lucid with only the USB cable in
   ([why](../firmware/5-lucid-h7.md#step-7-the-battery)).
 - **If the firmware crashed before this start, the page says so** as it connects: what went
   wrong, where in the program, and the command that names the line in the code

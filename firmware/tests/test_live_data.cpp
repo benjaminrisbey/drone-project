@@ -45,6 +45,10 @@ TEST_CASE("The armed example encodes as given") {
     s.battery_mv = 14800;
     s.slowest_step_us = 412;
     s.missed_steps = 3;
+    s.log = fw::LiveLog::Logging; // which sets the "writing a flight log" flag too
+    s.log_frames_dropped = 7;
+    s.motor_frames_skipped = 2;
+    s.motor_restarts = 1;
     CHECK(encode(s) == data_of(test::packet("live reply armed")));
 }
 
@@ -57,6 +61,10 @@ TEST_CASE("The failsafe example encodes as given, with counts stopped at 65535")
     s.motors = {0.3F, 0.3F, 0.3F, 0.3F};
     s.slowest_step_us = 1'000'000;
     s.missed_steps = 70'000;
+    s.log = fw::LiveLog::Failed;
+    s.log_frames_dropped = 70'000;
+    s.motor_frames_skipped = 70'000;
+    s.motor_restarts = 4'000'000'000U;
     s.channels_us[0] = 988;
     s.channel_count = 1;
     CHECK(encode(s) == data_of(test::packet("live reply failsafe")));
@@ -100,4 +108,56 @@ TEST_CASE("Why it won't arm goes on the link as the wiki numbers it") {
     fw::LiveData live;
     fw::fill_from_state(state, live);
     CHECK(static_cast<int>(live.arm_block) == number);
+}
+
+TEST_CASE("The \"writing a flight log\" flag is set only while the log's state is logging") {
+    for (std::uint8_t state = 0; state <= 6; ++state) {
+        fw::LiveData s;
+        s.log = static_cast<fw::LiveLog>(state);
+        const std::vector<std::uint8_t> data = encode(s);
+        CHECK(((data[6] & 0x10U) != 0) == (s.log == fw::LiveLog::Logging));
+        CHECK(data[39] == state); // after the missed steps, before the three counts
+    }
+}
+
+TEST_CASE("The flight log's state goes on the link as the wiki numbers it") {
+    CHECK(static_cast<int>(fw::LiveLog::NoCard) == 0);
+    CHECK(static_cast<int>(fw::LiveLog::GettingReady) == 1);
+    CHECK(static_cast<int>(fw::LiveLog::Ready) == 2);
+    CHECK(static_cast<int>(fw::LiveLog::Logging) == 3);
+    CHECK(static_cast<int>(fw::LiveLog::Finishing) == 4);
+    CHECK(static_cast<int>(fw::LiveLog::Unusable) == 5);
+    CHECK(static_cast<int>(fw::LiveLog::Failed) == 6);
+}
+
+TEST_CASE("With no card's volume there is no log, whatever else") {
+    using Planner = fw::LogPlanner::State;
+    using Writer = fw::LogFileWriter::State;
+    CHECK(fw::live_log(false, Planner::Idle, Writer::Off) == fw::LiveLog::NoCard);
+    CHECK(fw::live_log(false, Planner::Working, Writer::Ready) == fw::LiveLog::NoCard);
+}
+
+TEST_CASE("The flight log's state follows the writer, once it has a log") {
+    using Planner = fw::LogPlanner::State;
+    using Writer = fw::LogFileWriter::State;
+    const auto [writer, log] = GENERATE(table<Writer, fw::LiveLog>({
+        {Writer::Preparing, fw::LiveLog::GettingReady},
+        {Writer::Ready, fw::LiveLog::Ready},
+        {Writer::Logging, fw::LiveLog::Logging},
+        {Writer::Ending, fw::LiveLog::Finishing},
+        {Writer::Done, fw::LiveLog::Finishing},
+        {Writer::Failed, fw::LiveLog::Failed},
+    }));
+    CHECK(fw::live_log(true, Planner::Done, writer) == log);
+    CHECK(fw::live_log(true, Planner::Idle, writer) == log);
+}
+
+TEST_CASE("With the writer off, the planner says whether a log is coming") {
+    using Planner = fw::LogPlanner::State;
+    using Writer = fw::LogFileWriter::State;
+    CHECK(fw::live_log(true, Planner::Working, Writer::Off) == fw::LiveLog::GettingReady);
+    // No plan, or a plan the writer couldn't take up: the card couldn't be read, or is full.
+    CHECK(fw::live_log(true, Planner::Failed, Writer::Off) == fw::LiveLog::Unusable);
+    CHECK(fw::live_log(true, Planner::Done, Writer::Off) == fw::LiveLog::Unusable);
+    CHECK(fw::live_log(true, Planner::Idle, Writer::Off) == fw::LiveLog::Unusable);
 }

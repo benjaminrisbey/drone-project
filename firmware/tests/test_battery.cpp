@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <utility>
 
 TEST_CASE("The battery reads 0 until its first reading") {
@@ -199,6 +200,23 @@ TEST_CASE("Battery gauge: a short sag moves the smoothed voltage only part of th
     CHECK(gauge.cells() == 6);
 }
 
+TEST_CASE("Battery gauge: while the voltage isn't measured it shows none, and keeps the cells") {
+    fw::BatteryGauge gauge;
+    hold(gauge, 24000, 0, 2000);
+    REQUIRE(gauge.cells() == 6);
+    REQUIRE(gauge.percent() > 0);
+    // The readings stop: 0 from the meter. Not the last voltage there was.
+    hold(gauge, 0, 2000, 5000);
+    CHECK(gauge.millivolts() == 0);
+    CHECK(gauge.percent() == 0);
+    CHECK(gauge.cells() == 6);
+    // They come back, lower: taken whole at once, and it is still the same pack.
+    gauge.update(22000, 5000);
+    CHECK(gauge.millivolts() == 22000);
+    CHECK(gauge.cells() == 6);
+    CHECK(gauge.percent() == 36); // (22.0 - 19.8) of the 6.0 V between empty and full
+}
+
 TEST_CASE("Battery gauge: the percentage stays within 0 to 100") {
     fw::BatteryGauge gauge;
     hold(gauge, 25200, 0, 2000);
@@ -208,4 +226,183 @@ TEST_CASE("Battery gauge: the percentage stays within 0 to 100") {
     hold(gauge, 19000, 8000, 14000); // below 3.3
     CHECK(gauge.percent() == 0);
     CHECK(gauge.cells() == 6);
+}
+
+namespace {
+
+// A converter that does as it is told: answers on the pass after it is asked, unless it is
+// stuck (asked, and never answers) or refusing (won't be asked).
+class PretendConverter final : public fw::BatteryConverter {
+public:
+    bool start(Input input) override {
+        ++asked;
+        if (refusing) {
+            return false;
+        }
+        going = input;
+        (input == Input::Reference ? references : batteries) += 1;
+        return true;
+    }
+    std::optional<float> result() override {
+        if (!going || stuck) {
+            return std::nullopt;
+        }
+        const float value = *going == Input::Reference ? supply : share;
+        going.reset();
+        return value;
+    }
+    void abandon() override {
+        ++abandoned;
+        going.reset();
+    }
+
+    float supply{3.3F};
+    float share{0.5F}; // of the supply, at the battery's pin
+    bool stuck{};
+    bool refusing{};
+    std::optional<Input> going;
+    int asked{};
+    int batteries{};
+    int references{};
+    int abandoned{};
+};
+
+// The main loop, a pass every millisecond, from `from_ms` for `ms`.
+std::uint32_t run(fw::BatteryReadings& readings, std::uint32_t from_ms, std::uint32_t ms) {
+    for (std::uint32_t i = 0; i < ms; ++i) {
+        readings.poll(from_ms + i);
+    }
+    return from_ms + ms;
+}
+
+// Readings with a supply already measured, as a board's init() leaves them.
+struct Readings {
+    PretendConverter converter;
+    fw::BatteryReadings readings{converter, 10.0F};
+    Readings() {
+        readings.add_supply(3.3F);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Readings: the voltage is 0 until the first has been collected") {
+    Readings r;
+    CHECK(r.readings.millivolts() == 0);
+    run(r.readings, 0, 10); // passes at 0 .. 9 ms: not yet time for one
+    CHECK(r.converter.asked == 0);
+    r.readings.poll(10); // asked for
+    CHECK(r.converter.asked == 1);
+    CHECK(r.readings.millivolts() == 0);
+    r.readings.poll(11); // collected: half of 3.3 V at the pin, ten times that at the pack
+    CHECK(r.readings.millivolts() == 16500);
+}
+
+TEST_CASE("Readings: one every 10 ms, and every hundredth is of the reference") {
+    Readings r;
+    run(r.readings, 0, 2005);
+    CHECK(r.converter.asked == 200);
+    CHECK(r.converter.references == 2);
+    CHECK(r.converter.batteries == 198);
+    CHECK(r.readings.failed() == 0);
+}
+
+TEST_CASE("Readings: the reference's readings move the supply the battery's are worked out with") {
+    Readings r;
+    r.converter.supply = 3.4F;
+    run(r.readings, 0, 20'000); // twenty readings of the reference
+    REQUIRE(r.readings.supply_volts());
+    CHECK_THAT(*r.readings.supply_volts(), Catch::Matchers::WithinAbs(3.4, 0.02));
+    CHECK_THAT(static_cast<float>(r.readings.millivolts()),
+               Catch::Matchers::WithinAbs(17000.0, 100.0));
+}
+
+TEST_CASE("Readings: one that never comes is given up, and the next is asked for") {
+    Readings r;
+    std::uint32_t now = run(r.readings, 0, 50);
+    CHECK(r.readings.millivolts() == 16500);
+    r.converter.stuck = true;
+    now = run(r.readings, now, 150); // asked at 50 ms, given up just after 150 ms
+    CHECK(r.converter.abandoned == 1);
+    CHECK(r.readings.failed() == 1);
+    CHECK(r.readings.millivolts() == 16500); // still the last one: it isn't old yet
+
+    // The converter is none the worse: the readings go on as before.
+    r.converter.stuck = false;
+    r.converter.share = 0.4F;
+    const int asked = r.converter.asked;
+    run(r.readings, now, 1000);
+    CHECK(r.converter.asked > asked + 90);
+    CHECK(r.converter.abandoned == 1);
+    CHECK_THAT(static_cast<float>(r.readings.millivolts()),
+               Catch::Matchers::WithinAbs(13200.0, 5.0));
+}
+
+TEST_CASE("Readings: with none for half a second the voltage is 0, until one comes") {
+    Readings r;
+    std::uint32_t now = run(r.readings, 0, 50);
+    r.converter.stuck = true;
+    now = run(r.readings, now, 480); // the last came at about 41 ms
+    CHECK(r.readings.millivolts() == 16500);
+    now = run(r.readings, now, 20);
+    CHECK(r.readings.millivolts() == 0);
+
+    // Stuck for five seconds more: asked, and given up, again and again.
+    now = run(r.readings, now, 5000);
+    CHECK(r.readings.millivolts() == 0);
+    CHECK(r.converter.abandoned >= 45);
+
+    // Then it answers, with another voltage: taken whole, not smoothed in from the old one.
+    r.converter.stuck = false;
+    r.converter.share = 0.25F;
+    run(r.readings, now, 150);
+    CHECK(r.readings.millivolts() == 8250);
+}
+
+TEST_CASE("Readings: a converter that refuses is asked again every 10 ms, not every pass") {
+    Readings r;
+    r.converter.refusing = true;
+    const std::uint32_t now = run(r.readings, 0, 1005);
+    CHECK(r.converter.asked == 100);
+    CHECK(r.readings.failed() == 100);
+    CHECK(r.readings.millivolts() == 0);
+    r.converter.refusing = false;
+    run(r.readings, now, 30);
+    CHECK(r.readings.millivolts() == 16500);
+}
+
+TEST_CASE("Readings: with no supply measured, the battery's readings are left out") {
+    PretendConverter converter;
+    fw::BatteryReadings readings{converter, 10.0F};
+    run(readings, 0, 500);
+    CHECK(converter.batteries > 40);
+    CHECK(readings.millivolts() == 0);
+    // The hundredth reading is of the reference, and then the battery's count.
+    run(readings, 500, 600);
+    CHECK(readings.millivolts() == 16500);
+}
+
+TEST_CASE("Readings: reset() leaves them as new") {
+    Readings r;
+    run(r.readings, 0, 50);
+    r.readings.reset();
+    CHECK(r.readings.millivolts() == 0);
+    CHECK_FALSE(r.readings.supply_volts());
+    CHECK(r.readings.failed() == 0);
+}
+
+TEST_CASE("Readings: the millisecond count going round changes nothing") {
+    Readings r;
+    const std::uint32_t start = 0xFFFFFF00U; // 256 ms before it goes back to 0
+    run(r.readings, start, 200);
+    CHECK(r.readings.millivolts() == 16500);
+    r.converter.stuck = true;
+    std::uint32_t now = run(r.readings, start + 200U, 300); // across the wrap
+    CHECK(r.converter.abandoned == 2);
+    CHECK(r.readings.millivolts() == 16500);
+    now = run(r.readings, now, 300);
+    CHECK(r.readings.millivolts() == 0);
+    r.converter.stuck = false;
+    run(r.readings, now, 150);
+    CHECK(r.readings.millivolts() == 16500);
 }

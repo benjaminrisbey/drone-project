@@ -978,7 +978,7 @@ bool check_dshot_timing(hal::MotorProtocol protocol, std::uint32_t kbaud, std::u
         put_u32(motors.skipped());
         put(" skipped");
     }
-    return wrong == 0 && stuck == 0 && motors.skipped() == 0;
+    return wrong == 0 && stuck == 0 && motors.skipped() == 0 && motors.restarts() == 0;
 }
 
 bool check_dshot600() {
@@ -991,6 +991,94 @@ bool check_dshot600_paced() {
 
 bool check_dshot300() {
     return check_dshot_timing(hal::MotorProtocol::Dshot300, 300, 2000, 0);
+}
+
+// A frame that never finishes, made on purpose: TIM3 is told to stop asking its DMA for
+// anything, so the stream for motors 1 and 2 stays on for ever. Asked for again while a frame
+// could still be going out, a frame is only skipped. Asked for a millisecond later, the driver
+// must see that this one is going nowhere, start the outputs afresh, and send: that frame and
+// the ones after it are measured on motor 1's line as check_dshot_timing() measures them.
+bool check_dshot_restart() {
+    if (battery_forbids()) {
+        return false;
+    }
+    constexpr std::int32_t kToleranceTicks = 16; // one tick a bit
+    constexpr std::uint32_t kFramesAfter = 200;
+    constexpr std::array<float, 4> kCommands{0.25F, 0.5F, 0.75F, 1.0F};
+
+    hal::Motors motors;
+    (void)motors.init(hal::MotorProtocol::Dshot600);
+    hal::delay_ms(1);
+    detach_motor_pins();
+    const proto::DshotTiming timing = proto::dshot_timing(chip::timer_hz(false), 600);
+    const std::uint16_t frame = proto::dshot_frame(proto::dshot_throttle(kCommands[0]));
+    const auto ones = static_cast<std::uint32_t>(std::popcount(frame));
+    const auto expected =
+        static_cast<std::int32_t>((ones * timing.one) + ((proto::kDshotBits - ones) * timing.zero));
+
+    motors.write(kCommands);
+    if (!dshot_frame_done() || motors.skipped() != 0 || motors.restarts() != 0) {
+        put("a frame didn't go out as usual before anything was broken");
+        return false;
+    }
+
+    // Broken: this frame's stream for TIM3 is switched on, and is never asked for a word.
+    TIM3->DIER &= ~TIM_DIER_UDE;
+    hal::delay_us(100);
+    motors.write(kCommands);
+    hal::delay_us(100); // three frames' time
+    const bool never_ended = (DMA1_Stream0->CR & DMA_SxCR_EN) != 0;
+    motors.write(kCommands); // too soon to tell: skipped
+    const std::uint32_t skipped = motors.skipped();
+    const std::uint32_t restarts_so_soon = motors.restarts();
+
+    hal::delay_ms(1); // as long as the firmware's loop leaves
+    TIM_TypeDef* counter = gate_start(0, 1);
+    std::int32_t lowest = 0;
+    std::int32_t highest = 0;
+    std::uint32_t wrong = 0;
+    std::uint32_t stuck = 0;
+    for (std::uint32_t n = 0; n <= kFramesAfter; ++n) {
+        counter->CNT = 0;
+        motors.write(kCommands); // the first of these is the one that starts them afresh
+        if (!dshot_frame_done()) {
+            ++stuck;
+            continue;
+        }
+        hal::delay_us(2);
+        const std::int32_t error = static_cast<std::int32_t>(counter->CNT) - expected;
+        lowest = std::min(lowest, error);
+        highest = std::max(highest, error);
+        if (error < -kToleranceTicks || error > kToleranceTicks) {
+            ++wrong;
+        }
+        hal::delay_us(900);
+    }
+    gates_stop();
+
+    put(never_ended ? "the broken frame never ended; " : "THE BROKEN FRAME ENDED; ");
+    put("asked again 100 us on: ");
+    put_u32(skipped);
+    put(" skipped, ");
+    put_u32(restarts_so_soon);
+    put(" fresh starts; asked 1 ms on: ");
+    put_u32(motors.restarts());
+    put(" fresh start, then ");
+    put_u32(kFramesAfter + 1U);
+    put(" frames within ");
+    put_i32(lowest);
+    put(" .. ");
+    put_i32(highest);
+    put(" ticks of the bits sent");
+    if (wrong > 0 || stuck > 0) {
+        put("; ");
+        put_u32(wrong);
+        put(" wrong, ");
+        put_u32(stuck);
+        put(" never finished");
+    }
+    return never_ended && skipped == 1 && restarts_so_soon == 0 && motors.restarts() == 1 &&
+           motors.skipped() == 1 && wrong == 0 && stuck == 0;
 }
 
 // PWM: one pulse of each motor measured, and the time from one pulse to the next.
@@ -1797,6 +1885,7 @@ constexpr std::array kChecks{
     Check{.name = "DShot600", .run = check_dshot600},
     Check{.name = "DShot600, paced", .run = check_dshot600_paced},
     Check{.name = "DShot300", .run = check_dshot300},
+    Check{.name = "DShot, a frame that never ends", .run = check_dshot_restart},
     Check{.name = "PWM", .run = check_pwm},
     Check{.name = "SD card", .run = check_sd_card},
     Check{.name = "settings flash", .run = check_settings_flash},

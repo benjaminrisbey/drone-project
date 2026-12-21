@@ -11,7 +11,7 @@ const LIVE: Live = {
   angleMode: true,
   sensorFault: false,
   unsaved: false,
-  logging: false,
+  flightLog: 'ready',
   attitudeDeg: { roll: 1.5, pitch: -2, yaw: 90 },
   gyroDps: { roll: 12.3, pitch: -4.5, yaw: 0.7 },
   rateTargetDps: { roll: 10, pitch: -5, yaw: 0 },
@@ -19,6 +19,9 @@ const LIVE: Live = {
   batteryV: 16.8,
   slowestStepUs: 180,
   missedSteps: 0,
+  logFramesDropped: 0,
+  motorFramesSkipped: 0,
+  motorRestarts: 0,
   channelsUs: [1500, 1500, 1000, 1500],
 }
 
@@ -30,7 +33,7 @@ describe('liveRows', () => {
       ['Radio link', 'down'],
       ['Mode', 'angle'],
       ['Sensors', 'ok'],
-      ['Flight log', 'not writing'],
+      ['Flight log', 'ready'],
       ['Roll, pitch, yaw', '1.5, -2.0, 90.0 deg'],
       ['Gyro', '12.3, -4.5, 0.7 deg/s'],
       ['Rate target', '10.0, -5.0, 0.0 deg/s'],
@@ -38,6 +41,8 @@ describe('liveRows', () => {
       ['Battery', '16.80 V'],
       ['Slowest step', '180 us'],
       ['Missed steps', '0'],
+      ['Motor frames skipped', '0'],
+      ['Motor output restarts', '0'],
       ['Radio channels', '1500, 1500, 1000, 1500 us'],
       ['Running for', '12.3 s'],
     ])
@@ -58,6 +63,54 @@ describe('liveRows', () => {
     expect(rows.get('Radio link')).toBe('up')
     expect(rows.get('Mode')).toBe('acro')
     expect(rows.get('Sensors')).toBe('fault')
+  })
+
+  it.each([
+    ['no card', 'no card'],
+    ['getting ready', 'getting ready'],
+    ['ready', 'ready'],
+    ['writing', 'writing'],
+    ['finishing', 'finishing'],
+    [
+      'card unreadable or full',
+      'none until a restart: the card is unreadable or full',
+    ],
+    ['card failed', 'none until a restart: the card failed'],
+  ] as const)('says where the flight log is: %s', (flightLog, text) => {
+    const rows = new Map(liveRows({ ...LIVE, flightLog }))
+    expect(rows.get('Flight log')).toBe(text)
+  })
+
+  it('says a flight has no log if it armed before one was ready', () => {
+    for (const state of ['armed', 'failsafe'] as const) {
+      const rows = new Map(
+        liveRows({ ...LIVE, state, flightLog: 'getting ready' }),
+      )
+      expect(rows.get('Flight log')).toBe(
+        'none for this flight: it armed before one was ready',
+      )
+    }
+  })
+
+  it('says how many frames the log has had to leave out, if any', () => {
+    const writing = new Map(
+      liveRows({ ...LIVE, flightLog: 'writing', logFramesDropped: 12 }),
+    )
+    expect(writing.get('Flight log')).toBe('writing, 12 frames left out')
+    const failed = new Map(
+      liveRows({ ...LIVE, flightLog: 'card failed', logFramesDropped: 4000 }),
+    )
+    expect(failed.get('Flight log')).toBe(
+      'none until a restart: the card failed, 4000 frames left out',
+    )
+  })
+
+  it('shows the motor outputs’ two counts', () => {
+    const rows = new Map(
+      liveRows({ ...LIVE, motorFramesSkipped: 3, motorRestarts: 1 }),
+    )
+    expect(rows.get('Motor frames skipped')).toBe('3')
+    expect(rows.get('Motor output restarts')).toBe('1')
   })
 
   it('says none when the radio has sent no channels', () => {

@@ -355,6 +355,7 @@ TEST_CASE("LIVE's reply matches the example, with the unsaved flag from the link
     s.motors = {0.125F, 0.13F, 0.12F, 0.128F};
     s.battery_mv = 16800;
     s.slowest_step_us = 180;
+    s.log = fw::LiveLog::Ready;
     s.channels_us = {1500, 1500, 1000, 1500};
     s.channel_count = 4;
     CHECK(send(f.link, test::packet("live request")) == test::packet("live reply"));

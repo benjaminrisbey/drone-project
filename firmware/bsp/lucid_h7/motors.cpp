@@ -20,6 +20,12 @@
 // The two timers are started one after the other, so motors 3 and 4's frame begins some tens of
 // nanoseconds after motors 1 and 2's.
 //
+// A frame is over in 30 us at DShot600 and 60 at DShot300, and the DMA streams switch
+// themselves off as it ends. One asked for while they are still on is skipped, and counted. But
+// if they are still on long after (kFrameMostUs), the frame isn't going out any more: the DMA or
+// its timer has stopped. Then the timers and the streams are all set up again, as init() set
+// them up, and the new frame is sent: otherwise every frame from then on would be skipped.
+//
 // The buffers are in AXI SRAM, because DMA can't reach DTCM, where the rest of our variables are
 // (stm32h743.ld). The data cache is off (board.cpp). Should it be turned on, each frame's buffers
 // are cleaned before the DMA reads them (send_frames()): written out of the cache to the RAM the
@@ -30,6 +36,7 @@
 #include "board.hpp"
 #include "chip/stm32h7/clocks.hpp"
 #include "hal/gpio.hpp"
+#include "hal/time.hpp"
 
 #include <proto/dshot.hpp>
 
@@ -45,6 +52,14 @@ namespace {
 constexpr std::size_t kMotors = 4;
 constexpr std::size_t kPerTimer = 2;
 constexpr std::size_t kSlots = proto::kDshotBits + 2;
+
+// The longest a frame can still be going out, with room to spare: the slowest, DShot300, takes
+// kSlots bit slots of 3.3 us each.
+constexpr std::uint32_t kFrameMostUs = 500;
+static_assert(kSlots * 1'000'000U / 300'000U * 4U <= kFrameMostUs);
+// How long a DMA stream may take to switch off once told to: it finishes the word it is moving,
+// a few bus cycles.
+constexpr std::uint32_t kStreamStopUs = 100;
 
 constexpr std::uint32_t kPwmPeriodUs = 2500;
 constexpr float kPwmMinUs = 1000.0F;
@@ -90,10 +105,16 @@ void set_up_channels() noexcept {
     }
 }
 
-void stop_stream(DMA_Stream_TypeDef* stream) noexcept {
+// Switches a stream off, and waits until it says it is. False if it never does.
+bool stop_stream(DMA_Stream_TypeDef* stream) noexcept {
     stream->CR = 0;
+    const std::uint32_t start = micros();
     while ((stream->CR & DMA_SxCR_EN) != 0) {
+        if (micros() - start > kStreamStopUs) {
+            return false;
+        }
     }
+    return true;
 }
 
 // One stream, set to carry `timer`'s burst: from memory to the timer, 32 bits each side, stepping
@@ -117,6 +138,38 @@ void clean_from_cache(Buffer& buffer) noexcept {
     }
 }
 
+// Both timers and both streams stopped, whatever they were doing. False if a stream wouldn't.
+bool stop_all() noexcept {
+    const bool stopped0 = stop_stream(DMA1_Stream0);
+    const bool stopped1 = stop_stream(DMA1_Stream1);
+    for (TIM_TypeDef* timer : {TIM3, TIM5}) {
+        timer->CR1 = 0;
+        timer->DIER = 0;
+    }
+    return stopped0 && stopped1;
+}
+
+// The timers and the streams set up for DShot frames, from stopped (stop_all), with every line
+// low. `timing` is the bit slot's.
+void set_up_dshot(const proto::DshotTiming& timing) noexcept {
+    for (TIM_TypeDef* timer : {TIM3, TIM5}) {
+        timer->PSC = 0;
+        timer->ARR = timing.period - 1U;
+    }
+    set_compares(0);
+    // The bursts: 2 transfers (DBL = 1) into the registers from the timer's first motor
+    // channel on (DBA = that CCR's place in the timer's register list). Every update event
+    // then asks the DMA for the next two.
+    TIM3->DCR = (1U << TIM_DCR_DBL_Pos) | (offsetof(TIM_TypeDef, CCR3) / 4U);
+    TIM5->DCR = (1U << TIM_DCR_DBL_Pos) | (offsetof(TIM_TypeDef, CCR1) / 4U);
+    TIM3->DIER = TIM_DIER_UDE;
+    TIM5->DIER = TIM_DIER_UDE;
+    set_up_channels(); // the counters stay stopped: send_frames() starts them for each frame
+
+    set_up_stream(DMA1_Stream0, DMAMUX1_Channel0, kTim3UpdateRequest, TIM3);
+    set_up_stream(DMA1_Stream1, DMAMUX1_Channel1, kTim5UpdateRequest, TIM5);
+}
+
 float clamp_unit(float value) noexcept {
     if (!(value > 0.0F)) { // also true for NaN
         return 0.0F;
@@ -128,16 +181,15 @@ float clamp_unit(float value) noexcept {
 
 bool Motors::init(MotorProtocol protocol) noexcept {
     protocol_ = protocol;
+    started_ = false;
     RCC->APB1LENR |= RCC_APB1LENR_TIM3EN | RCC_APB1LENR_TIM5EN;
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA1EN;
     (void)RCC->AHB1ENR;
 
-    // Whatever an init() before this one left going.
-    stop_stream(DMA1_Stream0);
-    stop_stream(DMA1_Stream1);
-    for (TIM_TypeDef* timer : {TIM3, TIM5}) {
-        timer->CR1 = 0;
-        timer->DIER = 0;
+    // Whatever an init() before this one left going. A stream that won't stop can't be set up:
+    // the pins stay as they are, held low (board::init()), and nothing is sent.
+    if (!stop_all()) {
+        return false;
     }
     const std::uint32_t timer_hz = chip::timer_hz(false);
 
@@ -154,22 +206,7 @@ bool Motors::init(MotorProtocol protocol) noexcept {
         g_timing = proto::dshot_timing(timer_hz, protocol == MotorProtocol::Dshot300 ? 300U : 600U);
         g_tim3_buffer.fill(0);
         g_tim5_buffer.fill(0);
-        for (TIM_TypeDef* timer : {TIM3, TIM5}) {
-            timer->PSC = 0;
-            timer->ARR = g_timing.period - 1U;
-        }
-        set_compares(0);
-        // The bursts: 2 transfers (DBL = 1) into the registers from the timer's first motor
-        // channel on (DBA = that CCR's place in the timer's register list). Every update event
-        // then asks the DMA for the next two.
-        TIM3->DCR = (1U << TIM_DCR_DBL_Pos) | (offsetof(TIM_TypeDef, CCR3) / 4U);
-        TIM5->DCR = (1U << TIM_DCR_DBL_Pos) | (offsetof(TIM_TypeDef, CCR1) / 4U);
-        TIM3->DIER = TIM_DIER_UDE;
-        TIM5->DIER = TIM_DIER_UDE;
-        set_up_channels(); // the counters stay stopped: write() starts them for each frame
-
-        set_up_stream(DMA1_Stream0, DMAMUX1_Channel0, kTim3UpdateRequest, TIM3);
-        set_up_stream(DMA1_Stream1, DMAMUX1_Channel1, kTim5UpdateRequest, TIM5);
+        set_up_dshot(g_timing);
     }
 
     // The pins last, once the timers are sending stop: 1000 us pulses on PWM, a low line on DShot.
@@ -178,11 +215,15 @@ bool Motors::init(MotorProtocol protocol) noexcept {
     for (const Pin& pin : board::kMotorPins) {
         gpio_alternate(pin, board::kMotorPinsAf);
     }
+    started_ = true;
     write({0.0F, 0.0F, 0.0F, 0.0F});
     return true;
 }
 
 void Motors::write(const std::array<float, 4>& commands) noexcept {
+    if (!started_) {
+        return;
+    }
     if (protocol_ == MotorProtocol::Pwm) {
         std::array<std::uint32_t, kMotors> us{};
         for (std::size_t i = 0; i < kMotors; ++i) {
@@ -204,7 +245,7 @@ void Motors::write(const std::array<float, 4>& commands) noexcept {
 }
 
 bool Motors::write_command(std::size_t motor, std::uint16_t command) noexcept {
-    if (protocol_ == MotorProtocol::Pwm || motor >= kMotors || command == 0 ||
+    if (!started_ || protocol_ == MotorProtocol::Pwm || motor >= kMotors || command == 0 ||
         command > proto::kDshotCommandMax) {
         return false;
     }
@@ -215,7 +256,8 @@ bool Motors::write_command(std::size_t motor, std::uint16_t command) noexcept {
 }
 
 bool Motors::write_command_to_all(std::uint16_t command) noexcept {
-    if (protocol_ == MotorProtocol::Pwm || command == 0 || command > proto::kDshotCommandMax) {
+    if (!started_ || protocol_ == MotorProtocol::Pwm || command == 0 ||
+        command > proto::kDshotCommandMax) {
         return false;
     }
     std::array<std::uint16_t, 4> frames{};
@@ -225,10 +267,22 @@ bool Motors::write_command_to_all(std::uint16_t command) noexcept {
 }
 
 void Motors::send_frames(const std::array<std::uint16_t, 4>& frames) noexcept {
+    const std::uint32_t now_us = micros();
     if (((DMA1_Stream0->CR | DMA1_Stream1->CR) & DMA_SxCR_EN) != 0) {
-        skipped_ = skipped_ + 1; // the last frame is still going out
-        return;
+        if (now_us - frame_started_us_ < kFrameMostUs) {
+            skipped_ = skipped_ + 1; // the last frame is still going out
+            return;
+        }
+        // It isn't going out any more (see the top of the file): all of it set up again, and
+        // this frame sent. If a stream won't even stop, there is nothing to send with: the
+        // next frame tries again.
+        restarts_ = restarts_ + 1;
+        if (!stop_all()) {
+            return;
+        }
+        set_up_dshot(g_timing);
     }
+    frame_started_us_ = now_us;
     for (std::size_t m = 0; m < kMotors; ++m) {
         Buffer& buffer = m < kPerTimer ? g_tim3_buffer : g_tim5_buffer;
         (void)proto::dshot_pulses<std::uint32_t>(

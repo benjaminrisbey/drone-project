@@ -400,6 +400,7 @@ No battery; propellers off. The flight controller stays plugged into the ESC. Ru
 | `DShot beacon on the pins` | The [lost-model finder's](index.md#the-lost-model-finder) beep, DShot's "beacon 1", comes out of all four pins | The same, with the beacon's frame |
 | `DShot600`, `DShot300` | Every frame at real speed is high for as long as its bits add up to, within a timer tick a bit, with random throttle on all four motors | A second timer counts only while a motor's output is high |
 | `DShot600, paced` | The same with frames 0.9 ms apart, close to the loop's 1 ms, not back to back | The same second timer |
+| `DShot, a frame that never ends` | The outputs [start afresh](../protocols/2-dshot.md) when a frame never finishes. TIM3 is told to stop asking its DMA, so a frame's stream stays on for ever. A frame asked for 100 µs later is only skipped; one asked for a millisecond later starts the outputs afresh, once, and it and the 200 after it are right. Added 19 December 2026 | The same second timer, on motor 1 |
 | `PWM` | Pulses of 1000 to 2000 µs, every 2500 µs | The same second timer |
 
 What this board needs:

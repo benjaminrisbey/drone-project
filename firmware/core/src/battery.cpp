@@ -33,6 +33,57 @@ std::optional<float> SupplyMeter::volts() const noexcept {
     return any_ ? std::optional<float>{volts_} : std::nullopt;
 }
 
+void BatteryReadings::reset() noexcept {
+    meter_ = BatteryMeter{scale_};
+    supply_ = SupplyMeter{};
+    reading_.reset();
+    asked_ms_ = 0;
+    last_ms_ = 0;
+    count_ = 0;
+    failed_ = 0;
+    fresh_ = false;
+}
+
+void BatteryReadings::poll(std::uint32_t now_ms) noexcept {
+    if (reading_) {
+        if (const auto value = converter_.result()) {
+            if (*reading_ == BatteryConverter::Input::Reference) {
+                supply_.add(*value);
+            } else if (const auto supply = supply_.volts()) {
+                meter_.add(*value * *supply);
+                last_ms_ = now_ms;
+                fresh_ = true;
+            }
+            reading_.reset();
+        } else if (now_ms - asked_ms_ > kGiveUpMs) {
+            // It never will come. Given up, and the next is asked for on a later pass: the
+            // converter may be none the worse.
+            converter_.abandon();
+            reading_.reset();
+            ++failed_;
+        }
+    } else if (now_ms - asked_ms_ >= kEveryMs) {
+        // The time is kept whether or not it began, so that a converter that refuses is asked
+        // again in 10 ms, not on every pass.
+        asked_ms_ = now_ms;
+        const bool reference = (count_ % kReferenceEvery) == kReferenceEvery - 1U;
+        const auto input =
+            reference ? BatteryConverter::Input::Reference : BatteryConverter::Input::Battery;
+        if (converter_.start(input)) {
+            reading_ = input;
+            ++count_;
+        } else {
+            ++failed_;
+        }
+    }
+
+    if (fresh_ && now_ms - last_ms_ >= kStaleMs) {
+        // Too old to show. The next reading is taken whole, not smoothed into this one.
+        fresh_ = false;
+        meter_ = BatteryMeter{scale_};
+    }
+}
+
 namespace {
 
 // Betaflight's isVoltageFromBattery(): a single cell's voltage, or more than two empty cells'.
@@ -47,6 +98,8 @@ bool from_a_pack(float mv) noexcept {
 
 void BatteryGauge::update(std::uint16_t pack_mv, std::uint32_t now_ms) noexcept {
     if (pack_mv == 0) {
+        mv_ = 0.0F;
+        any_ = false; // the next reading is taken whole
         return;
     }
     const auto reading = static_cast<float>(pack_mv);

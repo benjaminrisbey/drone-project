@@ -43,6 +43,10 @@ public:
     // The reading start() began, once it is finished; until then, nothing. Each is given once.
     [[nodiscard]] std::optional<std::uint16_t> result() noexcept;
 
+    // Gives up the reading start() began, without waiting: the converter is told to stop it,
+    // and start() refuses until it has. Nothing to do if no reading is going.
+    void abandon() noexcept;
+
     // Both of those, waiting between them: about 35 us. Nothing if start() refused, or the
     // reading hasn't finished after 1 ms: it is then stopped, which can take as long again.
     [[nodiscard]] std::optional<std::uint16_t> read(AdcInput input) noexcept;

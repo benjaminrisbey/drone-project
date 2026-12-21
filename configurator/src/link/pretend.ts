@@ -264,7 +264,7 @@ export class PretendFlightController implements Transport {
       unsaved: this.settings.some(
         (setting, index) => setting.value !== this.stored[index],
       ),
-      logging: false,
+      flightLog: 'ready',
       attitudeDeg: {
         roll: 2 * Math.sin(seconds),
         pitch: 1.5 * Math.cos(seconds / 1.3),
@@ -280,6 +280,9 @@ export class PretendFlightController implements Transport {
       batteryV: 16.8,
       slowestStepUs: 180,
       missedSteps: 0,
+      logFramesDropped: 0,
+      motorFramesSkipped: 0,
+      motorRestarts: 0,
       channelsUs: [1500, 1500, 1000, 1500, 1000, 1000, 1500, 1500],
     }
   }

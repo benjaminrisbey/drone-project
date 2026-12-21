@@ -18,7 +18,7 @@ enum class MotorProtocol : std::uint8_t {
 
 class Motors {
 public:
-    // Starts the outputs, all stopped.
+    // Starts the outputs, all stopped. False if they couldn't be: nothing is then sent.
     bool init(MotorProtocol protocol) noexcept;
 
     // Sends the four commands, each 0 .. 1 in motor order (fc::MotorOutputs); 0 stops the motor.
@@ -39,9 +39,18 @@ public:
     // handler (hal/fault.hpp), so it uses no state, only the chip's registers.
     static void stop_now() noexcept;
 
-    // Frames skipped because the one before hadn't finished sending (DShot only).
+    // Frames skipped because the one before hadn't finished sending (DShot only): asked for
+    // within the few tens of microseconds a frame takes.
     [[nodiscard]] std::uint32_t skipped() const noexcept {
         return skipped_;
+    }
+
+    // Times the outputs were started afresh because a frame never finished (DShot only): long
+    // after it should have ended, its DMA was still going, which means the DMA or its timer
+    // had stopped. Without that every later frame would be skipped, and the ESC, hearing
+    // nothing, would stop the motors. It should stay 0.
+    [[nodiscard]] std::uint32_t restarts() const noexcept {
+        return restarts_;
     }
 
 private:
@@ -50,6 +59,9 @@ private:
 
     MotorProtocol protocol_{MotorProtocol::Pwm};
     std::uint32_t skipped_{};
+    std::uint32_t restarts_{};
+    std::uint32_t frame_started_us_{};
+    bool started_{};
 };
 
 } // namespace hal
