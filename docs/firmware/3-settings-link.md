@@ -11,6 +11,7 @@ other, in `firmware/core/`:
 | `live_data.hpp` | LIVE's reply, field by field |
 | `motor_test.hpp` | The motor test's rules: the 15 % cap and the half-second hold |
 | `fault_report.hpp` | The fault handler's record, and FAULT's reply |
+| `start_up.hpp` | Which parts of the board didn't start, and STARTUP's reply |
 
 They use MSP, the packet format Betaflight uses with its app, with messages of our own. MSP
 brings a checksum the firmware needs anyway (the radio's CRSF protocol uses the same one), and
@@ -63,9 +64,10 @@ mistake our firmware for theirs.
 
 | Number | Name | Request | Reply |
 |---|---|---|---|
-| `0x5000` | HELLO | nothing | `u8` version of this list (2), `u16` how many settings, the firmware's version as text, the board's name as text |
+| `0x5000` | HELLO | nothing | `u8` version of this list (3), `u16` how many settings, the firmware's version as text, the board's name as text |
 | `0x5001` | LIVE | nothing | One sample of [live data](#live-data) |
 | `0x5002` | FAULT | nothing | `u8` 1 if the run before this start ended in a [fault](#faults), else 0; then seven `u32`: PC, LR, xPSR, CFSR, HFSR, MMFAR, BFAR, as the fault handler read them (all 0 after no fault) |
+| `0x5003` | STARTUP | nothing | `u16` the parts of the board that didn't start, a bit each; `u8` what became of the saved settings. See [what didn't start](#what-didnt-start). From version 3 of the list |
 | `0x5010` | SETTING | `u16` which setting, from 0 | `u16` which setting, `f32` value, `f32` lowest, `f32` highest, `f32` default, its name as text, its unit as text |
 | `0x5011` | SET | `u16` which setting, `f32` value | `u16` which setting, `f32` the value kept: one outside the limits is moved to the nearest limit |
 | `0x5012` | SAVE | nothing | nothing, once the settings are stored |
@@ -97,7 +99,7 @@ LIVE's reply, field after field. Angles and rates have the signs on
 |---|---|---|
 | Time since start | `u32` | ms |
 | State | `u8` | 0 disarmed, 1 armed, 2 failsafe |
-| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list) |
+| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list), 10 a part it can't fly without [didn't start](#what-didnt-start) (from version 3) |
 | Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved, 4 writing a flight log |
 | Roll, pitch, yaw | 3 × `i16` | 0.1° |
 | Gyro roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
@@ -119,6 +121,40 @@ one needs both sides changed, and a new
 
 The time since start goes back only when the firmware has restarted. The page takes that as a
 restart and closes the link, because the settings may be the saved ones again.
+
+## What didn't start
+
+At start-up the firmware starts each part of the board in turn, and keeps whether each one
+worked (`fw/start_up.hpp`). STARTUP's reply is that record. It is about this run's start, so it
+can't change while connected, and it is answered armed or not.
+
+The first field has a bit for each part, 1 if it didn't start:
+
+| Bit | Part | What then doesn't work |
+|---|---|---|
+| 0 | The motor outputs | Nothing reaches the ESC. **It won't arm:** LIVE's "why it won't arm" is 10 until a restart |
+| 1 | The settings port | This link. The page can't be told, so [the LED](index.md#what-the-led-says) says it |
+| 2 | The receiver's port | No frames from the radio: no radio link |
+| 3 | The battery's measurement | LIVE's battery is 0, and the radio is sent 0 V |
+| 4 | The IMU's bus | No IMU readings: a sensor fault |
+| 5 | The IMU | It didn't answer as the chip it should be: a sensor fault |
+| 6 | The IMU's data-ready pin | No sample is ever announced: a sensor fault |
+
+Only the motor outputs block arming by themselves. Each of the others already stops the quad
+in its own way, shown in the last column. The microSD card isn't here: a quad flies without
+one.
+
+The second field says what became of the settings kept in flash:
+
+| Value | Meaning |
+|---|---|
+| 0 | Loaded |
+| 1 | Nothing has been saved yet: the flash is erased. The defaults are in use |
+| 2 | A good record, saved by a firmware with a different list of settings. The defaults are in use |
+| 3 | Damaged, or the flash couldn't be read. The defaults are in use |
+
+The page shows a notice for any part that didn't start, and for 2 and 3. It stops with an
+error on a bit or a value it doesn't know.
 
 ## Faults
 

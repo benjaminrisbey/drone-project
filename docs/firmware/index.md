@@ -64,11 +64,14 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    global objects.
 2. **Clocks.** The chip starts on a slow internal clock. The board's `init()` switches it to its
    full speed, then `hal::time_init()` starts the microsecond counter and the millisecond tick.
-3. **Motors.** The outputs start, sending "stop", so the ESC sees a valid signal early.
+3. **Motors.** The outputs start, sending "stop", so the ESC sees a valid signal early. Whether
+   this part and each one below started is kept, for the settings page to ask about
+   ([What didn't start](3-settings-link.md#what-didnt-start)).
 4. **What the last run left.** If it ended in a [crash](#when-the-program-crashes), the fault
    handler's record is taken from RAM, for the settings page to ask about.
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
-   a firmware with a different list of settings, the defaults are used.
+   a firmware with a different list of settings, or they are damaged, the defaults are used,
+   and which of those it was is kept too.
 6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
    volume found, and the first log readied, a fifth of a second in all (half a second at most:
    the loop finishes what is left). Then **the IMU:** its
@@ -128,6 +131,7 @@ When something new first works on the bench, change this table.
 | On | Armed |
 | Fast flicker | Failsafe: the radio link is lost |
 | Two short blinks a second | No IMU readings: none answered at start-up, or it has stopped |
+| Three short blinks a second | The motor outputs didn't start, so it won't arm; or the settings port didn't, so the page can't say what is wrong |
 
 ## The flight log
 

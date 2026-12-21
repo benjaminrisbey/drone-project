@@ -6,6 +6,7 @@
 //   settings_link_bridge [--armed | --failsafe] [--no-save] [--changed]
 //                        [--live-example-1 | --live-example-2 | --live-example-3]
 //                        [--fault-undefined-instruction | --fault-bus-error]
+//                        [--startup-failures]
 
 #include <fw/fault_report.hpp>
 #include <fw/live_data.hpp>
@@ -117,6 +118,9 @@ public:
     [[nodiscard]] std::optional<fw::FaultReport> fault() const override {
         return fault_report;
     }
+    [[nodiscard]] fw::StartUp start_up() const override {
+        return started;
+    }
 
     // The firmware's own motor test, so the page's code meets its real limit. No clock here:
     // nothing in the cross-check waits for a request to run out.
@@ -149,6 +153,7 @@ public:
     bool save_works{true};
     int live_example{0};
     std::optional<fw::FaultReport> fault_report;
+    fw::StartUp started;
     fw::MotorTest motor_test;
 
 private:
@@ -159,6 +164,7 @@ private:
 
 int main(int argc, char** argv) {
     Host host;
+    host.started.saved_settings = fw::SettingsLoad::Loaded;
     for (const std::string_view arg : std::span{argv, static_cast<std::size_t>(argc)}.subspan(1)) {
         if (arg == "--armed") {
             host.state = fc::ArmState::Armed;
@@ -178,6 +184,10 @@ int main(int argc, char** argv) {
             host.fault_report = kUndefinedInstruction;
         } else if (arg == "--fault-bus-error") {
             host.fault_report = kBusError;
+        } else if (arg == "--startup-failures") { // packets.txt's "startup reply failures"
+            host.started.note(fw::StartUpPart::Motors, false);
+            host.started.note(fw::StartUpPart::Battery, false);
+            host.started.saved_settings = fw::SettingsLoad::OtherList;
         } else {
             std::fputs("settings_link_bridge: unknown argument\n", stderr);
             return 2;

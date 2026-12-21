@@ -122,7 +122,8 @@ main {
 }
 
 /* Across both columns, above everything else that is shown while connected. */
-#fault {
+#fault,
+#startup {
   grid-column: 1 / -1;
   color: var(--problem);
 }

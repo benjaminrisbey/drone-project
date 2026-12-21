@@ -20,6 +20,7 @@ import { encodePacket, PacketReader } from '../../src/link/msp.ts'
 import { startPage, type PageParts } from '../../src/page/page.ts'
 import { PretendFlightController } from '../../src/link/pretend.ts'
 import { UNDEFINED_INSTRUCTION_FIELDS } from '../helpers/faults.ts'
+import { START_UP_FAILURES_FIELDS } from '../helpers/start-up.ts'
 import { examplePacket } from '../helpers/packets.ts'
 import { TestTransport } from '../helpers/transport.ts'
 import { showValue, showWithUnit } from '../../src/page/values.ts'
@@ -246,7 +247,7 @@ describe('connecting', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 3,
+        listVersion: 4,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -255,7 +256,7 @@ describe('connecting', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(text('status')).toBe(
-      'This page speaks version 2 of the message list, and the firmware speaks version 3.',
+      'This page speaks version 3 of the message list, and the firmware speaks version 4.',
     )
     expect(transport.closed).toBe(true)
   })
@@ -789,6 +790,37 @@ describe('the fault notice', () => {
     expect(element('fault').hidden).toBe(true)
     await connect()
     expect(element('fault').hidden).toBe(false)
+  })
+})
+
+describe('the start-up notice', () => {
+  it('is hidden when every part started and the settings loaded', async () => {
+    openPage()
+    await connect()
+    expect(element('startup').hidden).toBe(true)
+  })
+
+  it('says which parts did not start, and what became of the saved settings', async () => {
+    pretend.startUp = START_UP_FAILURES_FIELDS
+    openPage()
+    await connect()
+
+    expect(element('startup').hidden).toBe(false)
+    expect(text('startup')).toContain(
+      "didn't start: the motor outputs, the battery measurement.",
+    )
+    expect(text('startup')).toContain('started on the defaults')
+  })
+
+  it('goes away on disconnecting, and is shown again on connecting', async () => {
+    pretend.startUp = START_UP_FAILURES_FIELDS
+    openPage()
+    await connect()
+
+    button('disconnect').click()
+    expect(element('startup').hidden).toBe(true)
+    await connect()
+    expect(element('startup').hidden).toBe(false)
   })
 })
 

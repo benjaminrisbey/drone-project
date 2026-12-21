@@ -16,6 +16,7 @@ add_executable(
   test_rc_and_imu.cpp
   test_settings.cpp
   test_settings_link.cpp
+  test_start_up.cpp
 )
 target_link_libraries(firmware_tests PRIVATE drone::fw_core drone::options Catch2::Catch2WithMain)
 # The settings link's example packets, shared with the settings page's tests; and the Lucid H7's

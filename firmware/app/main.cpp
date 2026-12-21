@@ -124,6 +124,7 @@ fw::DshotBeacon g_beacon;
 std::array<float, 4> g_motor_commands{};
 // What the fault handler wrote down before the restart that began this run, if any.
 std::optional<fw::FaultReport> g_last_fault;
+fw::StartUp g_start_up; // which parts didn't start, and how the saved settings loaded
 
 // The flight log's buffers, where the card's DMA reaches (the linker script's .dma_buffers): the
 // log's bytes on their way to the card, 128 KiB, three seconds of them, for the card's pauses;
@@ -346,6 +347,10 @@ public:
                 live.arm_block = fw::LiveArmBlock::SwitchNotCycled;
             }
         }
+        // Before any of those: nothing the pilot does at the sticks will put this right.
+        if (g_start_up.blocks_arming() && live.state == fc::ArmState::Disarmed) {
+            live.arm_block = fw::LiveArmBlock::StartUpFault;
+        }
         live.battery_mv = g_battery.millivolts(); // 0 on a board that can't measure it
         live.logging = g_flight_log.logging();
         live.link_up = g_link_ok;
@@ -361,6 +366,10 @@ public:
 
     [[nodiscard]] std::optional<fw::FaultReport> fault() const override {
         return g_last_fault;
+    }
+
+    [[nodiscard]] fw::StartUp start_up() const override {
+        return g_start_up;
     }
 
     std::optional<std::size_t> logs(std::size_t first, std::span<fw::LogFile> out) override {
@@ -479,6 +488,10 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     if (g_arm_hold && g_controller.state().arm_state == fc::ArmState::Disarmed) {
         rc.arm_switch = false;
     }
+    // A part it can't fly without didn't start: the switch is never seen on.
+    if (g_start_up.blocks_arming()) {
+        rc.arm_switch = false;
+    }
 
     const fc::MotorOutputs outputs = g_controller.update(imu, rc, dt);
     // While the motor test runs, its values instead. It runs only while disarmed, when the
@@ -543,12 +556,16 @@ void send_telemetry(std::uint32_t now_ms) {
 }
 
 // The LED says what state it's in: a slow blink disarmed, on armed, a fast flicker in failsafe,
-// and a double blink with no IMU readings, whether there was never an IMU or it has stopped.
+// a double blink with no IMU readings, whether there was never an IMU or it has stopped, and a
+// triple blink if the motor outputs didn't start, or the settings port, which leaves the LED as
+// the only way to say so.
 void update_led(std::uint32_t now_ms) {
     bool on = false;
+    const std::uint32_t phase = now_ms % 1000U;
     if (!g_imu_ok || g_controller.state().imu_fault) {
-        const std::uint32_t phase = now_ms % 1000U;
         on = phase < 100U || (phase >= 200U && phase < 300U);
+    } else if (g_start_up.blocks_arming() || g_start_up.failed(fw::StartUpPart::SettingsPort)) {
+        on = phase < 100U || (phase >= 200U && phase < 300U) || (phase >= 400U && phase < 500U);
     } else {
         switch (g_controller.state().arm_state) {
         case fc::ArmState::Armed:
@@ -572,22 +589,24 @@ int main() {
     hal::time_init();
     hal::gpio_output(board::kLed, !board::kLedOnHigh);
 
-    // The motors first, stopped, so the ESC sees a valid "stop" from as early as possible.
-    (void)g_motors.init(board::kMotorProtocol);
+    // The motors first, stopped, so the ESC sees a valid "stop" from as early as possible. How
+    // this and each part below started is kept, for the settings page to ask (STARTUP).
+    g_start_up.note(fw::StartUpPart::Motors, g_motors.init(board::kMotorProtocol));
 
     // If the last run crashed, the fault handler wrote down where: the settings page asks (FAULT).
     g_last_fault = hal::take_fault_report();
 
-    // The saved settings, or the defaults if there are none (or they were for another firmware).
+    // The saved settings, or the defaults if there are none (or they were for another firmware,
+    // or damaged: which, is kept too).
     fc::Config cfg = g_controller.config();
-    (void)fw::decode_settings(hal::settings_flash(), cfg);
+    g_start_up.saved_settings = fw::load_settings(hal::settings_flash(), cfg);
     g_controller.set_config(cfg);
     static Host host;
     static fw::SettingsLink link{host, fc::version(), board::kName, cfg};
 
-    (void)g_settings_port.init(board::kSettingsPort);
-    (void)g_receiver_uart.init(board::kReceiverUart);
-    (void)g_battery.init();
+    g_start_up.note(fw::StartUpPart::SettingsPort, g_settings_port.init(board::kSettingsPort));
+    g_start_up.note(fw::StartUpPart::ReceiverPort, g_receiver_uart.init(board::kReceiverUart));
+    g_start_up.note(fw::StartUpPart::Battery, g_battery.init());
 
     // The microSD card, for the flight log: started, its volume found (three sectors read at
     // most), and the first log got ready, or as much of that as kStartUpCardMs allows.
@@ -605,12 +624,15 @@ int main() {
         }
     }
 
-    (void)g_imu_bus.init(board::kImuSpi);
+    g_start_up.note(fw::StartUpPart::ImuBus, g_imu_bus.init(board::kImuSpi));
     g_imu_spi.init();
-    g_imu_ok = g_imu.init();
+    g_imu_ok = g_start_up.note(fw::StartUpPart::Imu, g_imu.init());
     g_imu_who_am_i = g_imu.who_am_i();
     if (g_imu_ok) {
-        (void)hal::exti_enable(board::kImuInt, true, on_sample_ready, 1);
+        // If this fails no sample is ever announced: the tick's steps stand in, which read
+        // nothing, and the controller holds a sensor fault.
+        g_start_up.note(fw::StartUpPart::ImuInterrupt,
+                        hal::exti_enable(board::kImuInt, true, on_sample_ready, 1));
     }
     hal::set_tick_callback(on_tick);
     // Last, so that nothing slow at start-up comes into it.

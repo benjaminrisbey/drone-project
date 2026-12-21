@@ -10,6 +10,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   readFault,
+  readStartUp,
   readLive,
   readSettings,
   resetToDefaults,
@@ -34,6 +35,10 @@ import {
   UNDEFINED_INSTRUCTION_FIELDS,
 } from './helpers/faults.ts'
 import { examplePacket } from './helpers/packets.ts'
+import {
+  START_UP_FAILURES_FIELDS,
+  STARTED_WELL_FIELDS,
+} from './helpers/start-up.ts'
 
 const bridgePath = process.env.SETTINGS_LINK_BRIDGE ?? ''
 const REFUSED = { failure: 'refused' }
@@ -151,6 +156,19 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       },
     )
 
+    it.each([
+      ['startup reply', []],
+      ['startup reply failures', ['--startup-failures']],
+    ])(
+      '%s: the firmware sends the same report as the same bytes',
+      async (name, bridgeArguments) => {
+        const answer = await board(...bridgeArguments).answerTo(
+          examplePacket('startup request'),
+        )
+        expect(answer).toEqual(examplePacket(name))
+      },
+    )
+
     it.each(['motors', 'motors stop'])(
       '%s: the firmware answers the example request with the example reply',
       async (name) => {
@@ -186,7 +204,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
     it('hello: the version of the list, the board and the firmware', async () => {
       const hello = await sayHello(new Link(board()))
       expect(hello).toMatchObject({
-        listVersion: 2,
+        listVersion: 3,
         firmwareVersion: '0.1.0',
         board: 'TBS-LUCID-H7',
       })
@@ -312,6 +330,13 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       expect(
         await readFault(new Link(board('--fault-undefined-instruction'))),
       ).toEqual(UNDEFINED_INSTRUCTION_FIELDS)
+    })
+
+    it('startup: what started, and what became of the saved settings', async () => {
+      expect(await readStartUp(new Link(board()))).toEqual(STARTED_WELL_FIELDS)
+      expect(await readStartUp(new Link(board('--startup-failures')))).toEqual(
+        START_UP_FAILURES_FIELDS,
+      )
     })
 
     it('motors: each is kept as asked up to 15 %, and held at 15 % above it', async () => {

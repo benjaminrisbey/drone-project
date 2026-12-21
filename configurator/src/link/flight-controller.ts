@@ -20,15 +20,18 @@ import {
   parseMotors,
   parseSet,
   parseSetting,
+  parseStartUp,
   RESET,
   SAVE,
   SET,
   SETTING,
+  STARTUP,
   type FaultReport,
   type Hello,
   type Live,
   type MotorDirection,
   type Setting,
+  type StartUp,
 } from './messages.ts'
 import { NO_DATA } from './msp.ts'
 
@@ -110,6 +113,11 @@ export async function readFault(link: Link): Promise<FaultReport | null> {
   }
   const fault = parseFault(data)
   return fault.happened ? fault : null
+}
+
+/** How this start went: the parts that didn't start, and what became of the saved settings. */
+export async function readStartUp(link: Link): Promise<StartUp> {
+  return parseStartUp(await link.ask(STARTUP))
 }
 
 /**

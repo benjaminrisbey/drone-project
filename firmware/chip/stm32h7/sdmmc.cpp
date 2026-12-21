@@ -21,7 +21,6 @@
 #include "hal/sd_card.hpp"
 
 #include "chip/stm32h7/clocks.hpp"
-#include "hal/system.hpp"
 #include "hal/time.hpp"
 
 #include <algorithm>
@@ -230,7 +229,6 @@ bool SdCard::init(const SdCardConfig& cfg) noexcept {
     const std::uint32_t start = millis();
     std::uint32_t ocr = 0;
     for (;;) {
-        watchdog_feed();
         if (!app_command(41, argument, Response::ShortNoCrc)) {
             return false;
         }

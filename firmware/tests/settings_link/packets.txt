@@ -6,8 +6,8 @@
 
 hello request: 24 58 3C 00 00 50 00 00 7D
 
-# List version 2, 35 settings, firmware "0.1.0", board "TBS-LUCID-H7".
-hello reply: 24 58 3E 00 00 50 16 00 02 23 00 05 30 2E 31 2E 30 0C 54 42 53 2D 4C 55 43 49 44 2D 48 37 1C
+# List version 3, 35 settings, firmware "0.1.0", board "TBS-LUCID-H7".
+hello reply: 24 58 3E 00 00 50 16 00 03 23 00 05 30 2E 31 2E 30 0C 54 42 53 2D 4C 55 43 49 44 2D 48 37 27
 
 # Setting 3.
 setting request: 24 58 3C 00 10 50 02 00 03 00 2E
@@ -61,6 +61,15 @@ fault reply undefined instruction: 24 58 3E 00 02 50 1D 00 01 34 12 00 08 57 0F 
 # millisecond tick (xPSR 0x0100000F: exception 15). CFSR 0x00008200 (PRECISERR, BFARVALID), HFSR
 # 0x40000000, and MMFAR and BFAR both 0x60000000: on a Cortex-M4 they are one register.
 fault reply bus error: 24 58 3E 00 02 50 1D 00 01 68 24 00 08 AB 24 00 08 0F 00 00 01 00 82 00 00 00 00 00 40 00 00 00 60 00 00 00 60 21
+
+startup request: 24 58 3C 00 03 50 00 00 B2
+
+# Every part started, and the saved settings were loaded: no bits, then 0.
+startup reply: 24 58 3E 00 03 50 03 00 00 00 00 3F
+
+# The motor outputs (bit 0) and the battery's measurement (bit 3) didn't start, and the saved
+# settings were for another settings list (2).
+startup reply failures: 24 58 3E 00 03 50 03 00 09 00 02 25
 
 # Motors 1 to 4 at 5.0, 0, 0 and 20.0 percent. The reply holds 20.0 at the most a test may use,
 # 15.0 percent.

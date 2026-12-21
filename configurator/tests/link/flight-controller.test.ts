@@ -3,6 +3,7 @@ import {
   readFault,
   readLive,
   readSettings,
+  readStartUp,
   resetToDefaults,
   save,
   sayHello,
@@ -27,6 +28,10 @@ import {
 } from '../../src/link/messages.ts'
 import { PretendFlightController } from '../../src/link/pretend.ts'
 import { BUS_ERROR_FIELDS, NO_FAULT_FIELDS } from '../helpers/faults.ts'
+import {
+  START_UP_FAILURES_FIELDS,
+  STARTED_WELL_FIELDS,
+} from '../helpers/start-up.ts'
 import { examplePacket } from '../helpers/packets.ts'
 import { TestTransport } from '../helpers/transport.ts'
 
@@ -115,6 +120,15 @@ describe('with the pretend flight controller', () => {
     expect(await readFault(new Link(pretend))).toEqual(BUS_ERROR_FIELDS)
   })
 
+  it('reads how this start went', async () => {
+    const pretend = new PretendFlightController()
+    expect(await readStartUp(new Link(pretend))).toEqual(STARTED_WELL_FIELDS)
+    pretend.startUp = START_UP_FAILURES_FIELDS
+    expect(await readStartUp(new Link(pretend))).toEqual(
+      START_UP_FAILURES_FIELDS,
+    )
+  })
+
   it('spins the motors and gives back what was kept', async () => {
     const link = new Link(new PretendFlightController())
     expect(await testMotors(link, [5, 0, 0, 20])).toEqual([5, 0, 0, 15])
@@ -173,7 +187,7 @@ describe('sayHello', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 3,
+        listVersion: 4,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -181,7 +195,7 @@ describe('sayHello', () => {
     )
 
     await failed
-    await expect(greeting).rejects.toMatchObject({ listVersion: 3 })
+    await expect(greeting).rejects.toMatchObject({ listVersion: 4 })
   })
 })
 

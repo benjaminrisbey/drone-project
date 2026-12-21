@@ -45,6 +45,9 @@ public:
     [[nodiscard]] std::optional<fw::FaultReport> fault() const override {
         return fault_report;
     }
+    [[nodiscard]] fw::StartUp start_up() const override {
+        return started;
+    }
     std::array<float, 4> test_motors(const std::array<float, 4>& values) override {
         asked_motors = values;
         ++motor_requests;
@@ -94,6 +97,7 @@ public:
     fc::Config stored{};
     fw::LiveData sample{};
     std::optional<fw::FaultReport> fault_report;
+    fw::StartUp started;
     fw::MotorTest motor_test;
     std::array<float, 4> asked_motors{};
     int applied{};
@@ -273,6 +277,27 @@ TEST_CASE("FAULT's reply carries the fault handler's registers, as the examples"
                                           .mmfar = 0x60000000U,
                                           .bfar = 0x60000000U};
     CHECK(send(f.link, test::packet("fault request")) == test::packet("fault reply bus error"));
+}
+
+TEST_CASE("STARTUP's reply says every part started and the settings loaded, as the example") {
+    Fixture f;
+    f.host.started.saved_settings = fw::SettingsLoad::Loaded;
+    CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply"));
+}
+
+TEST_CASE("STARTUP's reply carries the parts that failed and the settings' fate, as the example") {
+    Fixture f;
+    f.host.started.note(fw::StartUpPart::Motors, false);
+    f.host.started.note(fw::StartUpPart::Battery, false);
+    f.host.started.saved_settings = fw::SettingsLoad::OtherList;
+    CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply failures"));
+}
+
+TEST_CASE("STARTUP is answered while armed too: it changes nothing") {
+    Fixture f;
+    f.host.disarmed = false;
+    f.host.started.saved_settings = fw::SettingsLoad::Loaded;
+    CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply"));
 }
 
 TEST_CASE("FAULT is answered while armed too: it changes nothing") {

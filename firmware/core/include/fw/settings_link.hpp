@@ -9,6 +9,7 @@
 #include "fw/fat32.hpp"
 #include "fw/fault_report.hpp"
 #include "fw/live_data.hpp"
+#include "fw/start_up.hpp"
 
 #include <fc/flight_controller.hpp>
 #include <proto/msp.hpp>
@@ -24,11 +25,13 @@ namespace fw {
 
 // 2: LIVE's "why it won't arm" can be 7, tilted, 8, a sensor fault, or 9, disarmed by runaway
 // takeoff prevention.
-inline constexpr std::uint8_t kSettingsListVersion = 2;
+// 3: STARTUP, and LIVE's "why it won't arm" can be 10, a part that didn't start.
+inline constexpr std::uint8_t kSettingsListVersion = 3;
 
 inline constexpr std::uint16_t kMsgHello = 0x5000;
 inline constexpr std::uint16_t kMsgLive = 0x5001;
 inline constexpr std::uint16_t kMsgFault = 0x5002;
+inline constexpr std::uint16_t kMsgStartUp = 0x5003;
 inline constexpr std::uint16_t kMsgSetting = 0x5010;
 inline constexpr std::uint16_t kMsgSet = 0x5011;
 inline constexpr std::uint16_t kMsgSave = 0x5012;
@@ -69,6 +72,8 @@ public:
     // What the fault handler wrote down before the restart that began this run, if the run before
     // ended in a fault.
     [[nodiscard]] virtual std::optional<FaultReport> fault() const = 0;
+    // Which parts of the board didn't start, and what became of the saved settings.
+    [[nodiscard]] virtual StartUp start_up() const = 0;
     // The motor test: spin the motors at these values (0 .. 1 each, in motor order) for a moment
     // (fw::MotorTest). Returns the values it will use. Only asked while changes_allowed().
     virtual std::array<float, 4> test_motors(const std::array<float, 4>& values) = 0;
@@ -127,6 +132,7 @@ private:
     bool hello(proto::ByteWriter& reply) const noexcept;
     bool live(proto::ByteWriter& reply) const noexcept;
     bool fault(proto::ByteWriter& reply) const noexcept;
+    bool start_up(proto::ByteWriter& reply) const noexcept;
     bool setting(proto::ByteReader& request, proto::ByteWriter& reply) const noexcept;
     bool set(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool save() noexcept;
