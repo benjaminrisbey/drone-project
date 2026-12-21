@@ -47,11 +47,11 @@ stops the motors, and the ARM switch and failsafe keep working. The IMU takes ov
 its next sample.
 
 Each step feeds the chip's **watchdog**. If no step runs for 250 ms, the watchdog restarts the
-chip, which comes back disarmed with the motors stopped. A save feeds it while it waits for the
-flash. Nothing that waits for the microSD card does: the loop reads the card for 75 ms a pass at
-most, and refuses a read asked for after that, so a card that is slow, or holds something that
-isn't a file system, can't stop the steps. A watchdog restart leaves no record for the settings
-page yet.
+chip, which comes back disarmed with the motors stopped. Nothing else feeds it. A save is taken
+a step at a time and never waits for the flash. The loop reads the microSD card for 75 ms a
+pass at most, and refuses a read asked for after that, so a card that is slow, or holds
+something that isn't a file system, can't stop the steps. A watchdog restart leaves no record
+for the settings page yet.
 
 Interrupt handlers only move bytes and set flags. Each serial port's handler puts received bytes
 in a queue and sends queued bytes, so the loop never waits for a serial port. Everything else
@@ -210,10 +210,15 @@ the radio. Ours has the first, always on.
 - **The program is held to flash bank 1,** so that a save, which erases a sector of bank 2,
   never stalls code that is running. The linker script says so, and a program that outgrows the
   bank fails to link.
-- **Saving stops the loop for a second or two,** and DShot frames with it. The chip erases the
-  other bank of its flash and goes on serving interrupts. The timers don't
-  stop: a motor timer on PWM goes on sending its last pulses, so saving sends "stop" first, and
-  settings can only be saved while disarmed.
+- **Saving takes a second or two, and the loop goes on through it.** The chip erases the
+  other bank of its flash by itself, so the save is a row of small steps (`hal/system.hpp`,
+  `settings_flash_begin` and `settings_flash_step`): start the erase, see whether it is over,
+  write a flash word, read it all back. The loop takes one step each time round, a tenth of a
+  millisecond at the most, and the control steps, the motors' frames and the settings link all
+  carry on. SAVE's answer comes when the save has ended. Until then every change is refused, a
+  second SAVE too, and the quad won't arm. Settings can only be saved while disarmed. Measured
+  on the Lucid on 19 December 2026 with `scripts/bench/save_check.py`: a save answered after
+  1.0 s, 49 LIVE requests answered in between (the slowest in 0.7 ms), and no step missed.
 - **Saved settings belong to one list of settings.** The record in flash is a marker (`DRST`),
   a hash of every setting's name in order, the count, the values and a CRC-32
   (`settings_store.hpp`). Add, remove, rename or reorder a setting and the next firmware ignores

@@ -64,11 +64,12 @@ microSD card, and `log 3 LOG3.BFL` copies one off for Blackbox Explorer
 The port is the Lucid's USB socket. With an ST-Link plugged in first, it's the next one the
 computer hands out, `/dev/ttyACM1`.
 
-Two more scripts beside it check things over the settings link:
+Three more scripts beside it check things over the settings link:
 
 | Script | What it checks |
 |---|---|
 | `rc_check.py /dev/ttyACM0 120` | The real receiver. Move every stick to both ends, flip the ARM and mode switches, and switch the radio off and on: it stops when it has seen each channel move and the link drop and come back, or says what it didn't see when the 120 s are up |
+| `save_check.py /dev/ttyACM0` | That a save doesn't stop the loop: it sends SAVE and keeps asking for live data meanwhile. LIVE must be answered throughout, a change asked for in between must be refused, and no control step may be missed. It stores the settings in use, as any SAVE does |
 | `fault_motors.py /dev/ttyACM0 fault` | Prints what the fault handler wrote down, register by register ([Faults](3-settings-link.md#faults)) |
 | `fault_motors.py /dev/ttyACM0 motors --props-off` | The motor test's rules: more than 15 % is held at 15 %, a request holds for half a second, and the motors stop by themselves. `motors-save` checks that saving ends a test |
 
