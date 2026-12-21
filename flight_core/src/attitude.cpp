@@ -69,6 +69,71 @@ Vec3 GyroCalibrator::bias_dps() const noexcept {
     return bias_dps_;
 }
 
+AccelCalibrator::AccelCalibrator() noexcept : AccelCalibrator(AccelCalibrationConfig{}) {}
+
+AccelCalibrator::AccelCalibrator(const AccelCalibrationConfig& cfg) noexcept : cfg_(cfg) {}
+
+void AccelCalibrator::start() noexcept {
+    state_ = State::Measuring;
+    first_g_ = {};
+    sum_g_ = {};
+    count_ = 0;
+    elapsed_s_ = 0.0F;
+    offset_g_ = {};
+}
+
+void AccelCalibrator::abandon() noexcept {
+    if (state_ == State::Measuring) {
+        state_ = State::Idle;
+    }
+}
+
+void AccelCalibrator::add(Vec3 accel_g, Vec3 gyro_dps, float dt) noexcept {
+    if (state_ != State::Measuring) {
+        return;
+    }
+    if (!finite(accel_g) || !finite(gyro_dps) || !std::isfinite(dt)) {
+        state_ = State::Idle;
+        return;
+    }
+    if (!within(gyro_dps, cfg_.still_dps)) {
+        state_ = State::Moved;
+        return;
+    }
+    if (count_ == 0) {
+        first_g_ = accel_g;
+    } else {
+        const Vec3 average = first_g_ + (sum_g_ / static_cast<float>(count_));
+        if (!within(accel_g - average, cfg_.knock_g)) {
+            state_ = State::Moved;
+            return;
+        }
+    }
+    sum_g_ += accel_g - first_g_;
+    ++count_;
+    elapsed_s_ += std::max(dt, 0.0F);
+    if (elapsed_s_ < cfg_.duration_s) {
+        return;
+    }
+    // Level and still, the accelerometer reads 1 g up: (0, 0, -1). The rest is the offset.
+    const Vec3 average = first_g_ + (sum_g_ / static_cast<float>(count_));
+    const Vec3 offset{.x = average.x, .y = average.y, .z = average.z + 1.0F};
+    if (!within(offset, kAccelOffsetMaxG)) {
+        state_ = State::NotLevel;
+        return;
+    }
+    offset_g_ = offset;
+    state_ = State::Done;
+}
+
+AccelCalibrator::State AccelCalibrator::state() const noexcept {
+    return state_;
+}
+
+Vec3 AccelCalibrator::offset_g() const noexcept {
+    return offset_g_;
+}
+
 Euler tilt_from_accel(Vec3 accel_g) noexcept {
     // At rest the accelerometer reads 1 g up: (0, 0, -1) when level. Rolled right by r it reads
     // (0, -sin r, -cos r); pitched up by p, (sin p, 0, -cos p).

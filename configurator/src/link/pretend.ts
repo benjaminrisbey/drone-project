@@ -3,7 +3,9 @@
 
 import type { Transport } from './link.ts'
 import {
+  CALIBRATE,
   DIRECTION,
+  encodeCalibrate,
   encodeDirection,
   encodeFault,
   encodeStartUp,
@@ -26,6 +28,7 @@ import {
   SAVE,
   SET,
   SETTING,
+  type CalibrateResult,
   type FaultReport,
   type StartUp,
   type Live,
@@ -46,6 +49,12 @@ const MOTOR_TEST_HOLD_MS = 500
 const MOTORS_STOPPED = [0, 0, 0, 0]
 /** How long it takes to send an ESC a direction, as in the firmware, on its own clock. */
 const DIRECTION_TAKES_MS = 2100
+
+/**
+ * What its pretend accelerometer reads beyond 1 g straight up, in g: the offsets a calibration
+ * measures. The size of a real one's.
+ */
+export const PRETEND_ACCEL_OFFSETS = { x: 0.028, y: -0.046, z: -0.012 }
 
 /** What FAULT says when the run before this start ended well. */
 export const NO_FAULT: FaultReport = {
@@ -79,6 +88,8 @@ export class PretendFlightController implements Transport {
   fault: FaultReport = NO_FAULT
   /** How this run started, as STARTUP tells it. Set it to try the start-up notice. */
   startUp: StartUp = STARTED_WELL
+  /** How a calibration of its accelerometer ends. Set it to try the page's other answers. */
+  calibrationEnds: CalibrateResult = 'measured'
   /**
    * Whether each motor's pretend ESC turns its reversed way, motor 1 first. A direction change
    * tells the ESC at its end. The real firmware holds no such list: only the ESC knows.
@@ -172,6 +183,8 @@ export class PretendFlightController implements Transport {
           return this.testMotors(parseMotors(data))
         case DIRECTION:
           return this.setDirection(parseDirection(data))
+        case CALIBRATE:
+          return this.calibrate()
         default:
           return null
       }
@@ -226,6 +239,30 @@ export class PretendFlightController implements Transport {
       untilMs: this.timeMs + DIRECTION_TAKES_MS,
     }
     return encodeDirection(asked)
+  }
+
+  /**
+   * The firmware measures for a second and answers when it has; this pretend one answers at
+   * once. Measured, the offsets are in use and angle mode's trims are 0, and nothing is stored.
+   */
+  private calibrate(): Uint8Array | null {
+    if (this.state !== 'disarmed' || this.directionChange) return null
+    // The firmware ends the motor test first: a turning motor shakes the accelerometer.
+    this.endMotorTest()
+    if (this.calibrationEnds === 'measured') {
+      const values: Record<string, number> = {
+        'accel.offset_g.x': PRETEND_ACCEL_OFFSETS.x,
+        'accel.offset_g.y': PRETEND_ACCEL_OFFSETS.y,
+        'accel.offset_g.z': PRETEND_ACCEL_OFFSETS.z,
+        'angle.trim_roll_deg': 0,
+        'angle.trim_pitch_deg': 0,
+      }
+      for (const setting of this.settings) {
+        const value = values[setting.name]
+        if (value !== undefined) setting.value = Math.fround(value)
+      }
+    }
+    return encodeCalibrate(this.calibrationEnds)
   }
 
   /** Once a direction change has had its time, the pretend ESC has been told. */
@@ -361,5 +398,8 @@ function pretendSettings(): Setting[] {
   add('rates.tpa_rate', '', 0, 1, 0.65)
   add('rates.tpa_breakpoint', '', 0, 0.99, 0.35)
   add('sticks.smoothing_factor', '', 0, 250, 30)
+  for (const axis of ['x', 'y', 'z']) {
+    add(`accel.offset_g.${axis}`, 'g', -0.2, 0.2, 0)
+  }
   return settings
 }

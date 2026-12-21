@@ -79,6 +79,11 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
     case kMsgDirection:
         ok = direction(in, reply);
         break;
+    case kMsgCalibrate:
+        if (start_calibration()) {
+            return 0; // poll() answers, when the measurement has ended
+        }
+        break;
     case kMsgLoader:
         ok = loader();
         break;
@@ -172,7 +177,7 @@ bool SettingsLink::set(proto::ByteReader& request, proto::ByteWriter& reply) noe
 }
 
 bool SettingsLink::changes_allowed() const noexcept {
-    return !saving_ && host_.changes_allowed();
+    return !saving_ && !calibrating_ && host_.changes_allowed();
 }
 
 bool SettingsLink::start_save() noexcept {
@@ -184,7 +189,47 @@ bool SettingsLink::start_save() noexcept {
     return true;
 }
 
+bool SettingsLink::start_calibration() noexcept {
+    if (!changes_allowed() || !host_.start_accel_calibration()) {
+        return false;
+    }
+    calibrating_ = true;
+    return true;
+}
+
+// CALIBRATE's answer: a byte, how it ended (CalibrateResult). A measurement the host abandoned,
+// or lost, is a refusal. So is one the quad was armed during: nothing is changed while armed.
+std::size_t SettingsLink::end_calibration(std::span<std::uint8_t> out) noexcept {
+    using State = fc::AccelCalibrator::State;
+    const AccelCalibration measurement = host_.accel_calibration();
+    if (measurement.state == State::Measuring) {
+        return 0;
+    }
+    calibrating_ = false;
+    std::optional<CalibrateResult> result;
+    if (measurement.state == State::Moved) {
+        result = CalibrateResult::Moved;
+    } else if (measurement.state == State::NotLevel) {
+        result = CalibrateResult::NotLevel;
+    } else if (measurement.state == State::Done && host_.changes_allowed()) {
+        fc::Config cfg = host_.config();
+        cfg.accel_offset_g = measurement.offset_g;
+        cfg.angle.trim_roll_deg = 0.0F;
+        cfg.angle.trim_pitch_deg = 0.0F;
+        host_.apply(cfg);
+        result = CalibrateResult::Measured;
+    }
+    if (!result) {
+        return proto::msp_encode(proto::MspDirection::Refusal, kMsgCalibrate, {}, out);
+    }
+    const std::array<std::uint8_t, 1> data{static_cast<std::uint8_t>(*result)};
+    return proto::msp_encode(proto::MspDirection::Reply, kMsgCalibrate, data, out);
+}
+
 std::size_t SettingsLink::poll(std::span<std::uint8_t> out) noexcept {
+    if (calibrating_) {
+        return end_calibration(out);
+    }
     if (!saving_) {
         return 0;
     }

@@ -45,16 +45,18 @@ Every message is one packet of MSP version 2:
   MOTORS without four values, DIRECTION for a fifth motor), or won't do it now. A packet that
   is a reply or a refusal gets no answer at all.
 - **No answer in 250 ms** and the page asks once more, then counts the link as broken. Saving
-  may take 3 s.
+  may take 3 s, and so may measuring the accelerometer.
 - **Every request is safe to send twice.** A message sets a value; it never adds to one.
 - **HELLO first.** The page stops if that's refused or the version isn't one it knows.
 - **Changes are in memory until saved.** A changed setting takes effect at once, and is kept
   over a restart only after SAVE.
-- **Nothing changes unless disarmed.** SET, SAVE, RESET, MOTORS, DIRECTION and LOADER are
-  refused while armed or in failsafe.
+- **Nothing changes unless disarmed.** SET, SAVE, RESET, MOTORS, DIRECTION, CALIBRATE and
+  LOADER are refused while armed or in failsafe.
 - **Nothing changes during a save.** SAVE's reply comes when the settings are stored, a second
-  or two later. Until then those six are refused, and the firmware won't arm. Everything that
-  only reads (HELLO, LIVE, SETTING and the rest) is answered as usual.
+  or two later. Until then those seven are refused, and the firmware won't arm. Everything
+  that only reads (HELLO, LIVE, SETTING and the rest) is answered as usual.
+- **Nor while the accelerometer is measured.** CALIBRATE's reply comes when the measurement
+  has ended, a second later, and the same holds until then.
 - **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
   whatever the page does, and after that only once the ARM switch has been off.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
@@ -67,7 +69,7 @@ mistake our firmware for theirs.
 
 | Number | Name | Request | Reply |
 |---|---|---|---|
-| `0x5000` | HELLO | nothing | `u8` version of this list (3), `u16` how many settings, the firmware's version as text, the board's name as text |
+| `0x5000` | HELLO | nothing | `u8` version of this list (4), `u16` how many settings, the firmware's version as text, the board's name as text |
 | `0x5001` | LIVE | nothing | One sample of [live data](#live-data) |
 | `0x5002` | FAULT | nothing | `u8` 1 if the run before this start ended in a [fault](#faults), else 0; then seven `u32`: PC, LR, xPSR, CFSR, HFSR, MMFAR, BFAR, as the fault handler read them (all 0 after no fault) |
 | `0x5003` | STARTUP | nothing | `u16` the parts of the board that didn't start, a bit each; `u8` what became of the saved settings; `u8` why the chip restarted. See [what didn't start](#what-didnt-start). From version 3 of the list |
@@ -77,6 +79,7 @@ mistake our firmware for theirs.
 | `0x5013` | RESET | nothing | nothing: every setting is back at its default, in memory |
 | `0x5020` | MOTORS | 4 × `u16` motors 1 to 4, in 0.1 % | 4 × `u16` the values used: one over 15.0 % is held at 15.0 %. See [the motor test](#the-motor-test) |
 | `0x5021` | DIRECTION | `u8` which motor, from 0; `u8` 0 for the ESC's normal way, 1 for its reversed way | the same two bytes: the firmware has started telling the ESC. See [a motor's direction](#a-motors-direction) |
+| `0x5022` | CALIBRATE | nothing | `u8` how the measurement ended, once it has: 0 measured, 1 the quad moved, 2 it wasn't level. See [the accelerometer's level](#the-accelerometers-level). From version 4 of the list |
 | `0x5030` | LOADER | nothing | nothing; a tenth of a second later the firmware stops, and the chip restarts into its own loader. See [the loader](#the-loader) |
 | `0x5040` | LOGS | `u16` the first wanted, from 0 | `u16` how many flight logs the card has, `u8` how many follow (at most 12), then each one's `u32` number and `u32` size. See [the flight logs](#the-flight-logs) |
 | `0x5041` | LOG_READ | `u32` a log's number, `u32` where in it | `u32` where, then its bytes from there, at most 120: none at its end |
@@ -335,6 +338,42 @@ The reply comes at once, and the telling takes 2.1 s, a frame every control step
 - **One at a time.** A DIRECTION for another motor or the other way is refused until it's done.
   The same one again gets the same reply and changes nothing, so it's still safe to send twice.
 - **DShot only.** A board whose outputs are PWM refuses it: PWM has no commands.
+
+## The accelerometer's level
+
+An accelerometer chip reads a few hundredths of a g when it should read none, and a flight
+controller is never mounted quite level in its frame. Both make a quad that is standing level
+read as tilted, and angle mode then holds that tilt. CALIBRATE has the firmware measure it:
+with the quad standing level and still, it averages the accelerometer for a second and takes
+1 g straight up away. What is left goes into the three settings `accel.offset_g.x`, `.y` and
+`.z`, and comes off every reading from then on
+([the flight controller](../flight-controller/3-settings.md#sensing)). This is Betaflight's
+accelerometer calibration.
+
+- **The reply comes when the measurement has ended,** a second after the request, with how:
+
+    | Byte | It ended | What changed |
+    |---|---|---|
+    | 0 | Measured | The three offsets are in use, and `angle.trim_roll_deg` and `angle.trim_pitch_deg` are 0 |
+    | 1 | The quad moved: the gyro read more than 5 °/s, or the accelerometer jumped 0.1 g from its average | Nothing |
+    | 2 | It wasn't level: an offset came out past 0.2 g, which is 11.5° of tilt | Nothing |
+
+- **The trims go to 0** because they made up for the same thing: they were set to what the
+  estimate read with the quad level, and it now reads 0. Betaflight's calibration clears its
+  trims too.
+- **Betaflight averages whatever comes.** Ours refuses a measurement it can tell is wrong, so
+  that a quad picked up in that second doesn't fly on what it read then.
+- **In memory until SAVE,** as every change is. A restart without saving brings back the
+  offsets and trims from before.
+- **Refused, with nothing started,** while armed or in failsafe, with no IMU, before the gyro
+  has its bias after power-up (it is what "still" is told by), and during a save or a
+  [direction change](#a-motors-direction).
+- **It ends the motor test:** a turning motor shakes the accelerometer.
+- **It can't arm meanwhile,** and if it somehow did, the measurement is dropped and the
+  request refused: nothing changes while armed.
+- **One position can't tell the chip's error from the mounting's,** so the offsets hold both.
+  For a tilt of a few degrees, taking an offset off is as good as turning the reading.
+- `scripts/bench/settings_link.py PORT calibrate` asks it by hand.
 
 ## The loader
 

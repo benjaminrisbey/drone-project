@@ -2,6 +2,7 @@
 
 add_executable(
   flight_core_tests
+  test_accel_calibration.cpp
   test_angle.cpp
   test_arming.cpp
   test_attitude.cpp

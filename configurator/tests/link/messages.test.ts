@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CALIBRATE,
   DIRECTION,
+  encodeCalibrate,
   encodeDirection,
   encodeFault,
   encodeHello,
@@ -14,6 +16,7 @@ import {
   HELLO,
   LIVE,
   MOTORS,
+  parseCalibrate,
   parseDirection,
   parseFault,
   parseHello,
@@ -48,8 +51,8 @@ import { exampleData, examplePacket } from '../helpers/packets.ts'
 
 // What the example packets in firmware/tests/settings_link/packets.txt carry.
 const HELLO_FIELDS: Hello = {
-  listVersion: 3,
-  settingCount: 42,
+  listVersion: 4,
+  settingCount: 45,
   firmwareVersion: '0.1.0',
   board: 'TBS-LUCID-H7',
 }
@@ -296,6 +299,30 @@ describe('the example packets', () => {
       encodePacket({ direction: '!', message: DIRECTION, data: NO_DATA }),
     ).toEqual(examplePacket('direction refusal'))
   })
+
+  it('calibrate: the request and the refusal', () => {
+    expect(
+      encodePacket({ direction: '<', message: CALIBRATE, data: NO_DATA }),
+    ).toEqual(examplePacket('calibrate request'))
+    expect(
+      encodePacket({ direction: '!', message: CALIBRATE, data: NO_DATA }),
+    ).toEqual(examplePacket('calibrate refusal'))
+  })
+
+  it.each([
+    ['calibrate reply measured', 'measured'],
+    ['calibrate reply moved', 'moved'],
+    ['calibrate reply not level', 'not level'],
+  ] as const)('%s: both ways', (name, result) => {
+    expect(parseCalibrate(exampleData(name))).toBe(result)
+    expect(
+      encodePacket({
+        direction: '>',
+        message: CALIBRATE,
+        data: encodeCalibrate(result),
+      }),
+    ).toEqual(examplePacket(name))
+  })
 })
 
 describe('motors', () => {
@@ -443,6 +470,11 @@ describe('data that is cut short', () => {
     [
       'direction',
       () => parseDirection(exampleData('direction reply').subarray(0, 1)),
+    ],
+    ['calibrate', () => parseCalibrate(NO_DATA)],
+    [
+      'calibrate, ended a way it does not know',
+      () => parseCalibrate(Uint8Array.of(3)),
     ],
   ])('%s: throws', (_name, parse) => {
     expect(parse).toThrow(RangeError)

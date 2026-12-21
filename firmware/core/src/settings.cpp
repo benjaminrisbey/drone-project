@@ -93,6 +93,14 @@ constexpr std::array kRows{
     Row{"rates.tpa_breakpoint", "", 0.0F, 0.99F, FW_FIELD(rates.tpa_breakpoint)},
     // The sticks' smoothing: Betaflight's rc_smoothing_auto_factor, 0 the lightest.
     Row{"sticks.smoothing_factor", "", 0.0F, 250.0F, FW_FIELD(sticks.smoothing_factor)},
+    // The accelerometer's level offsets: what CALIBRATE measures (settings_link.hpp). The limit
+    // is the flight controller's own.
+    Row{"accel.offset_g.x", "g", -fc::kAccelOffsetMaxG, fc::kAccelOffsetMaxG,
+        FW_FIELD(accel_offset_g.x)},
+    Row{"accel.offset_g.y", "g", -fc::kAccelOffsetMaxG, fc::kAccelOffsetMaxG,
+        FW_FIELD(accel_offset_g.y)},
+    Row{"accel.offset_g.z", "g", -fc::kAccelOffsetMaxG, fc::kAccelOffsetMaxG,
+        FW_FIELD(accel_offset_g.z)},
 };
 
 #undef FW_FIELD

@@ -26,7 +26,8 @@ namespace fw {
 // 2: LIVE's "why it won't arm" can be 7, tilted, 8, a sensor fault, or 9, disarmed by runaway
 // takeoff prevention.
 // 3: STARTUP, and LIVE's "why it won't arm" can be 10, a part that didn't start.
-inline constexpr std::uint8_t kSettingsListVersion = 3;
+// 4: CALIBRATE.
+inline constexpr std::uint8_t kSettingsListVersion = 4;
 
 inline constexpr std::uint16_t kMsgHello = 0x5000;
 inline constexpr std::uint16_t kMsgLive = 0x5001;
@@ -38,6 +39,7 @@ inline constexpr std::uint16_t kMsgSave = 0x5012;
 inline constexpr std::uint16_t kMsgReset = 0x5013;
 inline constexpr std::uint16_t kMsgMotors = 0x5020;
 inline constexpr std::uint16_t kMsgDirection = 0x5021;
+inline constexpr std::uint16_t kMsgCalibrate = 0x5022;
 inline constexpr std::uint16_t kMsgLoader = 0x5030;
 inline constexpr std::uint16_t kMsgLogs = 0x5040;
 inline constexpr std::uint16_t kMsgLogRead = 0x5041;
@@ -58,6 +60,20 @@ enum class SaveState : std::uint8_t {
     Failed, // it ended badly: what is kept over a restart may be nothing at all
 };
 
+// How measuring the accelerometer's level offsets is going, as the host tells it, and the
+// offsets once it is Done.
+struct AccelCalibration {
+    fc::AccelCalibrator::State state{fc::AccelCalibrator::State::Idle};
+    fc::Vec3 offset_g{};
+};
+
+// CALIBRATE's reply, a byte: how the measurement ended.
+enum class CalibrateResult : std::uint8_t {
+    Measured = 0, // the offsets are in use, and angle mode's trims are 0: not saved yet
+    Moved = 1,    // the quad turned or was knocked: nothing was changed
+    NotLevel = 2, // the readings were too far from 1 g straight up: nothing was changed
+};
+
 // What the settings link needs from the rest of the firmware.
 class SettingsHost {
 public:
@@ -66,8 +82,9 @@ public:
     SettingsHost(SettingsHost&&) = delete;
     SettingsHost& operator=(SettingsHost&&) = delete;
 
-    // SET, SAVE, RESET, MOTORS, DIRECTION and LOADER are refused unless this is true: disarmed,
-    // and not in failsafe. The link refuses them by itself while a save is under way.
+    // SET, SAVE, RESET, MOTORS, DIRECTION, CALIBRATE and LOADER are refused unless this is
+    // true: disarmed, and not in failsafe. The link refuses them by itself while a save or a
+    // calibration is under way.
     [[nodiscard]] virtual bool changes_allowed() const = 0;
     // The settings in use.
     [[nodiscard]] virtual const fc::Config& config() const = 0;
@@ -95,6 +112,14 @@ public:
     // having started nothing, if the board's outputs can't carry the command or a change is
     // still being sent. Only asked while changes_allowed(), and for a motor that exists.
     virtual bool set_motor_direction(std::size_t motor, bool reversed) = 0;
+    // CALIBRATE: start measuring the accelerometer's level offsets (fc::AccelCalibrator), which
+    // takes a second of readings with the quad standing level and still. Returns false, having
+    // started nothing, if it can't measure now: no IMU, or its gyro has no bias yet to tell
+    // "still" by. Only asked while changes_allowed().
+    virtual bool start_accel_calibration() = 0;
+    // How that measurement is going. The link asks from poll(), so as often as that is called,
+    // and applies the offsets itself when it is Done.
+    [[nodiscard]] virtual AccelCalibration accel_calibration() const = 0;
     // LOADER: stop being the firmware, and restart the chip into its own loader, which takes the
     // next program down the cable the settings link is on. Not at once: the reply has to go
     // first. Returns false, having done nothing, on a board with no such loader. Only asked
@@ -130,11 +155,14 @@ public:
     std::size_t on_byte(std::uint8_t byte, std::span<std::uint8_t> out) noexcept;
 
     // Answers one request (a packet that isn't a request gets no answer: returns 0). So does
-    // a SAVE that was started: its answer comes from poll(), when the save has ended.
+    // a SAVE or a CALIBRATE that was started: its answer comes from poll(), when it has ended.
     std::size_t handle(const proto::MspPacket& request, std::span<std::uint8_t> out) noexcept;
 
     // Call it every time round the loop. It moves a save on, and when the save has ended it
-    // writes SAVE's answer into `out` and returns its size; otherwise it returns 0.
+    // writes SAVE's answer into `out` and returns its size. A calibration likewise: when it has
+    // ended well, the offsets are put in use with angle mode's trims at 0, as Betaflight's
+    // calibration leaves its trims (the offsets hold what the trims were set to make up for),
+    // and CALIBRATE's answer says how it ended. Otherwise it returns 0.
     std::size_t poll(std::span<std::uint8_t> out) noexcept;
 
     // True from a SAVE that started until its answer has been given. Every change is refused
@@ -145,6 +173,12 @@ public:
 
     // True if the settings in use differ from the saved ones.
     [[nodiscard]] bool unsaved() const noexcept;
+
+    // True from a CALIBRATE that started until its answer has been given. Every change is
+    // refused meanwhile.
+    [[nodiscard]] bool calibrating() const noexcept {
+        return calibrating_;
+    }
 
     // Requests answered since start-up, so the firmware can tell a tool is talking.
     [[nodiscard]] std::uint32_t requests() const noexcept {
@@ -163,10 +197,12 @@ private:
     bool reset() noexcept;
     bool motors(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool direction(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
+    bool start_calibration() noexcept;
+    std::size_t end_calibration(std::span<std::uint8_t> out) noexcept;
     bool loader() noexcept;
     bool logs(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
     bool log_read(proto::ByteReader& request, proto::ByteWriter& reply) noexcept;
-    // The host's changes_allowed(), and no save under way.
+    // The host's changes_allowed(), and no save or calibration under way.
     [[nodiscard]] bool changes_allowed() const noexcept;
 
     SettingsHost& host_;
@@ -175,6 +211,7 @@ private:
     fc::Config saved_;
     bool saving_{false};
     fc::Config being_saved_{}; // what the save under way is storing
+    bool calibrating_{false};
     proto::MspParser parser_;
     std::uint32_t requests_{};
 };

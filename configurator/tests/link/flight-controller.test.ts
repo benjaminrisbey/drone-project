@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  calibrateAccelerometer,
   readFault,
   readLive,
   readSettings,
@@ -14,7 +15,9 @@ import {
 } from '../../src/link/flight-controller.ts'
 import { Link, REPLY_TIMEOUT_MS } from '../../src/link/link.ts'
 import {
+  CALIBRATE,
   DIRECTION,
+  encodeCalibrate,
   encodeFault,
   encodeHello,
   encodeSet,
@@ -187,7 +190,7 @@ describe('sayHello', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 4,
+        listVersion: 5,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -195,7 +198,7 @@ describe('sayHello', () => {
     )
 
     await failed
-    await expect(greeting).rejects.toMatchObject({ listVersion: 4 })
+    await expect(greeting).rejects.toMatchObject({ listVersion: 5 })
   })
 })
 
@@ -277,6 +280,47 @@ describe('setMotorDirection', () => {
     await settle()
     transport.answer('>', DIRECTION, Uint8Array.of(1, 2))
 
+    await failed
+  })
+})
+
+describe('calibrateAccelerometer', () => {
+  it('gives back how the pretend flight controller’s measurement ended', async () => {
+    const pretend = new PretendFlightController()
+    const link = new Link(pretend)
+    expect(await calibrateAccelerometer(link)).toBe('measured')
+    pretend.calibrationEnds = 'moved'
+    expect(await calibrateAccelerometer(link)).toBe('moved')
+    pretend.calibrationEnds = 'not level'
+    expect(await calibrateAccelerometer(link)).toBe('not level')
+  })
+
+  it('passes a refusal on', async () => {
+    const pretend = new PretendFlightController()
+    pretend.state = 'armed'
+    await expect(
+      calibrateAccelerometer(new Link(pretend)),
+    ).rejects.toMatchObject({ failure: 'refused' })
+  })
+
+  it('waits up to 3 s for the answer, which comes when the measuring is over', async () => {
+    vi.useFakeTimers()
+    const transport = new TestTransport()
+    const measuring = calibrateAccelerometer(new Link(transport))
+    await vi.advanceTimersByTimeAsync(2900)
+    expect(transport.written).toHaveLength(1)
+
+    transport.answer('>', CALIBRATE, encodeCalibrate('measured'))
+    await expect(measuring).resolves.toBe('measured')
+  })
+
+  it('throws for an ending this page does not know', async () => {
+    vi.useFakeTimers()
+    const transport = new TestTransport()
+    const measuring = calibrateAccelerometer(new Link(transport))
+    const failed = expect(measuring).rejects.toThrow(RangeError)
+    await settle()
+    transport.answer('>', CALIBRATE, Uint8Array.of(7))
     await failed
   })
 })

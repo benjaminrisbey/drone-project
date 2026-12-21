@@ -53,6 +53,11 @@ struct Config {
     // motor still gets the least command above 0, DShot's lowest throttle, and never 0, which
     // an ESC takes as "stop".
     float motor_idle{0.055F};
+    // The accelerometer's level offsets, in g: what it reads beyond 1 g straight up with the
+    // quad standing level and still, as AccelCalibrator (attitude.hpp) measures it. Taken off
+    // every reading before anything else is done with it. Betaflight's acc_calibration. Each
+    // axis is held within kAccelOffsetMaxG.
+    Vec3 accel_offset_g{};
     // A reading with a NaN or an infinity in it is a sensor fault. For this long the controller
     // flies on the last good reading instead, as Betaflight flies on its last; a fault that lasts
     // longer stops the motors.
@@ -71,7 +76,7 @@ struct State {
     Vec3 gyro_bias_dps{};                 // measured by the calibration
     Vec3 gyro_raw_dps{};                  // calibrated, before the filter
     Vec3 gyro_dps{};                      // calibrated and filtered: what the rate loop measures
-    Vec3 accel_g{};                       // the accelerometer, as the sample gave it
+    Vec3 accel_g{};                       // the accelerometer less its level offsets, unfiltered
     Quat attitude{};                      // the estimate
     float accel_trust{};                  // how far it trusted the accelerometer, 0 .. 1
     // From the sticks, smoothed (in failsafe: level, throttle down, at once).
@@ -107,10 +112,10 @@ public:
     [[nodiscard]] std::uint32_t config_version() const noexcept;
 
     // Takes the rate loop's and the angle loop's settings, the sticks' smoothing, the gyro
-    // cut-off and the motor idle from `cfg`, in flight, for tuning: the controllers keep their
-    // state. The rest of `cfg` is
-    // ignored; the step, the calibration, the estimator, arming and runaway takeoff prevention
-    // are set once, by the constructor.
+    // cut-off, the motor idle and the accelerometer's level offsets from `cfg`, in flight, for
+    // tuning: the controllers keep their state. The rest of `cfg` is ignored; the step, the
+    // gyro's calibration, the estimator, arming and runaway takeoff prevention are set once, by
+    // the constructor.
     void set_config(const Config& cfg) noexcept;
 
 private:

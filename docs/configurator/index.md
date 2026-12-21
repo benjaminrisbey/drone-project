@@ -62,6 +62,12 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   flight controller's memory. Like a write, it needs Save to last.
 - **Save and the backup file take what the flight controller holds,** so they wait until what
   you have typed is written or discarded.
+- **Measure level** has the flight controller measure what its accelerometer is off by
+  ([CALIBRATE](../firmware/3-settings-link.md#the-accelerometers-level)). Stand the quad level
+  and leave it still, then press it: a second later the page shows the three offsets it
+  measured and angle mode's two trims back at 0, or says that the quad moved or wasn't level
+  and that nothing was changed. Like a write, it needs Save to last, and it waits until what
+  you have typed is written or discarded.
 - **While the drone is armed or in failsafe, the settings are locked.** The firmware refuses
   changes then anyway: the page is never the safety check.
 - **If a request gets no answer twice, or the flight controller restarts,** the page closes the
@@ -147,6 +153,8 @@ can turn it. Pressing one has the firmware tell that motor's ESC, and tell it to
 - **It never arms, has no radio link, never reports a fault and always starts well,** so the
   lock, the fault notice and the start-up notice can't be seen with it. Its live readings are a quad rocking gently on the bench.
 - **It has no motors,** so a direction it is told changes nothing you can see.
+- **It has no accelerometer,** so Measure level always measures the same three offsets, at
+  once.
 - **It keeps its settings over a disconnect,** as if it stayed powered, but not over reloading
   the page.
 

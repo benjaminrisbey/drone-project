@@ -80,6 +80,17 @@ public:
         asked_reversed = reversed;
         return true;
     }
+    bool start_accel_calibration() override {
+        ++calibration_requests;
+        if (!calibration_starts) {
+            return false;
+        }
+        measurement = {.state = fc::AccelCalibrator::State::Measuring, .offset_g = {}};
+        return true;
+    }
+    [[nodiscard]] fw::AccelCalibration accel_calibration() const override {
+        return measurement;
+    }
     bool restart_into_loader() override {
         ++loader_requests;
         return has_loader;
@@ -131,6 +142,9 @@ public:
     int motor_requests{};
     int direction_requests{};
     int loader_requests{};
+    bool calibration_starts{true};
+    int calibration_requests{};
+    fw::AccelCalibration measurement{};
 };
 
 // One pass of the loop with no byte from the port: the answer it gives, or nothing.
@@ -161,8 +175,8 @@ struct Fixture {
 
 } // namespace
 
-TEST_CASE("There are 42 settings and setting 3 is the angle limit, as the examples have it") {
-    CHECK(fw::setting_count() == 42);
+TEST_CASE("There are 45 settings and setting 3 is the angle limit, as the examples have it") {
+    CHECK(fw::setting_count() == 45);
     REQUIRE(fw::setting_info(3));
     CHECK(fw::setting_info(3)->name == "angle.max_tilt_deg");
 }
@@ -211,7 +225,7 @@ TEST_CASE("SET moves a value outside the limits to the nearest limit") {
 
 TEST_CASE("SETTING past the end is refused") {
     Fixture f;
-    std::array<std::uint8_t, 2> data{42, 0};
+    std::array<std::uint8_t, 2> data{45, 0};
     std::array<std::uint8_t, proto::kMspMaxPacket> request{};
     const auto size =
         proto::msp_encode(proto::MspDirection::Request, fw::kMsgSetting, data, request);
@@ -506,6 +520,171 @@ TEST_CASE("DIRECTION for a fifth motor, a third way, or with a byte missing is r
         CHECK(answer == test::packet("direction refusal"));
         CHECK(f.host.direction_requests == 0);
     }
+}
+
+namespace {
+
+using Measurement = fc::AccelCalibrator::State;
+
+// Offsets the size of the ones the Lucid's accelerometer has.
+constexpr fc::Vec3 kMeasured{.x = 0.028F, .y = -0.046F, .z = -0.012F};
+
+// A quad with angle mode's trims set, as one that was levelled by them before.
+void set_trims(Fixture& f) {
+    f.host.cfg.angle.trim_roll_deg = 2.4F;
+    f.host.cfg.angle.trim_pitch_deg = -1.4F;
+}
+
+} // namespace
+
+TEST_CASE("CALIBRATE's answer waits for the measurement, however many passes that takes") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    CHECK(f.host.calibration_requests == 1);
+    CHECK(f.link.calibrating());
+    int answers = 0;
+    for (int pass = 0; pass < 50; ++pass) {
+        answers += poll(f.link).empty() ? 0 : 1;
+    }
+    CHECK(answers == 0);
+    CHECK(f.link.calibrating());
+    CHECK(f.host.applied == 0);
+}
+
+TEST_CASE("A calibration that was made puts the offsets in use, with the trims at 0") {
+    Fixture f;
+    set_trims(f);
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    f.host.measurement = {.state = Measurement::Done, .offset_g = kMeasured};
+    CHECK(poll(f.link) == test::packet("calibrate reply measured"));
+    CHECK_FALSE(f.link.calibrating());
+    // The offsets are in use, and the trims they replace are 0, as Betaflight leaves its own.
+    CHECK(f.host.applied == 1);
+    CHECK(f.host.cfg.accel_offset_g.x == kMeasured.x);
+    CHECK(f.host.cfg.accel_offset_g.y == kMeasured.y);
+    CHECK(f.host.cfg.accel_offset_g.z == kMeasured.z);
+    CHECK(f.host.cfg.angle.trim_roll_deg == 0.0F);
+    CHECK(f.host.cfg.angle.trim_pitch_deg == 0.0F);
+    // In memory only: SAVE is what keeps them.
+    CHECK(f.link.unsaved());
+    CHECK(f.host.save_requests == 0);
+    // And it is said once.
+    CHECK(poll(f.link).empty());
+    CHECK(f.host.applied == 1);
+}
+
+TEST_CASE("CALIBRATE changes nothing but the offsets and the trims") {
+    Fixture f;
+    set_trims(f);
+    f.host.cfg.angle.kp = 5.0F;
+    f.host.cfg.rates.roll.kp = 0.002F;
+    fc::Config want = f.host.cfg;
+    want.accel_offset_g = kMeasured;
+    want.angle.trim_roll_deg = 0.0F;
+    want.angle.trim_pitch_deg = 0.0F;
+
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    f.host.measurement = {.state = Measurement::Done, .offset_g = kMeasured};
+    CHECK(poll(f.link) == test::packet("calibrate reply measured"));
+    CHECK(fw::same_settings(f.host.cfg, want));
+}
+
+TEST_CASE("A calibration the quad moved in, or wasn't level for, says so and changes nothing") {
+    Fixture f;
+    set_trims(f);
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    SECTION("moved") {
+        f.host.measurement.state = Measurement::Moved;
+        CHECK(poll(f.link) == test::packet("calibrate reply moved"));
+    }
+    SECTION("not level") {
+        f.host.measurement.state = Measurement::NotLevel;
+        CHECK(poll(f.link) == test::packet("calibrate reply not level"));
+    }
+    CHECK_FALSE(f.link.calibrating());
+    CHECK(f.host.applied == 0);
+    CHECK(f.host.cfg.angle.trim_roll_deg == 2.4F);
+    CHECK(f.host.cfg.accel_offset_g.x == 0.0F);
+    // Another can be started.
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    CHECK(f.host.calibration_requests == 2);
+}
+
+TEST_CASE("A calibration that was abandoned is refused, and changes nothing") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    f.host.measurement.state = Measurement::Idle;
+    CHECK(poll(f.link) == test::packet("calibrate refusal"));
+    CHECK_FALSE(f.link.calibrating());
+    CHECK(f.host.applied == 0);
+}
+
+TEST_CASE("A calibration that ends with the quad armed is refused, and changes nothing") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    f.host.disarmed = false;
+    f.host.measurement = {.state = Measurement::Done, .offset_g = kMeasured};
+    CHECK(poll(f.link) == test::packet("calibrate refusal"));
+    CHECK(f.host.applied == 0);
+    CHECK(f.host.cfg.accel_offset_g.x == 0.0F);
+}
+
+TEST_CASE("CALIBRATE is refused while armed, and asks for no measurement") {
+    Fixture f;
+    f.host.disarmed = false;
+    CHECK(send(f.link, test::packet("calibrate request")) == test::packet("calibrate refusal"));
+    CHECK(f.host.calibration_requests == 0);
+    CHECK_FALSE(f.link.calibrating());
+}
+
+TEST_CASE("CALIBRATE is refused if the measurement can't start") {
+    Fixture f;
+    f.host.calibration_starts = false;
+    CHECK(send(f.link, test::packet("calibrate request")) == test::packet("calibrate refusal"));
+    CHECK(f.host.calibration_requests == 1);
+    CHECK_FALSE(f.link.calibrating());
+    CHECK(poll(f.link).empty());
+}
+
+TEST_CASE("While a calibration is under way, what reads is answered and what changes is refused") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+
+    CHECK(send(f.link, test::packet("hello request")) == test::packet("hello reply"));
+    CHECK(send(f.link, test::packet("setting request")) == test::packet("setting reply"));
+    CHECK(send(f.link, test::packet("set request")) == test::packet("set refusal"));
+    CHECK(send(f.link, test::packet("motors request")) == test::packet("motors refusal"));
+    CHECK(send(f.link, test::packet("direction request")) == test::packet("direction refusal"));
+    CHECK(send(f.link, test::packet("loader request")) == test::packet("loader refusal"));
+    CHECK(send(f.link, test::packet("calibrate request")) == test::packet("calibrate refusal"));
+    const auto save = send(f.link, test::packet("save request"));
+    REQUIRE(save.size() == 9);
+    CHECK(save[2] == '!');
+    CHECK(f.host.save_requests == 0);
+    CHECK(f.host.calibration_requests == 1);
+    CHECK(f.host.motor_requests == 0);
+
+    // The first still ends, and is answered.
+    f.host.measurement = {.state = Measurement::Done, .offset_g = kMeasured};
+    CHECK(poll(f.link) == test::packet("calibrate reply measured"));
+}
+
+TEST_CASE("CALIBRATE is refused while a save is under way") {
+    Fixture f;
+    f.host.save_steps_left = 100;
+    CHECK(send(f.link, test::packet("save request")).empty());
+    CHECK(send(f.link, test::packet("calibrate request")) == test::packet("calibrate refusal"));
+    CHECK(f.host.calibration_requests == 0);
+}
+
+TEST_CASE("What CALIBRATE measured is kept by a SAVE after it") {
+    Fixture f;
+    CHECK(send(f.link, test::packet("calibrate request")).empty());
+    f.host.measurement = {.state = Measurement::Done, .offset_g = kMeasured};
+    CHECK(poll(f.link) == test::packet("calibrate reply measured"));
+    CHECK(send(f.link, test::packet("save request")) == test::packet("save reply"));
+    CHECK(f.host.stored.accel_offset_g.y == kMeasured.y);
+    CHECK_FALSE(f.link.unsaved());
 }
 
 TEST_CASE("LOADER asks for the restart once, and replies as the example") {

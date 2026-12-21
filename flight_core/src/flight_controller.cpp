@@ -2,6 +2,7 @@
 
 #include "fc/math.hpp"
 #include "fc/mixer.hpp"
+#include "fc/vec3.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,8 +11,14 @@ namespace fc {
 
 namespace {
 
-bool finite(Vec3 v) noexcept {
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+// The accelerometer's level offsets as they are used: each within kAccelOffsetMaxG, and one
+// that isn't a number taken as none, so that nothing a caller hands over can put a NaN into the
+// estimate.
+Vec3 kept_accel_offset(Vec3 offset_g) noexcept {
+    const auto kept = [](float g) noexcept {
+        return std::isfinite(g) ? std::clamp(g, -kAccelOffsetMaxG, kAccelOffsetMaxG) : 0.0F;
+    };
+    return {.x = kept(offset_g.x), .y = kept(offset_g.y), .z = kept(offset_g.z)};
 }
 
 // The least an armed motor is given whatever the idle: above 0, so DShot's lowest throttle, 48,
@@ -25,7 +32,9 @@ FlightController::FlightController() noexcept : FlightController(Config{}) {}
 FlightController::FlightController(const Config& cfg) noexcept
     : cfg_(cfg), calibrator_(cfg.calibration), estimator_(cfg.attitude),
       gyro_filter_(cfg.gyro_cutoff_hz, cfg.loop_dt), sticks_(cfg.sticks, cfg.loop_dt),
-      rates_(cfg.rates), arming_(cfg.arming), runaway_(cfg.runaway) {}
+      rates_(cfg.rates), arming_(cfg.arming), runaway_(cfg.runaway) {
+    cfg_.accel_offset_g = kept_accel_offset(cfg.accel_offset_g);
+}
 
 MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, float dt) noexcept {
     state_.imu_fault = !finite(imu.gyro_dps) || !finite(imu.accel_g);
@@ -41,8 +50,11 @@ MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, f
             return state_.motors;
         }
     }
-    // A bad sample, inside the hold: the last good one stands in for it.
-    const ImuSample& sample = state_.imu_fault ? last_good_ : imu;
+    // A bad sample, inside the hold: the last good one stands in for it. Either way, the
+    // accelerometer's level offsets come off first, before anything is worked out from it, as
+    // Betaflight's trims do.
+    ImuSample sample = state_.imu_fault ? last_good_ : imu;
+    sample.accel_g -= cfg_.accel_offset_g;
     const Vec3 gyro_dps = update_gyro(sample, !state_.imu_fault);
     update_arming(rc, dt);
     update_estimate(gyro_dps, sample.accel_g, dt);
@@ -223,6 +235,7 @@ void FlightController::set_config(const Config& cfg) noexcept {
     cfg_.sticks = cfg.sticks;
     cfg_.angle = cfg.angle;
     cfg_.motor_idle = cfg.motor_idle;
+    cfg_.accel_offset_g = kept_accel_offset(cfg.accel_offset_g);
     gyro_filter_.configure(cfg_.gyro_cutoff_hz, cfg_.loop_dt);
     sticks_.set_config(cfg_.sticks);
     rates_.set_config(cfg_.rates);

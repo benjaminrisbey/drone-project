@@ -9,6 +9,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  calibrateAccelerometer,
   readFault,
   readStartUp,
   readLive,
@@ -193,6 +194,21 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       },
     )
 
+    it.each([
+      ['calibrate reply measured', []],
+      ['calibrate reply moved', ['--calibration-moved']],
+      ['calibrate reply not level', ['--calibration-not-level']],
+      ['calibrate refusal', ['--armed']],
+    ])(
+      '%s: the firmware answers the example request with it',
+      async (name, how) => {
+        const answer = await board(...how).answerTo(
+          examplePacket('calibrate request'),
+        )
+        expect(answer).toEqual(examplePacket(name))
+      },
+    )
+
     it('direction while armed: the firmware answers with the example refusal', async () => {
       const answer = await board('--armed').answerTo(
         examplePacket('direction request'),
@@ -205,7 +221,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
     it('hello: the version of the list, the board and the firmware', async () => {
       const hello = await sayHello(new Link(board()))
       expect(hello).toMatchObject({
-        listVersion: 3,
+        listVersion: 4,
         firmwareVersion: '0.1.0',
         board: 'TBS-LUCID-H7',
       })
@@ -349,6 +365,37 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
         0.1, 14.9, 15, 0,
       ])
     })
+
+    it('calibrate: the offsets are in use afterwards and the trims are 0, unsaved', async () => {
+      const link = new Link(board('--trimmed'))
+      const { settingCount } = await sayHello(link)
+      const valueOf = async (name: string) =>
+        (await readSettings(link, settingCount)).find(
+          (setting) => setting.name === name,
+        )?.value
+      expect(await valueOf('angle.trim_roll_deg')).toBe(Math.fround(2.4))
+      expect(await valueOf('accel.offset_g.x')).toBe(0)
+
+      expect(await calibrateAccelerometer(link)).toBe('measured')
+      expect(await valueOf('accel.offset_g.x')).toBe(Math.fround(0.028))
+      expect(await valueOf('accel.offset_g.y')).toBe(Math.fround(-0.046))
+      expect(await valueOf('accel.offset_g.z')).toBe(Math.fround(-0.012))
+      expect(await valueOf('angle.trim_roll_deg')).toBe(0)
+      expect(await valueOf('angle.trim_pitch_deg')).toBe(0)
+      expect((await readLive(link)).unsaved).toBe(true)
+    })
+
+    it.each([
+      ['moved', '--calibration-moved'],
+      ['not level', '--calibration-not-level'],
+    ] as const)(
+      'calibrate: says when the quad %s, and nothing is changed',
+      async (ending, how) => {
+        const link = new Link(board(how))
+        expect(await calibrateAccelerometer(link)).toBe(ending)
+        expect((await readLive(link)).unsaved).toBe(false)
+      },
+    )
 
     // A board for each, as a board that is sending one direction refuses another.
     it('direction: the reply names the motor and the way it was asked for', async () => {

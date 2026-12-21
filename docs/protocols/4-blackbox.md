@@ -71,7 +71,7 @@ The fields Betaflight logs by default, in its names and units:
 | `setpoint` | The rates asked for, then the throttle, both after the sticks' smoothing (`rcCommand` is before it) | °/s; 0 to 1000 |
 | `vbatLatest` | The battery | 0.01 V |
 | `gyroADC`, `gyroUnfilt` | The gyro after its filter, and before | °/s |
-| `accSmooth` | The accelerometer | 2048 is 1 g |
+| `accSmooth` | The accelerometer, less its level offsets and before its filter | 2048 is 1 g |
 | `motor` | What each motor was sent | DShot's 48 to 2047, 0 stopped |
 
 They are on Betaflight's axes, so that a log of ours and one of Betaflight's read alike: its z
