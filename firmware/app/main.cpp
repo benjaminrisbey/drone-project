@@ -39,6 +39,7 @@
 #include <fc/version.hpp>
 #include <fw/battery.hpp>
 #include <fw/beacon.hpp>
+#include <fw/card_watch.hpp>
 #include <fw/fat32.hpp>
 #include <fw/fault_report.hpp>
 #include <fw/flight_log.hpp>
@@ -186,8 +187,32 @@ public:
     }
 };
 
+// The card started again, a step at a time: for the watch kept on it.
+class CardStarts final : public fw::WatchedCard {
+public:
+    bool answers() override {
+        return g_card.answers();
+    }
+    void begin_start() override {
+        g_card.begin(board::kSdCard);
+    }
+    Start step_start() override {
+        switch (g_card.step()) {
+        case hal::SdCard::Start::Working:
+            return Start::Working;
+        case hal::SdCard::Start::Ready:
+            return Start::Ready;
+        case hal::SdCard::Start::Failed:
+            break;
+        }
+        return Start::Failed;
+    }
+};
+
 CardSectors g_card_sectors;
 CardWrites g_card_writes;
+CardStarts g_card_starts;
+fw::CardWatch g_card_watch;
 std::optional<fw::Fat32> g_volume;
 fw::LogPlanner g_log_planner;
 fw::LogFileWriter g_log_writer{g_log_ring, g_log_meta};
@@ -283,8 +308,9 @@ bool readying_next_log() {
 // folder and the FAT), then the sectors it will change (the writer keeps them as they were).
 // Each read waits for the card, a millisecond or two, so only while disarmed: one that arms
 // before the log is ready flies without one, and this goes on from where it was afterwards.
-// If the card can't be read or has no room, there is no log until the next start-up. Which of
-// these it is, the settings page is told (LIVE's flight log: fw::live_log).
+// If the card can't be read or has no room, there is no log on it: until the next start-up, or
+// until the card stops answering and one is started again (watch_card). Which of these it is,
+// the settings page is told (LIVE's flight log: fw::live_log).
 void ready_next_log(bool disarmed) {
     if (!disarmed) {
         return;
@@ -295,6 +321,48 @@ void ready_next_log(bool disarmed) {
         }
     } else if (g_log_writer.state() == fw::LogFileWriter::State::Preparing) {
         g_log_writer.prepare_step(g_card_sectors);
+    }
+}
+
+// A card has just been started: its volume is found (three sectors read at most), and the
+// next log's place on it looked for from where the card says its first free cluster is.
+void mount_card() {
+    g_card_sectors.allow(kCardReadsMs);
+    g_volume = fw::fat32_mount(g_card_sectors, g_card_scratch);
+    if (g_volume) {
+        g_log_from_cluster = g_volume->next_free_hint;
+        plan_next_log();
+    }
+}
+
+// The card has stopped answering: nothing that was known of it holds. A log that was ready
+// isn't any more (none of it is on the card yet); one being written has failed by itself.
+void drop_card() {
+    g_volume.reset();
+    g_log_planner.stop();
+    g_log_writer.abandon();
+    g_log_reader_number.reset();
+}
+
+// Keeps watch on the card (fw/card_watch.hpp), while nothing else is using it: disarmed, with
+// no log being written and no write going. One that has stopped answering, or wasn't in at
+// start-up, is started again from here, a command each time round.
+void watch_card(std::uint32_t now_ms) {
+    const fw::LogFileWriter::State w = g_log_writer.state();
+    if (g_controller.state().arm_state != fc::ArmState::Disarmed ||
+        w == fw::LogFileWriter::State::Logging || w == fw::LogFileWriter::State::Ending ||
+        g_card.poll() == hal::SdCard::Write::Busy) {
+        return;
+    }
+    switch (g_card_watch.poll(g_card_starts, now_ms)) {
+    case fw::CardWatch::Event::Lost:
+        drop_card();
+        break;
+    case fw::CardWatch::Event::Found:
+        mount_card();
+        break;
+    case fw::CardWatch::Event::None:
+        break;
     }
 }
 
@@ -384,6 +452,7 @@ public:
                                 g_flight_log.full());
         live.log_frames_dropped = g_flight_log.dropped();
         live.log_write_retries = g_log_writer.retries();
+        live.card_starts = g_card_watch.starts();
         live.motor_frames_skipped = g_motors.skipped();
         live.motor_restarts = g_motors.restarts();
         live.link_up = g_link_ok;
@@ -646,19 +715,17 @@ int main() {
 
     // The microSD card, for the flight log: started, its volume found (three sectors read at
     // most), and the first log got ready, or as much of that as kStartUpCardMs allows.
-    if (g_card.init(board::kSdCard)) {
-        g_card_sectors.allow(kCardReadsMs);
-        g_volume = fw::fat32_mount(g_card_sectors, g_card_scratch);
-        if (g_volume) {
-            g_log_from_cluster = g_volume->next_free_hint;
-            plan_next_log();
-            const std::uint32_t start_ms = hal::millis();
-            while (readying_next_log() && hal::millis() - start_ms < kStartUpCardMs) {
-                g_card_sectors.allow(kCardReadsMs);
-                ready_next_log(/*disarmed=*/true);
-            }
+    // With no card, or one that didn't start, the loop goes on looking for one.
+    const bool card_started = g_card.init(board::kSdCard);
+    if (card_started) {
+        mount_card();
+        const std::uint32_t start_ms = hal::millis();
+        while (readying_next_log() && hal::millis() - start_ms < kStartUpCardMs) {
+            g_card_sectors.allow(kCardReadsMs);
+            ready_next_log(/*disarmed=*/true);
         }
     }
+    g_card_watch.reset(card_started, hal::millis());
 
     g_start_up.note(fw::StartUpPart::ImuBus, g_imu_bus.init(board::kImuSpi));
     g_imu_spi.init();
@@ -682,8 +749,8 @@ int main() {
         g_card_sectors.allow(kCardReadsMs); // this pass's share of waiting for the card
         // A log just finished, or failed: the next goes after it, and is got ready from here
         // on. After one that failed too: a card that failed a write four times in a row may
-        // take the next. If it is gone, the readying's reads fail, and there is no log until
-        // a restart.
+        // take the next. If it is gone, the readying's reads fail, and the watch on the card
+        // (watch_card) starts it again.
         const bool disarmed = g_controller.state().arm_state == fc::ArmState::Disarmed;
         const fw::LogFileWriter::State log_state = g_log_writer.state();
         if ((log_state == fw::LogFileWriter::State::Done ||
@@ -693,6 +760,7 @@ int main() {
             g_log_writer.close();
             plan_next_log();
         }
+        watch_card(now);
         ready_next_log(disarmed);
         g_battery.poll(now);
         g_battery_gauge.update(g_battery.millivolts(), now);

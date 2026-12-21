@@ -21,6 +21,7 @@ const LIVE: Live = {
   missedSteps: 0,
   logFramesDropped: 0,
   logWriteRetries: 0,
+  cardStarts: 0,
   motorFramesSkipped: 0,
   motorRestarts: 0,
   channelsUs: [1500, 1500, 1000, 1500],
@@ -42,6 +43,7 @@ describe('liveRows', () => {
       ['Battery', '16.80 V'],
       ['Slowest step', '180 us'],
       ['Missed steps', '0'],
+      ['Card restarts', '0'],
       ['Motor frames skipped', '0'],
       ['Motor output restarts', '0'],
       ['Radio channels', '1500, 1500, 1000, 1500 us'],
@@ -72,10 +74,7 @@ describe('liveRows', () => {
     ['ready', 'ready'],
     ['writing', 'writing'],
     ['finishing', 'finishing'],
-    [
-      'card unreadable or full',
-      'none until a restart: the card is unreadable or full',
-    ],
+    ['card unreadable or full', 'none: the card is unreadable or full'],
     ['card failed', 'stopped early: the card failed'],
   ] as const)('says where the flight log is: %s', (flightLog, text) => {
     const rows = new Map(liveRows({ ...LIVE, flightLog }))
@@ -118,6 +117,11 @@ describe('liveRows', () => {
     expect(full.get('Flight log')).toBe(
       'full: this log has used up its room on the card, 65535 frames left out',
     )
+  })
+
+  it('says how many times the card has been started again', () => {
+    const rows = new Map(liveRows({ ...LIVE, cardStarts: 2 }))
+    expect(rows.get('Card restarts')).toBe('2')
   })
 
   it('says how many writes the card had to be sent again, if any', () => {

@@ -604,6 +604,12 @@ void LogFileWriter::close() noexcept {
     }
 }
 
+void LogFileWriter::abandon() noexcept {
+    if (state_ == State::Preparing || state_ == State::Ready) {
+        state_ = State::Off;
+    }
+}
+
 void LogFileWriter::write_failed() noexcept {
     in_flight_ = false;
     if (failed_in_a_row_ >= kMostRetries) {

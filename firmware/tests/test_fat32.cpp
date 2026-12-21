@@ -748,6 +748,56 @@ TEST_CASE("FAT32: a log isn't got ready if the card stops answering, or its plan
     CHECK_FALSE(w.prepare(p.card, p.fs, none));
 }
 
+TEST_CASE("FAT32: a log that was ready is given up when its card goes, with nothing written") {
+    Planned p;
+    SlowCard slow{p.card, 1};
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    w.start_prepare(p.fs, p.plan);
+    w.abandon(); // while it was being got ready
+    CHECK(w.state() == fw::LogFileWriter::State::Off);
+    REQUIRE(w.prepare(p.card, p.fs, p.plan));
+    w.abandon(); // and once ready
+    CHECK(w.state() == fw::LogFileWriter::State::Off);
+    w.poll(slow, 0);
+    CHECK(slow.writes == 0);
+    std::array<fw::LogFile, 1> logs{};
+    CHECK(fw::fat32_logs(p.card, p.fs, logs, p.b.sector) == std::optional<std::size_t>{0});
+    // The same writer takes the next card's plan.
+    REQUIRE(w.prepare(p.card, p.fs, p.plan));
+    CHECK(w.state() == fw::LogFileWriter::State::Ready);
+}
+
+TEST_CASE("FAT32: a log being written isn't given up that way: it ends, or fails, by itself") {
+    Planned p;
+    fw::LogFileWriter w{p.b.ring, p.b.meta};
+    REQUIRE(w.prepare(p.card, p.fs, p.plan));
+    w.begin(0);
+    w.abandon();
+    CHECK(w.state() == fw::LogFileWriter::State::Logging);
+    w.end();
+    w.abandon();
+    CHECK(w.state() == fw::LogFileWriter::State::Ending);
+}
+
+TEST_CASE("FAT32: a planner that is stopped asks nothing more of the card") {
+    MemoryCard card;
+    (void)format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    fw::LogPlanner planner;
+    planner.start(*fs, 3);
+    REQUIRE(planner.step(card, b.sector) == fw::LogPlanner::State::Working);
+    planner.stop();
+    CHECK(planner.state() == fw::LogPlanner::State::Idle);
+    card.reads = 0;
+    CHECK(planner.step(card, b.sector) == fw::LogPlanner::State::Idle);
+    CHECK(card.reads == 0);
+    // And it plans again when asked.
+    planner.start(*fs, 3);
+    CHECK(planner.state() == fw::LogPlanner::State::Working);
+}
+
 TEST_CASE("FAT32: closing a finished log makes room for the next, and only a finished one") {
     Planned p;
     fw::LogFileWriter ready{p.b.ring, p.b.meta};

@@ -22,8 +22,12 @@
 // stops it, and then CMD13 asks the card its state, as after a good write, until it is back in
 // "transfer" and ready for data. A card still in "receive data" is sent CMD12 again. Only then
 // is the write reported as failed, so that the caller's next one finds a card that can take it.
-// A card that isn't back within kRecoverMs is gone. (Betaflight counts failures and starts the
-// card afresh after eight in a row: sdcard_sdio_baremetal.c.)
+// A card that isn't back within kRecoverMs is gone, and not ready until it is started again.
+//
+// Starting the card comes in steps, begin() and then step(), one command each: so that the
+// loop can start a card again, one that went, or one put in since, without stopping for the
+// second a card may take. (Betaflight starts the card again after each failed read or write,
+// and gives it up as not present after a number of them in a row: sdcard_sdio_baremetal.c.)
 //
 // Hardware flow control is on (CLKCR's HWFC_EN), as Betaflight has it (sdio_h7xx.c): the
 // controller stops the card's clock when its FIFO would run dry or over, in place of failing
@@ -47,8 +51,13 @@ constexpr std::uint32_t kTransferHz = 25'000'000;
 // 400 kHz is 160 us. Generous, for a card that is slow to wake.
 constexpr std::uint32_t kCommandTimeoutUs = 10'000;
 // How long a card may take to leave its start-up after the first ACMD41 (the specification
-// allows a second).
+// allows a second), and how often it is asked whether it has: each asking is two commands at
+// 400 kHz, half a millisecond that the loop waits when it is the one starting the card.
 constexpr std::uint32_t kStartUpMs = 1000;
+constexpr std::uint32_t kAskStartedEveryMs = 10;
+// After the card's power is on and before its first command: 74 clock periods at least, which
+// at 400 kHz is 185 us.
+constexpr std::uint32_t kPowerUpMs = 2;
 // How long a read may take, and a write in all: data, then the card storing it. SD allows 250 ms
 // for a block to be stored, 500 for a card over 32 GB.
 constexpr std::uint32_t kReadTimeoutMs = 100;
@@ -92,7 +101,30 @@ enum class Response : std::uint8_t {
 // starts. Gone: it went wrong and the card didn't come back.
 enum class Step : std::uint8_t { None, Data, Status, Stopping, Failed, Gone };
 
+// Where the card's start-up is: the command to send next (SdCard::step() sends one a call).
+enum class Phase : std::uint8_t {
+    Off,       // never begun
+    PowerUp,   // its power is on: waiting kPowerUpMs
+    Idle,      // CMD0
+    Supply,    // CMD8
+    IdleOld,   // CMD0 again, for a card from before version 2, which didn't answer CMD8
+    Starting,  // ACMD41, until the card says its start-up is over
+    Identity,  // CMD2
+    Address,   // CMD3
+    Size,      // CMD9
+    Select,    // CMD7
+    FourBits,  // ACMD6
+    BlockSize, // CMD16, for a standard-capacity card
+    Ready,
+    Failed,
+};
+
 struct Card {
+    Phase phase{Phase::Off};
+    std::uint32_t phase_ms{}; // when PowerUp began, or Starting
+    std::uint32_t asked_ms{}; // when ACMD41 was last sent
+    bool asked{};             // whether it has been, this start-up
+    bool version2{};          // the card answered CMD8
     bool ready{};
     bool high_capacity{}; // block addressed (SDHC, SDXC); else byte addressed (SDSC)
     std::uint32_t rca{};  // the address the card chose, in bits 31:16 as commands want it
@@ -230,14 +262,15 @@ void stop_failed_write() noexcept {
 
 } // namespace
 
-bool SdCard::init(const SdCardConfig& cfg) noexcept {
+void SdCard::begin(const SdCardConfig& cfg) noexcept {
     g_card = Card{};
     RCC->AHB3ENR |= RCC_AHB3ENR_SDMMC1EN;
     (void)RCC->AHB3ENR;
     RCC->AHB3RSTR |= RCC_AHB3RSTR_SDMMC1RST;
     RCC->AHB3RSTR &= ~RCC_AHB3RSTR_SDMMC1RST;
     if (chip::pll1_q_hz() == 0) {
-        return false;
+        g_card.phase = Phase::Failed;
+        return;
     }
 
     // The command and data lines are open drain on the card's side: pulled up, as the
@@ -250,79 +283,163 @@ bool SdCard::init(const SdCardConfig& cfg) noexcept {
 
     set_clock(kInitHz, false);
     SDMMC1->POWER = SDMMC_POWER_PWRCTRL; // 0b11: on
-    delay_ms(2); // at least 74 clock periods before the first command: 185 us at 400 kHz
+    g_card.phase = Phase::PowerUp;
+    g_card.phase_ms = millis();
+}
 
-    // CMD0: back to idle. CMD8: the supply's range, 2.7 to 3.6 V (0x1), and a pattern (0xAA) to
-    // echo. A card of version 2 or later answers; an older one doesn't, and is started anyway.
-    (void)command(0, 0, Response::None);
-    const bool version2 = command(8, 0x1AAU, Response::Short);
-    if (version2 && (SDMMC1->RESP1 & 0xFFFU) != 0x1AAU) {
-        return false;
-    }
-    if (!version2) {
-        (void)command(0, 0, Response::None);
-    }
+namespace {
 
-    // ACMD41 until the card says its start-up is over (bit 31), asking for the 3.2 to 3.4 V
-    // window and, from a version 2 card, high capacity (HCS, bit 30).
-    const std::uint32_t argument = 0x00300000U | (version2 ? 0x40000000U : 0U);
-    const std::uint32_t start = millis();
-    std::uint32_t ocr = 0;
-    for (;;) {
-        if (!app_command(41, argument, Response::ShortNoCrc)) {
-            return false;
-        }
-        ocr = SDMMC1->RESP1;
-        if ((ocr & 0x80000000U) != 0) {
-            break;
-        }
-        if (millis() - start > kStartUpMs) {
-            return false;
-        }
-        delay_ms(1);
-    }
-    g_card.high_capacity = (ocr & 0x40000000U) != 0;
-
-    // CMD2, its identity; CMD3, the address it chooses; CMD9, its CSD, for its size.
-    if (!command(2, 0, Response::Long)) {
-        return false;
-    }
-    g_card.cid = {SDMMC1->RESP1, SDMMC1->RESP2, SDMMC1->RESP3, SDMMC1->RESP4};
-    if (!command(3, 0, Response::Short)) {
-        return false;
-    }
-    g_card.rca = SDMMC1->RESP1 & 0xFFFF0000U;
-    if (!command(9, g_card.rca, Response::Long)) {
-        return false;
-    }
+// The card's size in blocks, from its CSD as CMD9 left it in the response registers.
+std::uint32_t blocks_from_csd() noexcept {
     const std::uint32_t csd0 = SDMMC1->RESP1; // bits 127:96
     const std::uint32_t csd1 = SDMMC1->RESP2; // 95:64
     const std::uint32_t csd2 = SDMMC1->RESP3; // 63:32
     if ((csd0 >> 30U) == 1U) {
         // CSD version 2 (SDHC, SDXC): C_SIZE, bits 69:48, in units of 512 KiB.
         const std::uint32_t c_size = ((csd1 & 0x3FU) << 16U) | (csd2 >> 16U);
-        g_card.blocks = (c_size + 1U) * 1024U;
-    } else {
-        // CSD version 1: (C_SIZE + 1) x 2^(C_SIZE_MULT + 2) blocks of 2^READ_BL_LEN bytes.
-        const std::uint32_t read_bl_len = (csd1 >> 16U) & 0xFU;
-        const std::uint32_t c_size = ((csd1 & 0x3FFU) << 2U) | (csd2 >> 30U);
-        const std::uint32_t mult = (csd2 >> 15U) & 0x7U;
-        g_card.blocks = ((c_size + 1U) << (mult + 2U + read_bl_len)) / kSdBlock;
+        return (c_size + 1U) * 1024U;
     }
+    // CSD version 1: (C_SIZE + 1) x 2^(C_SIZE_MULT + 2) blocks of 2^READ_BL_LEN bytes.
+    const std::uint32_t read_bl_len = (csd1 >> 16U) & 0xFU;
+    const std::uint32_t c_size = ((csd1 & 0x3FFU) << 2U) | (csd2 >> 30U);
+    const std::uint32_t mult = (csd2 >> 15U) & 0x7U;
+    return ((c_size + 1U) << (mult + 2U + read_bl_len)) / static_cast<std::uint32_t>(kSdBlock);
+}
 
-    // CMD7 selects it; ACMD6 with 2 widens its bus to 4 bits, and the controller's with it;
-    // CMD16 sets an SDSC card's block to 512 bytes (the others' always is). Then full speed.
-    if (!command_r1(7, g_card.rca) || !app_command(6, 2, Response::Short) ||
-        (!g_card.high_capacity && !command_r1(16, kSdBlock))) {
-        return false;
+// ACMD41, asked every kAskStartedEveryMs until the card says its start-up is over (bit 31):
+// for the 3.2 to 3.4 V window and, from a version 2 card, high capacity (HCS, bit 30). The
+// phase after it, the same one while the card is still starting, or Failed.
+Phase ask_whether_started() noexcept {
+    const std::uint32_t now = millis();
+    if (g_card.asked && now - g_card.asked_ms < kAskStartedEveryMs) {
+        return Phase::Starting;
     }
+    g_card.asked = true;
+    g_card.asked_ms = now;
+    const std::uint32_t argument = 0x00300000U | (g_card.version2 ? 0x40000000U : 0U);
+    if (!app_command(41, argument, Response::ShortNoCrc)) {
+        return Phase::Failed;
+    }
+    const std::uint32_t ocr = SDMMC1->RESP1;
+    if ((ocr & 0x80000000U) != 0) {
+        g_card.high_capacity = (ocr & 0x40000000U) != 0;
+        return Phase::Identity;
+    }
+    return now - g_card.phase_ms > kStartUpMs ? Phase::Failed : Phase::Starting;
+}
+
+// Full speed on four data lines: the last of the start-up.
+Phase started() noexcept {
     set_clock(kTransferHz, true);
     g_card.ready = true;
-    return true;
+    return Phase::Ready;
+}
+
+// One phase of the start-up: its command sent, and the phase that follows.
+Phase next_phase() noexcept {
+    switch (g_card.phase) {
+    case Phase::PowerUp:
+        return millis() - g_card.phase_ms < kPowerUpMs ? Phase::PowerUp : Phase::Idle;
+    case Phase::Idle:
+        // CMD0: back to idle.
+        (void)command(0, 0, Response::None);
+        return Phase::Supply;
+    case Phase::Supply:
+        // CMD8: the supply's range, 2.7 to 3.6 V (0x1), and a pattern (0xAA) to echo. A card
+        // of version 2 or later answers; an older one doesn't, and is started anyway.
+        g_card.version2 = command(8, 0x1AAU, Response::Short);
+        if (g_card.version2 && (SDMMC1->RESP1 & 0xFFFU) != 0x1AAU) {
+            return Phase::Failed;
+        }
+        g_card.phase_ms = millis(); // ACMD41's second counts from here
+        return g_card.version2 ? Phase::Starting : Phase::IdleOld;
+    case Phase::IdleOld:
+        (void)command(0, 0, Response::None);
+        return Phase::Starting;
+    case Phase::Starting:
+        return ask_whether_started();
+    case Phase::Identity:
+        // CMD2, its identity.
+        if (!command(2, 0, Response::Long)) {
+            return Phase::Failed;
+        }
+        g_card.cid = {SDMMC1->RESP1, SDMMC1->RESP2, SDMMC1->RESP3, SDMMC1->RESP4};
+        return Phase::Address;
+    case Phase::Address:
+        // CMD3, the address it chooses.
+        if (!command(3, 0, Response::Short)) {
+            return Phase::Failed;
+        }
+        g_card.rca = SDMMC1->RESP1 & 0xFFFF0000U;
+        return Phase::Size;
+    case Phase::Size:
+        // CMD9, its CSD, for its size.
+        if (!command(9, g_card.rca, Response::Long)) {
+            return Phase::Failed;
+        }
+        g_card.blocks = blocks_from_csd();
+        return Phase::Select;
+    case Phase::Select:
+        // CMD7 selects it.
+        return command_r1(7, g_card.rca) ? Phase::FourBits : Phase::Failed;
+    case Phase::FourBits:
+        // ACMD6 with 2 widens its bus to 4 bits, and the controller's follows in started().
+        if (!app_command(6, 2, Response::Short)) {
+            return Phase::Failed;
+        }
+        return g_card.high_capacity ? started() : Phase::BlockSize;
+    case Phase::BlockSize:
+        // CMD16 sets an SDSC card's block to 512 bytes (the others' always is).
+        return command_r1(16, kSdBlock) ? started() : Phase::Failed;
+    case Phase::Off:
+    case Phase::Ready:
+    case Phase::Failed:
+        break;
+    }
+    return g_card.phase;
+}
+
+} // namespace
+
+SdCard::Start SdCard::step() noexcept {
+    g_card.phase = next_phase();
+    switch (g_card.phase) {
+    case Phase::Ready:
+        return Start::Ready;
+    case Phase::Off:
+    case Phase::Failed:
+        return Start::Failed;
+    default:
+        return Start::Working;
+    }
+}
+
+bool SdCard::init(const SdCardConfig& cfg) noexcept {
+    begin(cfg);
+    for (;;) {
+        const Start start = step();
+        if (start != Start::Working) {
+            return start == Start::Ready;
+        }
+    }
 }
 
 bool SdCard::ready() const noexcept {
     return g_card.ready;
+}
+
+bool SdCard::answers() noexcept {
+    if (!g_card.ready) {
+        return false;
+    }
+    if (busy()) {
+        return true;
+    }
+    // CMD13, the card's status. Its error bits aren't this question: only whether it answered
+    // at its address, and is in "transfer", where a card that is started and idle is. One that
+    // lost its power and found it again is back in "idle", has no address, and says nothing.
+    return command(13, g_card.rca, Response::Short) &&
+           ((SDMMC1->RESP1 >> 9U) & 0xFU) == kStateTransfer;
 }
 
 std::uint32_t SdCard::blocks() const noexcept {
@@ -450,6 +567,7 @@ SdCard::Write SdCard::poll() noexcept {
         }
         if (millis() - g_card.started_ms > kRecoverMs) {
             g_card.step = Step::Gone;
+            g_card.ready = false;
             return Write::Gone;
         }
         return Write::Busy;

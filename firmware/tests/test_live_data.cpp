@@ -48,6 +48,7 @@ TEST_CASE("The armed example encodes as given") {
     s.log = fw::LiveLog::Logging; // which sets the "writing a flight log" flag too
     s.log_frames_dropped = 7;
     s.log_write_retries = 4;
+    s.card_starts = 3;
     s.motor_frames_skipped = 2;
     s.motor_restarts = 1;
     CHECK(encode(s) == data_of(test::packet("live reply armed")));
@@ -65,6 +66,7 @@ TEST_CASE("The failsafe example encodes as given, with counts stopped at 65535")
     s.log = fw::LiveLog::Failed;
     s.log_frames_dropped = 70'000;
     s.log_write_retries = 70'000;
+    s.card_starts = 70'000;
     s.motor_frames_skipped = 70'000;
     s.motor_restarts = 4'000'000'000U;
     s.channels_us[0] = 988;

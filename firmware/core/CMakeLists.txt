@@ -8,6 +8,7 @@ add_library(
   fw_core STATIC
   src/battery.cpp
   src/beacon.cpp
+  src/card_watch.cpp
   src/fat32.cpp
   src/fault_report.cpp
   src/flight_log.cpp

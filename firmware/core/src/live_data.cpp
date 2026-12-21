@@ -122,6 +122,7 @@ void encode_live(const LiveData& live, proto::ByteWriter& out) noexcept {
     out.u8(static_cast<std::uint8_t>(live.log));
     out.u16(saturate_u16(live.log_frames_dropped));
     out.u16(saturate_u16(live.log_write_retries));
+    out.u16(saturate_u16(live.card_starts));
     out.u16(saturate_u16(live.motor_frames_skipped));
     out.u16(saturate_u16(live.motor_restarts));
     const std::size_t count = std::min(live.channel_count, kLiveMaxChannels);
