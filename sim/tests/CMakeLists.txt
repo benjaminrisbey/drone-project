@@ -20,6 +20,7 @@ add_executable(
   test_radio.cpp
   test_random.cpp
   test_rate_counter.cpp
+  test_runaway_in_flight.cpp
   test_sim_runner.cpp
   test_step_clock.cpp
   test_surfaces.cpp

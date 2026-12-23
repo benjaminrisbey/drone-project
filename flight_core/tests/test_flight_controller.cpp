@@ -474,8 +474,9 @@ TEST_CASE("flight controller: a quad that races off as it takes off is disarmed,
           "switched off",
           "[flight_controller]") {
     // As with a motor turning the wrong way: the quad rolls at 500 deg/s however hard the rate
-    // loop pushes back. (At the default gains it takes that much to push past 0.6: at 200 the
-    // push is 0.4, P and all of I. Betaflight's tune pushes harder, and trips sooner.)
+    // loop pushes back. (At the default gains the P term alone is then past 0.6, at 0.72, so the
+    // 75 ms start as soon as the gyro filter has caught up that far, at 417 deg/s. The filtered
+    // rate is still climbing from there, against the push, which is what a runaway does.)
     fc::FlightController ctrl = armed();
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.3F;
