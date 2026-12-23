@@ -265,6 +265,34 @@ TEST_CASE("SAVE is refused if storing can't start, and the settings stay unsaved
     CHECK_FALSE(f.link.saving());
 }
 
+TEST_CASE("After a save that failed, settings that were saved before are unsaved too") {
+    // Nothing was changed, so the settings in use are the saved ones. Storing them again begins
+    // by erasing the flash, and fails: what was there is gone, and a power cut now loses it all.
+    Fixture f;
+    REQUIRE_FALSE(f.link.unsaved());
+    f.host.save_works = false;
+    const auto refused = send(f.link, test::packet("save request"));
+    REQUIRE(refused.size() == 9);
+    CHECK(refused[2] == '!');
+    CHECK(f.link.unsaved());
+    // It stays so, whatever is asked meanwhile, until a save works.
+    (void)send(f.link, test::packet("hello request"));
+    CHECK(f.link.unsaved());
+    f.host.save_works = true;
+    CHECK(send(f.link, test::packet("save request")) == test::packet("save reply"));
+    CHECK_FALSE(f.link.unsaved());
+}
+
+TEST_CASE("A save that couldn't start has erased nothing: what was saved still is") {
+    Fixture f;
+    REQUIRE_FALSE(f.link.unsaved());
+    f.host.save_starts = false;
+    const auto refused = send(f.link, test::packet("save request"));
+    REQUIRE(refused.size() == 9);
+    CHECK(refused[2] == '!');
+    CHECK_FALSE(f.link.unsaved());
+}
+
 TEST_CASE("SAVE's answer waits for the save to end, however many passes that takes") {
     Fixture f;
     (void)send(f.link, test::packet("set request"));

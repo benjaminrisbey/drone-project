@@ -86,8 +86,8 @@ constexpr std::uint32_t kLoaderReplyMs = 100;
 // chip up for.
 constexpr std::uint32_t kStepHz = board::ImuDriver::kSampleHz;
 constexpr float kStepDt = 1.0F / static_cast<float>(kStepHz);
-// What is done a thousand times a second whatever the rate (a frame of the flight log, a frame
-// of a motor's direction) is done every this many steps.
+// The flight log's frames, a thousand a second whatever the rate, are one every this many
+// steps.
 constexpr std::uint32_t kStepsAMs = kStepHz / 1000U;
 static_assert(kStepHz >= 1000U && kStepHz % 1000U == 0, "a whole number of steps a millisecond");
 // A step's dt is measured, but held inside this range: no shorter than half a step, and, in
@@ -102,9 +102,12 @@ constexpr float kMaxDt = 0.004F;
 // the radio, the watchdog and "motors stop" going.
 constexpr std::uint32_t kImuSilentTicks = 3;
 // The watchdog restarts the chip if no step has run for this long. A step comes every
-// 125 us. A save, a second or two, feeds it as it waits for the flash; the 100 ms before a
-// restart into the loader don't need to. Then a restart, and the motors' outputs stop.
+// 125 us. A save, a second or two, feeds it as it waits for the flash, and the wait before a
+// restart into the loader starts by feeding it (leave_for_the_loader). Then a restart, and the
+// motors' outputs stop.
 constexpr std::uint32_t kWatchdogMs = 250;
+static_assert(kLoaderReplyMs + 50U <= kWatchdogMs,
+              "the wait for LOADER's reply to go must fit inside one feeding of the watchdog");
 // The most time one pass of the loop spends reading the card, for the settings page's requests
 // and for getting the next log ready: a read asked for later in the pass is refused. Reading
 // waits for the card, and what is on the card decides how many reads a request takes, so this,
@@ -304,6 +307,16 @@ void on_tick() {
 
 bool tool_talking(std::uint32_t now_ms) {
     return g_tool_seen && (now_ms - g_last_tool_ms) < kToolHoldMs;
+}
+
+// Sends the settings link's answer, and starts the hold on arming from it: every answer goes
+// through here, the ones that come at once and the ones that come when a save or a calibration
+// has ended. `now_ms` is the loop's `now`, not a fresh hal::millis(): this pass's step compares
+// with the same `now`, so the hold starts at once, even if the count just ticked on.
+void answer_the_tool(std::span<const std::uint8_t> answer, std::uint32_t now_ms) {
+    (void)g_settings_port.write(answer);
+    g_last_tool_ms = now_ms;
+    g_tool_seen = true;
 }
 
 // Sends all four motors "stop", for certain, before the loop stops sending them anything. The
@@ -591,6 +604,11 @@ void leave_for_the_loader() {
     g_motor_test.stop();
     g_motor_direction.stop();
     send_stop();
+    // No step runs from here on, so nothing else feeds the watchdog. This pass of the loop may
+    // already have waited for the card (kCardReadsMs, and a last read at its slowest): without
+    // a feed here the wait below could run past kWatchdogMs, and the watchdog's restart goes
+    // back into this firmware, not the loader.
+    hal::watchdog_feed();
     hal::delay_ms(kLoaderReplyMs);
     leave_the_bus(g_settings_port);
     board::restart_into_loader();
@@ -658,17 +676,15 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
             g_accel_calibrator.abandon();
         }
     }
-    if (g_motor_direction.busy() && disarmed && g_steps % kStepsAMs != 0) {
+    if (const auto change = g_motor_direction.next(disarmed, sample_us)) {
         // A motor's ESC is being told which way to turn, a frame a millisecond: that is the
-        // pace the ESC took the change at on the bench, and this step is between two of its
-        // frames. Nothing is sent.
+        // pace the ESC took the change at on the bench. It runs only while disarmed, with every
+        // motor stopped. Going by the samples' times, that is every eighth step with the IMU
+        // running and every step of the tick's without it; on the steps between
+        // (change->send is false) nothing is sent.
         g_motor_commands = {};
-    } else if (const auto change = g_motor_direction.next(disarmed)) {
-        // This step's frame is the change's, with every motor stopped. It too runs only while
-        // disarmed.
-        g_motor_commands = {};
-        if (change->command == proto::kDshotStop ||
-            !g_motors.write_command(change->motor, change->command)) {
+        if (change->send && (change->command == proto::kDshotStop ||
+                             !g_motors.write_command(change->motor, change->command))) {
             g_motors.write(g_motor_commands);
         }
     } else if (g_beacon.due(now_ms, disarmed, g_link_ok, talking)) {
@@ -793,9 +809,14 @@ int main() {
     }
     g_card_watch.reset(card_started, hal::millis());
 
-    g_start_up.note(fw::StartUpPart::ImuBus, g_imu_bus.init(board::kImuSpi));
-    g_imu_spi.init();
-    g_imu_ok = g_start_up.note(fw::StartUpPart::Imu, g_imu.init());
+    // The IMU, only if its bus started: the driver's first write would go through a bus that
+    // isn't there. (The self-test holds back the same way.)
+    const bool imu_bus_ok =
+        g_start_up.note(fw::StartUpPart::ImuBus, g_imu_bus.init(board::kImuSpi));
+    if (imu_bus_ok) {
+        g_imu_spi.init();
+    }
+    g_imu_ok = g_start_up.note(fw::StartUpPart::Imu, imu_bus_ok && g_imu.init());
     g_imu_who_am_i = g_imu.who_am_i();
     if (g_imu_ok) {
         // If this fails no sample is ever announced: the tick's steps stand in, which read
@@ -836,20 +857,18 @@ int main() {
         for (int i = 0; i < kSettingsBytesPerPass && g_settings_port.read(byte); ++i) {
             const std::size_t size = link.on_byte(byte, reply);
             if (size > 0) {
-                (void)g_settings_port.write(std::span{reply}.first(size));
-                // The loop's `now`, not a fresh hal::millis(): this pass's step compares with
-                // the same `now`, so the hold starts at once, even if the count just ticked on.
-                g_last_tool_ms = now;
-                g_tool_seen = true;
+                answer_the_tool(std::span{reply}.first(size), now);
                 if (g_loader_asked) {
                     leave_for_the_loader();
                 }
             }
         }
 
-        // A save under way is moved on a step; when it has ended, this is SAVE's answer.
+        // A save or a calibration under way is moved on a step; when it has ended, this is
+        // SAVE's answer, or CALIBRATE's. It starts the hold on arming like any other answer:
+        // arming was held off while it ran (step), and is for kToolHoldMs after it.
         if (const std::size_t size = link.poll(reply); size > 0) {
-            (void)g_settings_port.write(std::span{reply}.first(size));
+            answer_the_tool(std::span{reply}.first(size), now);
         }
 
         // The next log's header, built here and not by the step that arms: it is a tenth of a

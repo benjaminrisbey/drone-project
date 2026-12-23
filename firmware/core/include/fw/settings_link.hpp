@@ -171,7 +171,8 @@ public:
         return saving_;
     }
 
-    // True if the settings in use differ from the saved ones.
+    // True if the settings in use differ from the saved ones, or if the last save began and
+    // failed: storing starts by erasing, so what was saved before it is gone.
     [[nodiscard]] bool unsaved() const noexcept;
 
     // True from a CALIBRATE that started until its answer has been given. Every change is
@@ -211,6 +212,7 @@ private:
     fc::Config saved_;
     bool saving_{false};
     fc::Config being_saved_{}; // what the save under way is storing
+    bool save_lost_{false};    // the last save began and failed: flash no longer holds saved_
     bool calibrating_{false};
     proto::MspParser parser_;
     std::uint32_t requests_{};

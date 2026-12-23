@@ -55,10 +55,13 @@ Every message is one packet of MSP version 2:
 - **Nothing changes during a save.** SAVE's reply comes when the settings are stored, a second
   or two later. Until then those seven are refused, and the firmware won't arm. Everything
   that only reads (HELLO, LIVE, SETTING and the rest) is answered as usual.
+- **A save that failed leaves nothing stored,** since storing starts by erasing. LIVE then says
+  the settings are unsaved until a save works, even if they are the ones saved before.
 - **Nor while the accelerometer is measured.** CALIBRATE's reply comes when the measurement
   has ended, a second later, and the same holds until then.
-- **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
-  whatever the page does, and after that only once the ARM switch has been off.
+- **No arming while a tool is talking.** The firmware won't arm for 2 s after it answers any
+  request, whatever the page does, and after that only once the ARM switch has been off. SAVE's
+  and CALIBRATE's answers come late, and the 2 s start from them.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
   it while a motor should turn, and a page that stops asking stops the motors.
 
@@ -316,7 +319,9 @@ the firmware tell one motor's ESC, with the DShot
 [commands](../protocols/2-dshot.md#commands) "turn the normal way" or "turn the reversed way",
 then "store your settings". The settings page's motor test sends it, with the propellers off.
 
-The reply comes at once, and the telling takes 2.1 s, a frame every control step:
+The reply comes at once, and the telling takes 2.1 s, a frame a millisecond. That goes by the
+clock, not by a count of control steps: every eighth of the IMU's 8000 steps a second sends a
+frame, and every one of the 1000 the firmware makes when it has no IMU:
 
 | For | Every motor is sent | But that motor |
 |---|---|---|
