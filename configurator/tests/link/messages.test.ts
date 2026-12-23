@@ -43,6 +43,7 @@ import {
   UNDEFINED_INSTRUCTION_FIELDS,
 } from '../helpers/faults.ts'
 import {
+  CLOCK_AND_DAMAGED_FIELDS,
   PARTLY_LOADED_FIELDS,
   START_UP_FAILURES_FIELDS,
   STARTED_WELL_FIELDS,
@@ -51,7 +52,7 @@ import { exampleData, examplePacket } from '../helpers/packets.ts'
 
 // What the example packets in firmware/tests/settings_link/packets.txt carry.
 const HELLO_FIELDS: Hello = {
-  listVersion: 4,
+  listVersion: 5,
   settingCount: 45,
   firmwareVersion: '0.1.0',
   board: 'TBS-LUCID-H7',
@@ -223,13 +224,14 @@ describe('the example packets', () => {
     ['startup reply', STARTED_WELL_FIELDS],
     ['startup reply failures', START_UP_FAILURES_FIELDS],
     ['startup reply partly', PARTLY_LOADED_FIELDS],
+    ['startup reply clock', CLOCK_AND_DAMAGED_FIELDS],
   ])('%s: both ways', (name, fields) => {
     expect(parseStartUp(exampleData(name))).toEqual(fields)
     expect(encodeStartUp(fields)).toEqual(exampleData(name))
   })
 
   it('startup: every part has a bit, in the firmware’s order', () => {
-    const all = parseStartUp(new Uint8Array([0x7f, 0x00, 0x03, 0x05]))
+    const all = parseStartUp(new Uint8Array([0xff, 0x00, 0x03, 0x05]))
     expect(all.failed).toEqual([...START_UP_PARTS])
     expect(all.savedSettings).toBe('damaged')
     expect(all.restartedBy).toBe('brown-out')
@@ -238,11 +240,14 @@ describe('the example packets', () => {
       savedSettings: 'nothing saved',
       restartedBy: 'reset pin',
     })
+    expect(
+      parseStartUp(new Uint8Array([0x80, 0x00, 0x00, 0x01])).failed,
+    ).toEqual(['clock'])
   })
 
   it('startup: a part, a fate or a cause this page does not know is an error', () => {
     for (const data of [
-      [0x80, 0x00, 0x00, 0x01],
+      [0x00, 0x01, 0x00, 0x01],
       [0x00, 0x00, 0x05, 0x01],
       [0x00, 0x00, 0x00, 0x06],
     ]) {
@@ -250,10 +255,10 @@ describe('the example packets', () => {
     }
   })
 
-  it('live: the reason not to arm can be a part that did not start', () => {
+  it('live: the reason not to arm can be a start-up fault', () => {
     const data = exampleData('live reply').slice()
     data[5] = 10
-    expect(parseLive(data).armBlock).toBe("a part didn't start")
+    expect(parseLive(data).armBlock).toBe('a start-up fault')
   })
 
   it.each([

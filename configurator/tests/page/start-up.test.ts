@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeStartUp } from '../../src/page/start-up.ts'
 import {
+  CLOCK_AND_DAMAGED_FIELDS,
   PARTLY_LOADED_FIELDS,
   START_UP_FAILURES_FIELDS,
   STARTED_WELL_FIELDS,
@@ -27,10 +28,19 @@ describe('a start-up report, in words', () => {
     )
   })
 
-  it('says it will not arm, only when the motor outputs are among them', () => {
+  it('says it will not arm, only when the motor outputs or the clock are among them', () => {
     expect(describeStartUp(START_UP_FAILURES_FIELDS)).toContain(
       "It won't arm without its motor outputs.",
     )
+    expect(
+      describeStartUp({ ...STARTED_WELL_FIELDS, failed: ['clock'] }),
+    ).toContain("didn't start: the clock. It won't arm without its clock.")
+    expect(
+      describeStartUp({
+        ...STARTED_WELL_FIELDS,
+        failed: ['motor outputs', 'clock'],
+      }),
+    ).toContain("It won't arm without its motor outputs and its clock.")
     const battery = describeStartUp({
       ...STARTED_WELL_FIELDS,
       failed: ['battery measurement'],
@@ -57,6 +67,24 @@ describe('a start-up report, in words', () => {
     })
     expect(text).toContain("The saved settings couldn't be read")
     expect(text).toContain('started on the defaults')
+    expect(text).toContain("It won't arm until settings have been saved again")
+  })
+
+  it('only says saving lets it arm for settings that were damaged', () => {
+    for (const savedSettings of [
+      'for another settings list',
+      'partly loaded',
+    ] as const) {
+      expect(
+        describeStartUp({ ...STARTED_WELL_FIELDS, savedSettings }),
+      ).not.toContain("won't arm")
+    }
+  })
+
+  it('says both, for a clock that is not the board’s and damaged settings', () => {
+    const text = describeStartUp(CLOCK_AND_DAMAGED_FIELDS)
+    expect(text).toContain("It won't arm without its clock.")
+    expect(text).toContain("It won't arm until settings have been saved again")
   })
 
   it('says some saved settings were kept and the rest are at their defaults', () => {

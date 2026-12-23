@@ -6,8 +6,8 @@
 
 hello request: 24 58 3C 00 00 50 00 00 7D
 
-# List version 4, 45 settings, firmware "0.1.0", board "TBS-LUCID-H7".
-hello reply: 24 58 3E 00 00 50 16 00 04 2D 00 05 30 2E 31 2E 30 0C 54 42 53 2D 4C 55 43 49 44 2D 48 37 FF
+# List version 5, 45 settings, firmware "0.1.0", board "TBS-LUCID-H7".
+hello reply: 24 58 3E 00 00 50 16 00 05 2D 00 05 30 2E 31 2E 30 0C 54 42 53 2D 4C 55 43 49 44 2D 48 37 C4
 
 # Setting 3.
 setting request: 24 58 3C 00 10 50 02 00 03 00 2E
@@ -83,6 +83,10 @@ startup reply failures: 24 58 3E 00 03 50 04 00 09 00 02 04 13
 # Every part started, some of the saved settings were loaded and the rest are at their defaults
 # (4), and the firmware asked for the restart (3).
 startup reply partly: 24 58 3E 00 03 50 04 00 00 00 04 03 6F
+
+# The clock (bit 7) isn't the board's, the saved settings were damaged (3), and the chip started
+# because power came on (1).
+startup reply clock: 24 58 3E 00 03 50 04 00 80 00 03 01 7A
 
 # Motors 1 to 4 at 5.0, 0, 0 and 20.0 percent. The reply holds 20.0 at the most a test may use,
 # 15.0 percent.

@@ -32,6 +32,51 @@ TEST_CASE("Every setting has a unique name and sensible limits around its defaul
     CHECK_FALSE(fw::setting_info(fw::setting_count()));
 }
 
+namespace {
+
+// True for the settings that are a rate-loop gain: rates.<axis>.kp, .ki, .kd or .kf.
+bool is_rate_gain(std::string_view name) {
+    if (!name.starts_with("rates.")) {
+        return false;
+    }
+    return name.ends_with(".kp") || name.ends_with(".ki") || name.ends_with(".kd") ||
+           name.ends_with(".kf");
+}
+
+// The default of the setting with this name, or 0 if there is none.
+float default_named(std::string_view name) {
+    for (std::size_t i = 0; i < fw::setting_count(); ++i) {
+        if (fw::setting_info(i)->name == name) {
+            return fw::setting_default(i);
+        }
+    }
+    return 0.0F;
+}
+
+} // namespace
+
+TEST_CASE("No rate-loop gain can be set to ten times its default: a slipped decimal point") {
+    // 0.0144 typed for 0.00144 would fly, on ten times the P. Yaw's D is 0 by default, so its
+    // limit is held to roll's default.
+    int gains = 0;
+    for (std::size_t i = 0; i < fw::setting_count(); ++i) {
+        const fw::SettingInfo info = fw::setting_info(i).value();
+        if (!is_rate_gain(info.name)) {
+            continue;
+        }
+        INFO(info.name);
+        ++gains;
+        const float own = fw::setting_default(i);
+        const std::string rolls =
+            "rates.roll" + std::string{info.name.substr(info.name.size() - 3)};
+        const float base = own > 0.0F ? own : default_named(rolls);
+        REQUIRE(base > 0.0F);
+        CHECK(info.highest < 10.0F * base);
+        CHECK(info.highest >= 2.0F * base); // and still room to tune in
+    }
+    CHECK(gains == 12); // kp, ki, kd and kf of roll, pitch and yaw
+}
+
 TEST_CASE("Setting a value changes the Config member it names") {
     fc::Config cfg;
     REQUIRE(fw::set_setting(cfg, 7, 0.01F)); // rates.roll.ki
@@ -236,6 +281,11 @@ TEST_CASE("A saved value outside the limits a setting now has is moved inside th
     CHECK(fw::load_settings(flash_with({{.name = "angle.max_tilt_deg", .value = 500.0F}}), cfg) ==
           fw::SettingsLoad::Partly);
     CHECK(cfg.angle.max_tilt_deg == fw::setting_info(3)->highest);
+    // A gain saved when the limit was 0.05, and past the limit there is now.
+    fc::Config tuned;
+    CHECK(fw::load_settings(flash_with({{.name = "rates.roll.kp", .value = 0.03F}}), tuned) ==
+          fw::SettingsLoad::Partly);
+    CHECK(tuned.rates.roll.kp == 0.008F);
 }
 
 TEST_CASE("Loading says what became of the record: for another settings list") {
@@ -260,12 +310,12 @@ TEST_CASE("Loading says what became of the record: for another settings list") {
 }
 
 TEST_CASE("The old record, which went by place, still loads if it is for this very list") {
-    // 0.03 for every setting: inside the limits of some, such as a gain, and below those of
+    // 0.03 for every setting: inside the limits of some, such as an I gain, and below those of
     // others, such as the first, a rate of at least 100.
     const auto flash = flash_with_an_old_record(fw::kSettingCount, 0, 0.03F);
     fc::Config cfg;
     CHECK(fw::load_settings(flash, cfg) == fw::SettingsLoad::Loaded);
-    CHECK(cfg.rates.roll.kp == 0.03F);
+    CHECK(cfg.rates.roll.ki == 0.03F);
     CHECK(cfg.rates.max_rate_dps.x == fw::setting_info(0)->lowest); // moved inside its limits
 }
 
@@ -276,7 +326,7 @@ TEST_CASE("The old record still loads into a list that has since had settings ad
     const auto flash = flash_with_an_old_record(saved_from, 0, 0.03F);
     fc::Config cfg;
     CHECK(fw::load_settings(flash, cfg) == fw::SettingsLoad::Partly);
-    CHECK(cfg.rates.roll.kp == 0.03F);
+    CHECK(cfg.rates.roll.ki == 0.03F);
     CHECK(fw::setting_value(cfg, saved_from - 1U) == 0.03F); // the last one it has a value for
     for (std::size_t i = saved_from; i < fw::kSettingCount; ++i) {
         CHECK(fw::setting_value(cfg, i) == fw::setting_default(i));

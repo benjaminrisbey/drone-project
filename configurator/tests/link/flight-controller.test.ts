@@ -190,7 +190,7 @@ describe('sayHello', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 5,
+        listVersion: 6,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -198,7 +198,7 @@ describe('sayHello', () => {
     )
 
     await failed
-    await expect(greeting).rejects.toMatchObject({ listVersion: 5 })
+    await expect(greeting).rejects.toMatchObject({ listVersion: 6 })
   })
 })
 
