@@ -15,7 +15,7 @@ the same pull request.
 | `angle.kp` | 6 | °/s of rotation asked for per degree of tilt error: levels the quad well inside a second |
 | `angle.max_rate_dps` | 300 °/s | The fastest angle mode will rotate to reach its tilt |
 | `angle.trim_roll_deg`, `angle.trim_pitch_deg` | 0° | The roll and pitch the estimate reads with the quad standing level, which angle mode then holds as level. Stand the quad on a level surface, read its attitude on the settings page's live view, and set these to it. Measuring the accelerometer's level (`accel_offset_g`, [below](#sensing)) does the same job better and puts these back to 0 |
-| `angle.takeoff_throttle` | 0.25 | After arming, angle mode levels with a share of its force in proportion to the throttle, until the throttle first reaches this; then in full until it disarms. [Why](4-arming-and-failsafe.md#arming) |
+| `angle.takeoff_throttle` | 0.25 | After arming, angle mode levels with a share of its force in proportion to the throttle, until the throttle first reaches this; then in full until it disarms. [Why](4-arming-and-failsafe.md#arming). Keep it below the throttle the quad hovers at: [failsafe](4-arming-and-failsafe.md#failsafe) levels by the highest throttle the flight has had |
 
 ## The rate loop
 
