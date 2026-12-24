@@ -189,10 +189,11 @@ def live(fd, quiet=False):
         print(f"  flight log: {LOG_STATES[log]}, {dropped} frames left out, {retries} writes sent "
               f"again, card restarts {card_starts}; motor frames skipped {skipped}, motor output "
               f"restarts {restarts}")
-    return dict(t=t, state=state, block=block, flags=flags, slowest=slowest, missed=missed, ms=ms,
-                battery=battery, log=LOG_STATES[log], dropped=dropped, retries=retries, card_starts=card_starts,
-                skipped=skipped, link=bool(flags & 1), channels=list(channels),
-                restarts=restarts)
+    return {"t": t, "state": state, "block": block, "flags": flags, "slowest": slowest,
+            "missed": missed, "ms": ms, "battery": battery, "log": LOG_STATES[log],
+            "dropped": dropped, "retries": retries, "card_starts": card_starts,
+            "skipped": skipped, "link": bool(flags & 1), "channels": list(channels),
+            "restarts": restarts}
 
 
 def setting(fd, index):
@@ -203,8 +204,8 @@ def setting(fd, index):
     idx, value, lowest, highest, default = struct.unpack_from("<H4f", d, 0)
     name, pos = text(d, 18)
     unit, pos = text(d, pos)
-    return dict(index=idx, value=value, lowest=lowest, highest=highest, default=default,
-                name=name, unit=unit, ms=ms)
+    return {"index": idx, "value": value, "lowest": lowest, "highest": highest,
+            "default": default, "name": name, "unit": unit, "ms": ms}
 
 
 def watch(fd, seconds):

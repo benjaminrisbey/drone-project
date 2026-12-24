@@ -1,0 +1,6 @@
+# Settings for shellcheck, which lints the shell scripts (.pre-commit-config.yaml).
+
+# Read the files a script sources too (scripts/lib/dfu.sh), whether or not they were also named
+# on the command line. Each `source` has a "# shellcheck source=" line above it that says which
+# file, from the top of the repository: run shellcheck from there.
+external-sources=true

@@ -1,0 +1,8 @@
+# Settings for ruff, which lints the Python scripts (.pre-commit-config.yaml). The rules are
+# ruff's own defaults.
+
+# The oldest Python the scripts run on: Ubuntu 24.04's.
+target-version = "py312"
+# The scripts' width, the same as the C++'s. Only `ruff format` goes by it, which nothing here
+# runs: the scripts are laid out by hand.
+line-length = 100

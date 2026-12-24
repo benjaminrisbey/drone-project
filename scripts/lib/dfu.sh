@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # What the scripts that reach the Lucid H7 through its USB socket share (flash-dfu.sh and
 # run-selftest-dfu.sh): how to find the board, how to get it into its loader, and how to send it a
 # program. Sourced by them, not run.
@@ -13,6 +14,7 @@
 readonly loader="0483:df11"      # the STM32's built-in loader, as USB sees it
 readonly serial_port="1209:0001" # the firmware's serial port: kSettingsPort in bsp/lucid_h7/board.hpp
 readonly flash=0x08000000        # where a program starts
+# shellcheck disable=SC2034 # used by the two scripts that source this file
 readonly settings=0x081E0000     # the settings' sector: SETTINGS in bsp/lucid_h7/stm32h743.ld
 
 scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" # scripts/
