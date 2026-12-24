@@ -50,19 +50,37 @@ struct Card {
         REQUIRE(writer.prepare(card, fs, *plan));
     }
 
-    // Polls the writer until the log is on the card, and reads it back.
+    // Gets the next log ready, once the last is on the card.
+    void next_log() {
+        writer.close();
+        const auto plan = fw::fat32_plan_log(card, fs, fs.next_free_hint, sector);
+        REQUIRE(plan);
+        REQUIRE(writer.prepare(card, fs, *plan));
+    }
+
+    // Polls the writer until the log is on the card, and reads it back. `slow` is the card the
+    // log was being written through, if a write may still be going on it: another one wouldn't
+    // know of that write, and its sectors would never reach the card.
     std::string finish() {
         test::SlowCard slow{card, 1};
+        return finish(slow);
+    }
+    std::string finish(test::SlowCard& slow) {
         for (std::uint32_t now = 0;
              now < 100'000 && writer.state() == fw::LogFileWriter::State::Ending; ++now) {
             writer.poll(slow, now);
         }
         REQUIRE(writer.state() == fw::LogFileWriter::State::Done);
-        std::array<fw::LogFile, 1> logs{};
-        REQUIRE(fw::fat32_logs(card, fs, logs, sector) == std::optional<std::size_t>{1});
+        // The newest log: the last in the folder.
+        std::array<fw::LogFile, 4> logs{};
+        const auto count = fw::fat32_logs(card, fs, logs, sector);
+        REQUIRE(count);
+        REQUIRE(*count >= 1);
+        REQUIRE(*count <= logs.size());
+        const fw::LogFile& newest = logs.at(*count - 1);
         fw::FileReader r;
-        r.open(fs, logs[0]);
-        std::vector<std::uint8_t> bytes(logs[0].size);
+        r.open(fs, newest);
+        std::vector<std::uint8_t> bytes(newest.size);
         REQUIRE(r.read(card, 0, bytes, sector, fat) == std::optional<std::size_t>{bytes.size()});
         return {bytes.begin(), bytes.end()};
     }
@@ -132,22 +150,30 @@ TEST_CASE("Flight log: a frame in Betaflight's units, on its axes") {
     CHECK(m.motor == Four{0, 158, 2047, proto::dshot_throttle(0.5F)});
 }
 
-TEST_CASE("Flight log: the slow fields say angle mode, failsafe and the link") {
+TEST_CASE("Flight log: the slow fields say armed, angle mode, failsafe and the link") {
     fc::State s;
     const fc::RcInput rc;
     s.mode = fc::Mode::Angle;
     s.arm_state = fc::ArmState::Armed;
     auto step = step_of(s, rc);
     auto slow = fw::flight_log_slow(step);
-    CHECK(slow.flight_mode_flags == proto::kBlackboxAngleMode);
+    CHECK(slow.flight_mode_flags == (proto::kBlackboxArmMode | proto::kBlackboxAngleMode));
     CHECK(slow.failsafe_phase == proto::kBlackboxFailsafeIdle);
     CHECK(slow.rx_signal_received);
+    // In failsafe it is armed still, and the motors may be turning.
     s.arm_state = fc::ArmState::Failsafe;
     step.link_ok = false;
     slow = fw::flight_log_slow(step);
-    CHECK(slow.flight_mode_flags == (proto::kBlackboxAngleMode | proto::kBlackboxFailsafeMode));
+    CHECK(slow.flight_mode_flags ==
+          (proto::kBlackboxArmMode | proto::kBlackboxAngleMode | proto::kBlackboxFailsafeMode));
     CHECK(slow.failsafe_phase == proto::kBlackboxFailsafeRxLossDetected);
     CHECK_FALSE(slow.rx_signal_received);
+    // Acro, as most flights are: armed and nothing else, where it used to read as no mode at all.
+    s.mode = fc::Mode::Acro;
+    s.arm_state = fc::ArmState::Armed;
+    CHECK(fw::flight_log_slow(step).flight_mode_flags == proto::kBlackboxArmMode);
+    s.arm_state = fc::ArmState::Disarmed;
+    CHECK(fw::flight_log_slow(step).flight_mode_flags == 0);
 }
 
 TEST_CASE("Flight log: the header names Betaflight 4.5's format, and the settings in its numbers") {
@@ -396,6 +422,235 @@ struct Flight {
 
 } // namespace
 
+namespace {
+
+// A log's frames, after its header: each one's letter, and an event's number. A main frame and
+// a "logging resumed" event give the loop count, and the two that are written whole (an I
+// frame, and the event) the time too.
+struct LogFrame {
+    char kind{};
+    int event{-1};
+    std::uint32_t iteration{};
+    std::uint32_t time_us{};
+};
+
+class LogWalk {
+public:
+    LogWalk(const std::string& log, std::uint32_t steps_a_frame)
+        : log_{log}, steps_a_frame_{steps_a_frame} {
+        while (pos_ + 1 < log_.size() && log_[pos_] == 'H' && log_[pos_ + 1] == ' ') {
+            pos_ = log_.find('\n', pos_) + 1;
+        }
+    }
+
+    [[nodiscard]] bool done() const {
+        return pos_ >= log_.size();
+    }
+
+    LogFrame next() {
+        LogFrame f{.kind = log_[pos_++]};
+        if (f.kind == 'I') {
+            iteration_ = number();
+            f.time_us = number();
+            skip(34);
+            f.iteration = iteration_;
+        } else if (f.kind == 'P') {
+            iteration_ += steps_a_frame_; // not written: the reader adds the steps between
+            skip(35);
+            f.iteration = iteration_;
+        } else if (f.kind == 'S') {
+            skip(5);
+        } else {
+            REQUIRE(f.kind == 'E');
+            event(f);
+        }
+        return f;
+    }
+
+private:
+    void event(LogFrame& f) {
+        f.event = static_cast<std::uint8_t>(log_[pos_++]);
+        if (f.event == 14) { // logging resumed
+            f.iteration = number();
+            f.time_us = number();
+        } else if (f.event == 15) { // disarmed
+            skip(1);
+        } else {
+            REQUIRE(f.event == 255); // the end: "End of log" and a 0
+            pos_ += 11;
+        }
+    }
+    std::uint32_t number() {
+        std::uint32_t value = 0;
+        for (unsigned shift = 0;; shift += 7) {
+            REQUIRE(pos_ < log_.size());
+            const auto b = static_cast<std::uint8_t>(log_[pos_++]);
+            value |= static_cast<std::uint32_t>(b & 0x7FU) << shift;
+            if ((b & 0x80U) == 0) {
+                return value;
+            }
+        }
+    }
+    void skip(int numbers) {
+        for (int i = 0; i < numbers; ++i) {
+            (void)number();
+        }
+    }
+
+    const std::string& log_;
+    std::uint32_t steps_a_frame_;
+    std::size_t pos_{};
+    std::uint32_t iteration_{};
+};
+
+std::vector<LogFrame> frames_of(const std::string& log, std::uint32_t steps_a_frame = 1) {
+    std::vector<LogFrame> frames;
+    for (LogWalk walk{log, steps_a_frame}; !walk.done();) {
+        frames.push_back(walk.next());
+    }
+    return frames;
+}
+
+// Where in `frames` the "logging resumed" events are.
+std::vector<std::size_t> resumed_at(const std::vector<LogFrame>& frames) {
+    std::vector<std::size_t> at;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (frames[i].event == 14) {
+            at.push_back(i);
+        }
+    }
+    return at;
+}
+
+// Ends the flight, and returns the log's frames.
+std::vector<LogFrame> land(Flight& f, std::uint32_t steps_a_frame = 1) {
+    f.state.arm_state = fc::ArmState::Disarmed;
+    f.state.arm_block = fc::ArmBlock::SwitchOff;
+    f.step();
+    return frames_of(f.card.finish(f.slow), steps_a_frame);
+}
+
+} // namespace
+
+TEST_CASE("Flight log: the first frame after some were left out is announced as logging resumed") {
+    // Betaflight's decoder reads no frame after a jump of 5000 steps in the loop count that
+    // wasn't announced: the rest of the flight would be on the card, and unreadable.
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    Flight f{.log = log, .card = c};
+    f.state.arm_state = fc::ArmState::Armed;
+    f.steps(300);
+    f.slow.stalled = true; // the card stops taking what it was given: the ring fills
+    f.steps(3000);
+    REQUIRE(log.dropped() > 0);
+    f.slow.stalled = false;
+    f.steps(300);
+    const std::uint32_t dropped = log.dropped();
+    f.steps(300);
+    REQUIRE(log.dropped() == dropped); // the card is keeping up again
+
+    const auto frames = land(f);
+    const auto at = resumed_at(frames);
+    REQUIRE(at.size() == 1);
+    const LogFrame& event = frames.at(at[0]);
+    const LogFrame& before = frames.at(at[0] - 1);
+    const LogFrame& after = frames.at(at[0] + 1);
+    // It carries the loop count and the time of the frame that follows, which is written whole.
+    CHECK(after.kind == 'I');
+    CHECK(after.iteration == event.iteration);
+    CHECK(after.time_us == event.time_us);
+    CHECK(event.time_us == event.iteration * 1000U); // this flight: a step a millisecond
+    // And the jump from the frame before it is the frames left out.
+    CHECK(before.kind == 'P');
+    CHECK(event.iteration - before.iteration == dropped + 1U);
+    // The log goes on from there, and ends as any other.
+    CHECK(frames.at(at[0] + 2).kind == 'P');
+    CHECK(frames.back().event == 255);
+}
+
+TEST_CASE("Flight log: each run of frames left out is announced once, and a log with none has no "
+          "such event") {
+    {
+        Card c;
+        fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+        Flight f{.log = log, .card = c};
+        f.state.arm_state = fc::ArmState::Armed;
+        f.steps(600);
+        REQUIRE(log.dropped() == 0);
+        CHECK(resumed_at(land(f)).empty());
+    }
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    Flight f{.log = log, .card = c};
+    f.state.arm_state = fc::ArmState::Armed;
+    for (int stall = 0; stall < 2; ++stall) {
+        f.steps(300);
+        f.slow.stalled = true;
+        f.steps(3000);
+        f.slow.stalled = false;
+    }
+    f.steps(300);
+    const auto frames = land(f);
+    const auto at = resumed_at(frames);
+    REQUIRE(at.size() == 2);
+    for (const std::size_t i : at) {
+        CHECK(frames.at(i + 1).kind == 'I');
+        CHECK(frames.at(i + 1).iteration == frames.at(i).iteration);
+    }
+    CHECK(frames.at(at[1]).iteration > frames.at(at[0]).iteration + 3000U);
+}
+
+TEST_CASE("Flight log: a log that ended with frames being left out leaves the next log clean") {
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7"};
+    Flight f{.log = log, .card = c};
+    f.state.arm_state = fc::ArmState::Armed;
+    f.steps(300);
+    f.slow.stalled = true;
+    f.steps(3000);
+    REQUIRE(log.dropped() > 0);
+    // Disarmed with the card still stalled: no frame came after the gap, so nothing resumed.
+    f.state.arm_state = fc::ArmState::Disarmed;
+    f.state.arm_block = fc::ArmBlock::SwitchOff;
+    f.step();
+    f.slow.stalled = false;
+    (void)c.finish(f.slow);
+
+    c.next_log();
+    f.state.arm_state = fc::ArmState::Armed;
+    f.steps(300);
+    CHECK(log.dropped() == 0); // counted afresh
+    const auto frames = land(f);
+    CHECK(resumed_at(frames).empty());
+    REQUIRE(frames.size() > 3);
+    CHECK(frames[0].kind == 'S');
+    CHECK(frames[1].kind == 'I');
+    CHECK(frames[1].iteration == 0);
+}
+
+TEST_CASE("Flight log: at eight steps a frame, logging resumes on a step that has a frame") {
+    Card c;
+    fw::FlightLog log{c.writer, "0.1.0", "TBS-LUCID-H7", 8};
+    Flight f{.log = log, .card = c};
+    f.state.arm_state = fc::ArmState::Armed;
+    f.steps(800);
+    f.slow.stalled = true;
+    f.steps(12'000); // a frame in eight steps: the ring takes eight times as long to fill
+    REQUIRE(log.dropped() > 0);
+    f.slow.stalled = false;
+    f.steps(800);
+    const std::uint32_t dropped = log.dropped();
+
+    const auto frames = land(f, 8);
+    const auto at = resumed_at(frames);
+    REQUIRE(at.size() == 1);
+    const LogFrame& event = frames.at(at[0]);
+    CHECK(event.iteration % 8U == 0);
+    CHECK(frames.at(at[0] + 1).kind == 'I');
+    CHECK(frames.at(at[0] + 1).iteration == event.iteration);
+    CHECK(event.iteration - frames.at(at[0] - 1).iteration == (dropped + 1U) * 8U);
+}
+
 TEST_CASE("Flight log: a log that has used up its room is full, and each frame after is left out") {
     // 40 sectors of room: the header and a few hundred frames.
     Card c{40};
@@ -430,7 +685,7 @@ TEST_CASE("Flight log: a full log is ended as any other, and is a whole file of 
     f.state.arm_block = fc::ArmBlock::SwitchOff;
     f.step();
     CHECK_FALSE(log.full()); // it is finishing
-    const std::string file = c.finish();
+    const std::string file = c.finish(f.slow);
     CHECK(file.starts_with("H Product:Blackbox flight data recorder by Nicholas Sherlock\n"));
     CHECK(file.size() <= 40U * fw::kSector);
     CHECK(file.size() > (39U * fw::kSector) - proto::kBlackboxMaxFrame);
