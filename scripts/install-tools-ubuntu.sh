@@ -6,7 +6,8 @@
 #   sudo scripts/install-tools-ubuntu.sh base cpp   only some groups
 #
 # Groups:
-#   base   git, curl, Python, pipx, clang-format, pre-commit (always installed)
+#   base   git, curl, Python, pipx, clang-format, pre-commit, and the scripts' two linters,
+#          ruff and shellcheck (always installed)
 #   cpp       C++ compiler, CMake, Ninja, clang-tidy, what raylib needs to build the simulator,
 #             and dosfstools (mkfs.fat, fsck.fat) for scripts/check-flight-log.sh
 #   firmware  the Arm compiler (Arm's own release, the one Nix uses), CMake, Ninja, and OpenOCD
@@ -33,6 +34,11 @@ CLANG_FORMAT_VERSION=21.1.8
 CLANG_TIDY_VERSION=21.1.6
 PRE_COMMIT_VERSION=4.7.0
 ZENSICAL_VERSION=0.1.2 # same version as flake.nix (nixpkgs)
+# The scripts' linters, from PyPI for the same reason, at the versions nixpkgs has in flake.lock.
+# PyPI's shellcheck-py is shellcheck's own release in a Python package: its first three numbers
+# are shellcheck's version.
+SHELLCHECK_PY_VERSION=0.11.0.1
+RUFF_VERSION=0.17.4
 
 # The Arm compiler comes from Arm's own release rather than apt (Ubuntu's is GCC 13), pinned to the
 # release nixpkgs builds gcc-arm-embedded from in flake.lock, so CI, the dev container and
@@ -147,6 +153,8 @@ fi
 
 pipx install --force "clang-format==${CLANG_FORMAT_VERSION}"
 pipx install --force "pre-commit==${PRE_COMMIT_VERSION}"
+pipx install --force "shellcheck-py==${SHELLCHECK_PY_VERSION}"
+pipx install --force "ruff==${RUFF_VERSION}"
 if wants cpp; then
     pipx install --force "clang-tidy==${CLANG_TIDY_VERSION}"
 fi
@@ -158,6 +166,8 @@ echo
 echo "Installed (${groups[*]}):"
 clang-format --version
 pre-commit --version
+shellcheck --version | sed -n 's/^version: /shellcheck /p'
+ruff --version
 if wants cpp || wants firmware; then
     cmake --version | head -n 1
 fi

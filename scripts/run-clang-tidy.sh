@@ -47,5 +47,6 @@ export build_dir
 
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 echo "clang-tidy on ${#sources[@]} sources, $jobs at a time"
+# shellcheck disable=SC2016 # the "$1" is for the bash that xargs starts, not for this one
 printf '%s\0' "${sources[@]}" | xargs -0 -n 1 -P "$jobs" bash -c 'check_one "$1"' _
 echo "clang-tidy found nothing."
