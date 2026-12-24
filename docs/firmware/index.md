@@ -180,6 +180,15 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
   switch are answered as usual. A sample that comes during a read still waits for it, and
   counts as missed. A card whose folder or FAT doesn't make sense is given up on, not read for
   ever: no folder is longer than 4096 sectors.
+- **The card's volume is found the same way,** a sector each time round, three at most
+  (`fw::VolumeFinder`). A card that is slow to answer only makes this take longer. Read all at
+  once, as it was, the three shared one pass's 75 ms of reading: a first read of 75 ms had
+  the next refused, which was taken for a card with no volume, and there was no log until the
+  next start-up. And when a pass's reading time is used up, readying waits for the next pass
+  for the same reason.
+- **A volume whose two FATs aren't kept alike is used only if the first is the one in use.**
+  FAT32 lets a volume say that only one of them is kept up. Ours reads the first, so a volume
+  that says the second is in use is treated as a card with no volume.
 - **The room is looked for through the whole card, if need be.** From where the card says its
   first free cluster is, or after the last log, the first run of 256 free clusters or more is
   taken (8 MiB with 32 KiB clusters, three minutes and more), up to 8192 of them. Only a card
@@ -201,6 +210,17 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
 - **Every second the file's records are brought up to date:** its chain of clusters in both
   FATs, then its size in the folder, always after the data. So a battery pulled in flight leaves
   a log a second or so short, never a broken file system.
+- **Of the FAT's sectors, the highest is written first.** A record that takes the chain into
+  the FAT's next sector writes two. The new clusters are marked taken, and chained to their
+  end, before the sector that joins them to the file. A cut between the two then leaves a few
+  clusters taken that no file uses, which any repair tool frees. The other way round, it left
+  the file's chain leading into clusters the FAT still called free, where the next log would
+  have gone: in a test log that crosses into a new FAT sector three times, a cut after any of
+  6 of its writes did that.
+- **Once its second has gone, a record goes before more data.** Data first, a card slow enough
+  to have 16 sectors always waiting (they come in 0.22 s; SD allows a write 0.25 s) never got a
+  record: its folder went on saying 0 bytes, and a pulled battery left no file. Such a card now
+  keeps its file up to date and may leave frames out instead, which the page counts.
 - **A write the card doesn't take is sent again.** The driver stops the write, asks the card
   its state until it is ready for data again, and says it failed; the writer then sends the same
   sectors again, which leaves the card as if the first had worked. After four failures in a row

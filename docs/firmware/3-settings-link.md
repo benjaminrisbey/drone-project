@@ -421,7 +421,9 @@ refused with no card, while armed, and while a log is still being written, and w
 would take more reading than the loop allows in one pass (75 ms: a folder of many hundreds of
 files, or a card that has gone slow). LOGS lists them in the card's order, a dozen a reply; LOG_READ reads one from where it is asked to, 120 bytes a reply,
 and an empty reply says the log has ended. The firmware remembers where in the card it read last,
-so reading straight through costs the card one read for each 512 bytes: about 260 kB/s.
+so reading straight through costs the card one read for each 512 bytes: about 260 kB/s. A read
+from more than 4096 clusters past the last one (128 MiB on a card with 32 KiB clusters) is
+refused part of the way there: asking again goes on from where that stopped.
 
 The settings page doesn't ask for them yet: `scripts/bench/settings_link.py` does
 (`logs`, `log N FILE`).

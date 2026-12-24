@@ -184,8 +184,12 @@ public:
         from_ms_ = hal::millis();
         allowed_ms_ = ms;
     }
+    // Whether the time allow() gave is used up: a read asked for now would be refused.
+    [[nodiscard]] bool spent() const noexcept {
+        return hal::millis() - from_ms_ >= allowed_ms_;
+    }
     bool read(std::uint32_t lba, fw::SectorBuffer out) override {
-        if (hal::millis() - from_ms_ >= allowed_ms_) {
+        if (spent()) {
             return false;
         }
         return g_card.read(lba, out);
@@ -245,6 +249,7 @@ CardWrites g_card_writes;
 CardStarts g_card_starts;
 fw::CardWatch g_card_watch;
 std::optional<fw::Fat32> g_volume;
+fw::VolumeFinder g_volume_finder;
 fw::LogPlanner g_log_planner;
 fw::LogFileWriter g_log_writer{g_log_ring, g_log_meta};
 fw::FlightLog g_flight_log{g_log_writer, fc::version(), board::kName, kStepsAMs};
@@ -341,22 +346,34 @@ void plan_next_log() {
 
 // Whether the next log is still being got ready.
 bool readying_next_log() {
-    return g_log_planner.state() == fw::LogPlanner::State::Working ||
+    return g_volume_finder.state() == fw::VolumeFinder::State::Working ||
+           g_log_planner.state() == fw::LogPlanner::State::Working ||
            g_log_writer.state() == fw::LogFileWriter::State::Preparing;
 }
 
-// Moves that on by one sector of the card: first where the log goes (the planner reads the
-// folder and the FAT), then the sectors it will change (the writer keeps them as they were).
+// Moves that on by one sector of the card: first the card's volume, if it was just started
+// (three sectors at most), then where the log goes (the planner reads the folder and the FAT),
+// then the sectors it will change (the writer keeps them as they were).
 // Each read waits for the card, a millisecond or two, so only while disarmed: one that arms
 // before the log is ready flies without one, and this goes on from where it was afterwards.
+// And only while this pass has reading time left: with none, the read would be refused, which
+// the three would take for a card that can't be read, and give up for good. It waits a pass.
 // If the card can't be read or has no room, there is no log on it: until the next start-up, or
 // until the card stops answering and one is started again (watch_card). Which of these it is,
 // the settings page is told (LIVE's flight log: fw::live_log).
 void ready_next_log(bool disarmed) {
-    if (!disarmed) {
+    if (!disarmed || g_card_sectors.spent()) {
         return;
     }
-    if (g_log_planner.state() == fw::LogPlanner::State::Working) {
+    if (g_volume_finder.state() == fw::VolumeFinder::State::Working) {
+        if (g_volume_finder.step(g_card_sectors, g_card_scratch) == fw::VolumeFinder::State::Done) {
+            // The next log's place is looked for from where the card says its first free
+            // cluster is.
+            g_volume = g_volume_finder.volume();
+            g_log_from_cluster = g_volume->next_free_hint;
+            plan_next_log();
+        }
+    } else if (g_log_planner.state() == fw::LogPlanner::State::Working) {
         if (g_log_planner.step(g_card_sectors, g_card_scratch) == fw::LogPlanner::State::Done) {
             g_log_writer.start_prepare(*g_volume, g_log_planner.plan());
         }
@@ -365,21 +382,20 @@ void ready_next_log(bool disarmed) {
     }
 }
 
-// A card has just been started: its volume is found (three sectors read at most), and the
-// next log's place on it looked for from where the card says its first free cluster is.
+// A card has just been started: its volume is looked for, a sector each time round
+// (ready_next_log). Not all three sectors at once, as it was: they shared one pass's reading
+// time, and a card slow to answer its first reads was refused the later ones, and was then
+// taken for a card with no volume until the next start-up.
 void mount_card() {
-    g_card_sectors.allow(kCardReadsMs);
-    g_volume = fw::fat32_mount(g_card_sectors, g_card_scratch);
-    if (g_volume) {
-        g_log_from_cluster = g_volume->next_free_hint;
-        plan_next_log();
-    }
+    g_volume.reset();
+    g_volume_finder.start();
 }
 
 // The card has stopped answering: nothing that was known of it holds. A log that was ready
 // isn't any more (none of it is on the card yet); one being written has failed by itself.
 void drop_card() {
     g_volume.reset();
+    g_volume_finder.stop();
     g_log_planner.stop();
     g_log_writer.abandon();
     g_log_reader_number.reset();
