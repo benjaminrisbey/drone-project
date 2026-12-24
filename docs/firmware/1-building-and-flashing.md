@@ -132,10 +132,21 @@ To make one, push a tag like `v0.3.0` on `main`: CI runs the tests, builds
 name. Each file carries the board's name: `drone_firmware-lucid_h7-v0.3.0.bin` is the one
 `scripts/flash-dfu.sh` takes.
 
+Not every tag is released. The release stops before it builds anything unless:
+
+- **the tag is the version the code calls itself,** `v` and the `VERSION` in the top
+  `CMakeLists.txt`;
+- **the tagged commit is on `main`;**
+- **CI passed on that commit.**
+
+`scripts/check-release-tag.sh v0.3.0` checks the three, and is what the release runs: run it
+yourself before pushing the tag.
+
 Before tagging:
 
 - **Set the version** in the top `CMakeLists.txt` (`project(... VERSION 0.1.0)`) to match the
-  tag. That's the version HELLO and the self-test report, not the tag's.
+  tag, in a pull request: the tag goes on the commit that merges. That's the version HELLO and
+  the self-test report, not the tag's.
 - **If a setting was renamed or taken out,** say in the release notes that its saved value is
   dropped. Settings that are only added, moved or kept need no note: saved values go by name
   ([Worth knowing](index.md#worth-knowing)).

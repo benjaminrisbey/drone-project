@@ -24,6 +24,8 @@ cpp:
   - "firmware/core/**"
   - "firmware/tests/**"
   - "sim/**"
+  # A board's file that a test here reads: the Lucid H7's Betaflight tune.
+  - "firmware/bsp/lucid_h7/betaflight-tune.txt"
 
 # The firmware: its own files, the libraries it is built from, and the build files.
 firmware:
@@ -35,11 +37,17 @@ firmware:
   - "protocols/**"
   - "firmware/**"
 
-# The settings page: its own files, and the example packets its tests share with the firmware's.
+# The settings page: its own files, and the firmware's files that its tests read: the example
+# packets, the Betaflight tune it loads like a backup, and the flash driver's and the settings'
+# numbers that its wait for a save is held to.
 configurator:
   - *tooling
   - "configurator/**"
   - "firmware/tests/settings_link/**"
+  - "firmware/bsp/lucid_h7/betaflight-tune.txt"
+  - "firmware/chip/stm32h7/system.cpp"
+  - "firmware/core/include/fw/settings.hpp"
+  - "firmware/core/include/fw/settings_store.hpp"
 
 # The settings link: the page's code and the firmware's code that have to agree, and the check
 # that runs one against the other.
@@ -66,6 +74,7 @@ flightlog:
   - "flight_core/**"
   - "protocols/**"
   - "firmware/core/**"
+  - "firmware/tests/CMakeLists.txt"
   - "firmware/tests/flight_log/**"
   - "sim/core/**"
   - "scripts/check-flight-log.sh"

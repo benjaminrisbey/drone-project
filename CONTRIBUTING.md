@@ -44,6 +44,16 @@ pull request's title against the [commit format](#commit-messages). Every C++ bu
 warnings as errors (`-DDRONE_WARNINGS_AS_ERRORS=ON`), which a local build doesn't unless you add
 it.
 
+A new push to a pull request cancels the run before it. On `main` every commit has a run of its
+own, and none is cancelled. There the wiki is built for every commit, and only the run of the
+newest commit publishes it, so an older run that finishes late can't put an older wiki back.
+
+What CI downloads is pinned to a commit, not a tag, which can be moved: each action in
+`.github/workflows/`, each hook in `.pre-commit-config.yaml` and each library in
+`cmake/Dependencies.cmake`. To move one on, look up the new tag's commit
+(`git ls-remote <repository> 'refs/tags/<tag>*'`, taking the line ending `^{}` if there is one)
+and change the comment beside it too.
+
 ## Commit messages
 
 [Conventional Commits](https://www.conventionalcommits.org):
