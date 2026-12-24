@@ -92,4 +92,5 @@ Both sides check the same example packets, and a script runs one against the oth
 - **The checksum leaves out the direction,** so a request and a reply with the same message and
   data end in the same byte: compare `set request` and `set reply` in `packets.txt`.
 - **At most 128 bytes of data,** on both sides (`kMspMaxData`, and `MAX_DATA_BYTES` in
-  `msp.ts`). The longest message so far is LIVE with 16 channels: 72 bytes.
+  `msp.ts`). The longest message so far is LOG_READ's reply, 124 bytes: where in the log it is
+  from, then 120 bytes of the log. LIVE with 16 channels is 83.

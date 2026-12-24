@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <random>
@@ -143,6 +144,18 @@ std::size_t feed(fw::LogFileWriter& w, SlowCard& slow, const std::vector<std::ui
     return sent;
 }
 
+// Polls the writer, a millisecond apart, until `done` says so or `most` polls have gone. Returns
+// how many polls it took.
+template <typename Done>
+int poll_until(fw::LogFileWriter& w, SlowCard& slow, std::uint32_t& now, int most,
+               const Done& done) {
+    int polls = 0;
+    for (; !done() && polls < most; ++polls) {
+        w.poll(slow, ++now);
+    }
+    return polls;
+}
+
 std::vector<std::uint8_t> read_back(MemoryCard& card, const fw::Fat32& fs, const fw::LogFile& f,
                                     Buffers& b, std::size_t chunk = 120) {
     fw::FileReader r;
@@ -178,6 +191,133 @@ TEST_CASE("FAT32: a volume filling the card, or in the first partition, is found
     CHECK(fs->root_cluster == 2);
     CHECK(fs->fsinfo_lba == start + 1);
     CHECK(fs->next_free_hint == 3);
+}
+
+namespace {
+
+// Steps a finder until it is no longer Working: how many steps that took. Each must read one
+// sector, and nothing is kept in the buffer from one to the next.
+int find_volume(fw::VolumeFinder& finder, MemoryCard& card, Buffers& b) {
+    int steps = 0;
+    while (finder.state() == fw::VolumeFinder::State::Working) {
+        const int before = card.reads;
+        (void)finder.step(card, b.sector);
+        if (card.reads_left != 0) {
+            CHECK(card.reads == before + 1);
+        }
+        b.sector.fill(0xEE);
+        REQUIRE(++steps <= 3);
+    }
+    return steps;
+}
+
+} // namespace
+
+TEST_CASE("FAT32: a volume is found a sector at a time, one read a step") {
+    // Two reads for a volume that fills the card (its first sector, and FSInfo's), three for one
+    // in a partition. The same volume as found in one go.
+    const std::uint32_t start = GENERATE(0U, 8192U);
+    CAPTURE(start);
+    MemoryCard card;
+    (void)format(card, start);
+    Buffers b;
+    fw::VolumeFinder finder;
+    CHECK(finder.step(card, b.sector) == fw::VolumeFinder::State::Idle); // not started
+    CHECK(card.reads == 0);
+    finder.start();
+    CHECK(find_volume(finder, card, b) == (start == 0 ? 2 : 3));
+    REQUIRE(finder.state() == fw::VolumeFinder::State::Done);
+    const int reads = card.reads;
+    const auto whole = fw::fat32_mount(card, b.sector);
+    REQUIRE(whole);
+    CHECK(finder.volume().fat_lba == whole->fat_lba);
+    CHECK(finder.volume().data_lba == whole->data_lba);
+    CHECK(finder.volume().clusters == whole->clusters);
+    CHECK(finder.volume().fsinfo_lba == start + 1);
+    CHECK(finder.volume().next_free_hint == 3);
+    // Done: nothing more is read.
+    card.reads = reads;
+    CHECK(finder.step(card, b.sector) == fw::VolumeFinder::State::Done);
+    CHECK(card.reads == reads);
+}
+
+TEST_CASE("FAT32: a finder started again keeps nothing of the last card") {
+    // Not where its volume began: the next card's may begin elsewhere, or fill the card.
+    Buffers b;
+    fw::VolumeFinder finder;
+    for (const std::uint32_t start : {8192U, 0U, 2048U}) {
+        CAPTURE(start);
+        MemoryCard card;
+        const Volume v = format(card, start);
+        finder.start();
+        (void)find_volume(finder, card, b);
+        REQUIRE(finder.state() == fw::VolumeFinder::State::Done);
+        CHECK(finder.volume().fat_lba == v.fat_lba);
+        CHECK(finder.volume().data_lba == v.data_lba);
+        CHECK(finder.volume().fsinfo_lba == start + 1);
+    }
+}
+
+TEST_CASE("FAT32: finding the volume fails when the card stops answering, but for FSInfo") {
+    const int answered = GENERATE(0, 1, 2);
+    CAPTURE(answered);
+    MemoryCard card;
+    (void)format(card, 8192); // in a partition: three sectors to read
+    Buffers b;
+    card.reads_left = answered;
+    fw::VolumeFinder finder;
+    finder.start();
+    for (int i = 0; i < 3 && finder.state() == fw::VolumeFinder::State::Working; ++i) {
+        // What the buffer holds from before is this volume's first sector: a read that failed
+        // must not be taken to have fetched it.
+        std::ranges::copy(card.sectors[8192], b.sector.begin());
+        (void)finder.step(card, b.sector);
+    }
+    if (answered < 2) {
+        CHECK(finder.state() == fw::VolumeFinder::State::Failed);
+    } else {
+        // Only FSInfo went unread: the volume is used without it, and looked through from its
+        // first cluster.
+        REQUIRE(finder.state() == fw::VolumeFinder::State::Done);
+        CHECK(finder.volume().fsinfo_lba == 0);
+        CHECK(finder.volume().next_free_hint == 2);
+    }
+}
+
+TEST_CASE("FAT32: a finder that is stopped asks nothing more, and finds the card when started "
+          "again") {
+    MemoryCard card;
+    (void)format(card, 8192);
+    Buffers b;
+    fw::VolumeFinder finder;
+    finder.start();
+    (void)finder.step(card, b.sector);
+    finder.stop();
+    CHECK(finder.state() == fw::VolumeFinder::State::Idle);
+    const int reads = card.reads;
+    CHECK(finder.step(card, b.sector) == fw::VolumeFinder::State::Idle);
+    CHECK(card.reads == reads);
+    finder.start();
+    CHECK(find_volume(finder, card, b) == 3);
+    REQUIRE(finder.state() == fw::VolumeFinder::State::Done);
+    CHECK(finder.volume().fsinfo_lba == 8193);
+}
+
+TEST_CASE("FAT32: a volume whose FATs aren't kept alike is used only if the first is the one in "
+          "use") {
+    // The first sector's flags, at byte 40: bit 7 says only one FAT is kept up, and the low four
+    // bits which. We read the first: with another in use it would be out of date, and the next
+    // log put where a file already is.
+    MemoryCard card;
+    (void)format(card);
+    Buffers b;
+    Sector& boot = card.sectors[0];
+    test::put16(boot, 40, 0x0080); // one FAT kept up: the first
+    CHECK(fw::fat32_mount(card, b.sector).has_value());
+    test::put16(boot, 40, 0x0081); // the second
+    CHECK_FALSE(fw::fat32_mount(card, b.sector).has_value());
+    test::put16(boot, 40, 0x0001); // kept alike: the number means nothing
+    CHECK(fw::fat32_mount(card, b.sector).has_value());
 }
 
 TEST_CASE("FAT32: not a volume: no signature, or too few clusters for FAT32") {
@@ -388,6 +528,270 @@ TEST_CASE("FAT32: cut off mid-log, the card holds a shorter log that the FAT and
     CHECK(get32(card.sectors[1], 488) == 0xFFFFFFFFU);
 }
 
+namespace {
+
+// A log written onto a fresh volume of `sectors_per_cluster`, with every write that reached the
+// card kept, in order. About 80 clusters a second for five seconds: so some of its records,
+// which come a second apart, take the file's chain from one sector of the FAT into the next.
+struct RecordedLog {
+    std::map<std::uint32_t, Sector> blank; // the card's sectors before the log
+    Volume volume;
+    std::vector<SlowCard::Written> writes;
+    std::vector<std::uint8_t> bytes;
+};
+
+RecordedLog record_a_log(std::uint32_t sectors_per_cluster) {
+    RecordedLog out;
+    MemoryCard card;
+    out.volume = format(card, 0, 70'000, sectors_per_cluster);
+    out.blank = card.sectors;
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
+    REQUIRE(plan);
+    SlowCard slow{card, 2};
+    slow.keep_writes = true;
+    fw::LogFileWriter w{b.ring, b.meta};
+    REQUIRE(w.prepare(card, *fs, *plan));
+    const std::size_t a_ms =
+        (static_cast<std::size_t>(sectors_per_cluster) * fw::kSector * 80U) / 1000U;
+    out.bytes = pattern(a_ms * 5000U, 5);
+    w.begin(0);
+    std::size_t sent = 0;
+    for (std::uint32_t now = 0; now < 5000; ++now) {
+        const std::size_t n = std::min({a_ms, out.bytes.size() - sent, w.room()});
+        w.append(std::span{out.bytes}.subspan(sent, n));
+        sent += n;
+        for (int i = 0; i < 8; ++i) {
+            w.poll(slow, now);
+        }
+    }
+    w.end();
+    for (std::uint32_t now = 5000; now < 50'000 && w.state() == fw::LogFileWriter::State::Ending;
+         ++now) {
+        w.poll(slow, now);
+    }
+    REQUIRE(w.state() == fw::LogFileWriter::State::Done);
+    REQUIRE(sent == out.bytes.size());
+    out.writes = std::move(slow.written);
+    return out;
+}
+
+// How many of the first `count` clusters have an entry, in the first FAT, that leads to a
+// cluster the FAT calls free.
+int links_into_free(MemoryCard& card, const Volume& v, std::uint32_t count) {
+    int found = 0;
+    for (std::uint32_t c = 2; c < count; ++c) {
+        const std::uint32_t next = fat_entry(card, v, c) & 0x0FFFFFFFU;
+        if (next != 0 && next < 0x0FFFFFF8U && (fat_entry(card, v, next) & 0x0FFFFFFFU) == 0) {
+            ++found;
+        }
+    }
+    return found;
+}
+
+// How many clusters the chain from `first` has, in the first FAT, up to the one that ends it.
+std::uint32_t chain_length(MemoryCard& card, const Volume& v, std::uint32_t first) {
+    std::uint32_t length = 1;
+    for (std::uint32_t c = first; (fat_entry(card, v, c) & 0x0FFFFFFFU) < 0x0FFFFFF8U; ++length) {
+        c = fat_entry(card, v, c) & 0x0FFFFFFFU;
+        REQUIRE(c >= 2);
+        REQUIRE(length < 1000);
+    }
+    return length;
+}
+
+// What a card must say whenever the power may go: the folder's log, if it has one yet, is no
+// longer than its chain of clusters, which ends; and the next log is planned clear of it.
+void check_card_is_sound(MemoryCard& card, const Volume& v) {
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    std::array<fw::LogFile, 2> logs{};
+    const auto count = fw::fat32_logs(card, *fs, logs, b.sector);
+    REQUIRE(count);
+    REQUIRE(*count <= 1);
+    const auto next = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
+    REQUIRE(next);
+    if (*count == 0 || logs[0].size == 0) {
+        return;
+    }
+    const std::uint32_t chain = chain_length(card, v, logs[0].first_cluster);
+    CHECK(static_cast<std::uint64_t>(chain) * fs->cluster_bytes() >= logs[0].size);
+    CHECK(next->first_cluster >= logs[0].first_cluster + chain);
+}
+
+// Writes the log's writes to a blank card one at a time, and looks at the card after each, as
+// a power cut then would leave it. Returns how many of them left a chain leading into a free
+// cluster; after the others the card must be sound.
+int writes_a_cut_would_break(const RecordedLog& log) {
+    MemoryCard card;
+    card.sectors = log.blank;
+    int broken = 0;
+    for (const SlowCard::Written& write : log.writes) {
+        (void)card.write(write.lba, write.data);
+        if (links_into_free(card, log.volume, 600) > 0) {
+            ++broken;
+        } else {
+            check_card_is_sound(card, log.volume);
+        }
+    }
+    return broken;
+}
+
+// The log's writes to the first copy of the FAT, in the runs that nothing but the second
+// copy's come between: each run is one record's.
+std::vector<std::vector<std::uint32_t>> fat_writes_by_record(const RecordedLog& log) {
+    const Volume& v = log.volume;
+    std::vector<std::vector<std::uint32_t>> records(1);
+    for (const SlowCard::Written& write : log.writes) {
+        if (write.lba >= v.fat_lba && write.lba < v.fat_lba + v.fat_size) {
+            records.back().push_back(write.lba);
+        } else if (write.lba < v.fat_lba || write.lba >= v.data_lba) {
+            records.emplace_back(); // the folder's or FSInfo's sector, or data: the record's end
+        }
+    }
+    return records;
+}
+
+// Feeds a writer a log's 37 bytes a millisecond for `ms`, polling it `polls_a_ms` times each.
+// Returns what the folder said the file's size was after each whole second.
+std::vector<std::uint32_t> feed_a_log(fw::LogFileWriter& w, SlowCard& slow, std::uint32_t ms,
+                                      int polls_a_ms) {
+    const std::array<std::uint8_t, 37> frame{};
+    std::vector<std::uint32_t> recorded;
+    for (std::uint32_t now = 0; now < ms; ++now) {
+        if (w.room() >= frame.size()) {
+            w.append(frame);
+        }
+        for (int i = 0; i < polls_a_ms; ++i) {
+            w.poll(slow, now);
+        }
+        if ((now + 1) % 1000 == 0) {
+            recorded.push_back(w.recorded());
+        }
+    }
+    return recorded;
+}
+
+} // namespace
+
+TEST_CASE("FAT32: with the power cut after any one write, no chain leads into a free cluster") {
+    // A record that takes the chain into the FAT's next sector writes two sectors of each
+    // copy. Whichever goes first, the power can go between them. Written lowest first, a cut
+    // after any of 6 of each of these logs' writes left the file leading into free clusters.
+    const std::uint32_t sectors_per_cluster = GENERATE(1U, 8U, 64U);
+    CAPTURE(sectors_per_cluster);
+    const RecordedLog log = record_a_log(sectors_per_cluster);
+    // Or no record went from one sector of the FAT into the next, and this checks nothing.
+    const auto wrote_second_sector = [&log](const SlowCard::Written& write) {
+        return write.lba == log.volume.fat_lba + 1;
+    };
+    REQUIRE(std::ranges::any_of(log.writes, wrote_second_sector));
+    CHECK(writes_a_cut_would_break(log) == 0);
+}
+
+TEST_CASE("FAT32: a log written through records that cross FAT sectors reads back whole") {
+    const RecordedLog log = record_a_log(1);
+    MemoryCard card;
+    card.sectors = log.blank;
+    for (const SlowCard::Written& write : log.writes) {
+        (void)card.write(write.lba, write.data);
+    }
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    std::array<fw::LogFile, 1> logs{};
+    REQUIRE(fw::fat32_logs(card, *fs, logs, b.sector) == std::optional<std::size_t>{1});
+    CHECK(logs[0].size == log.bytes.size());
+    CHECK(read_back(card, *fs, logs[0], b, 4096) == log.bytes);
+    const auto clusters = static_cast<std::uint32_t>((log.bytes.size() + 511U) / 512U);
+    CHECK(chained(card, log.volume, logs[0].first_cluster, clusters, 0));
+    CHECK(chained(card, log.volume, logs[0].first_cluster, clusters, 1));
+}
+
+TEST_CASE("FAT32: a record's FAT sectors are written from the highest down") {
+    const RecordedLog log = record_a_log(1);
+    int of_two_or_more = 0;
+    for (const auto& record : fat_writes_by_record(log)) {
+        CHECK(std::ranges::is_sorted(record, std::greater<>{}));
+        of_two_or_more += record.size() >= 2 ? 1 : 0;
+    }
+    CHECK(of_two_or_more >= 3); // 80 clusters a second, 128 to a sector, for five seconds
+}
+
+TEST_CASE("FAT32: each FAT sector's second copy is written straight after its first") {
+    const RecordedLog log = record_a_log(1);
+    const Volume& v = log.volume;
+    int first_copies = 0;
+    for (std::size_t k = 0; k + 1 < log.writes.size(); ++k) {
+        const std::uint32_t lba = log.writes[k].lba;
+        if (lba >= v.fat_lba && lba < v.fat_lba + v.fat_size) {
+            ++first_copies;
+            CHECK(log.writes[k + 1].lba == lba + v.fat_size);
+        }
+    }
+    CHECK(first_copies > 5);
+}
+
+TEST_CASE("FAT32: a card slow enough to always have data waiting still gets its records") {
+    // A quarter of a second for every write, which is the most SD allows one: 16 sectors of a
+    // log come in 0.22 s, so there is a write's worth waiting whenever one ends. Data first, the
+    // folder went on saying 0 bytes for as long as the log ran.
+    MemoryCard card;
+    (void)format(card, 0, 70'000, 64); // 32 KiB clusters, as a real card's
+    Buffers b;
+    std::vector<std::uint8_t> ring(256 * fw::kSector); // the firmware's: 128 KiB
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
+    REQUIRE(plan);
+    constexpr int kPollsAMs = 8;
+    SlowCard slow{card, 250 * kPollsAMs};
+    fw::LogFileWriter w{ring, b.meta};
+    REQUIRE(w.prepare(card, *fs, *plan));
+    w.begin(0);
+    const std::vector<std::uint32_t> recorded = feed_a_log(w, slow, 20'000, kPollsAMs);
+    // The folder's entry follows what was taken, a few seconds behind: the ring's three and a
+    // half, and the time a record and a write take on such a card.
+    REQUIRE(recorded.size() == 20);
+    CHECK(recorded[9] > 100'000);
+    CHECK(recorded[19] > recorded[9] + 100'000);
+    CHECK(w.taken() - w.recorded() < ring.size() + (std::size_t{3} * 37'000U));
+    // And what the folder says is on the card: its size is the entry's.
+    std::array<fw::LogFile, 1> logs{};
+    REQUIRE(fw::fat32_logs(card, *fs, logs, b.sector) == std::optional<std::size_t>{1});
+    CHECK(logs[0].size == w.recorded());
+}
+
+TEST_CASE("FAT32: with nothing new on the card, no record is written") {
+    // A record that says what the last one said would only keep the card from the data.
+    MemoryCard card;
+    (void)format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    const auto plan = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
+    REQUIRE(plan);
+    SlowCard slow{card, 2};
+    fw::LogFileWriter w{b.ring, b.meta};
+    REQUIRE(w.prepare(card, *fs, *plan));
+    w.begin(0);
+    const auto bytes = pattern(3 * fw::kSector, 9);
+    w.append(bytes);
+    std::uint32_t now = 0;
+    for (; now < 3000; ++now) {
+        w.poll(slow, now);
+    }
+    REQUIRE(w.recorded() == bytes.size()); // on the card, and the folder says so
+    const int writes = slow.writes;
+    for (; now < 8000; ++now) {
+        w.poll(slow, now);
+    }
+    CHECK(slow.writes == writes);
+}
+
 TEST_CASE("FAT32: the ring fills while the card is slow, and empties once it isn't") {
     MemoryCard card;
     (void)format(card);
@@ -396,15 +800,32 @@ TEST_CASE("FAT32: the ring fills while the card is slow, and empties once it isn
     REQUIRE(fs);
     const auto plan = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
     REQUIRE(plan);
-    SlowCard stalled{card, 1'000'000};
+    // A card that takes a second over every write, at the loop's poll a millisecond.
+    constexpr int kWritePolls = 1000;
+    SlowCard slow{card, kWritePolls};
     fw::LogFileWriter w{b.ring, b.meta};
     REQUIRE(w.prepare(card, *fs, *plan));
     w.begin(0);
     CHECK(w.room() == b.ring.size());
     const auto bytes = pattern(b.ring.size(), 4);
     w.append(bytes);
-    w.poll(stalled, 1); // starts the first write, which never ends
+    std::uint32_t now = 1;
+    w.poll(slow, now); // starts the first write
     CHECK(w.room() == 0);
+    // No room comes back until the card has finished that write.
+    constexpr int kMostPolls = 1000 * kWritePolls;
+    CHECK(poll_until(w, slow, now, kMostPolls, [&] { return w.room() > 0; }) > kWritePolls);
+    // Then all of it does, as the writes go on.
+    (void)poll_until(w, slow, now, kMostPolls, [&] { return w.room() == b.ring.size(); });
+    CHECK(w.room() == b.ring.size());
+    // And what the ring held is on the card, every byte.
+    w.end();
+    const auto ended = [&] { return w.state() == fw::LogFileWriter::State::Done; };
+    (void)poll_until(w, slow, now, kMostPolls, ended);
+    REQUIRE(ended());
+    std::array<fw::LogFile, 1> logs{};
+    REQUIRE(fw::fat32_logs(card, *fs, logs, b.sector) == std::optional<std::size_t>{1});
+    CHECK(read_back(card, *fs, logs[0], b) == bytes);
 }
 
 TEST_CASE("FAT32: a log stops taking bytes at the end of its run") {
@@ -594,6 +1015,51 @@ TEST_CASE("FAT32: a file that can't be right for the volume is an error, not a l
         CHECK(r.read(card, 99U * 512U, out, b.sector, b.fat) == std::optional<std::size_t>{120});
         CHECK(card.reads == 2); // the one FAT sector both clusters are in, and the data's
     }
+}
+
+TEST_CASE("FAT32: one read follows a chain no further than kMostChainSteps") {
+    // Following a chain inside one FAT sector reads nothing, so nothing that limits reading
+    // limits it. With a chain that leads back into itself and a size of the whole volume, that
+    // was 70 000 steps here in one call, and on a real card millions: long enough to starve
+    // the watchdog.
+    MemoryCard card;
+    const Volume v = format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    std::array<std::uint8_t, 120> out{};
+    fw::FileReader r;
+    set_fat(card, v, 3, 4);
+    set_fat(card, v, 4, 3);
+    const std::uint32_t far = 50'000;
+    r.open(*fs, {.number = 1, .first_cluster = 3, .size = (far + 1U) * 512U});
+    card.reads = 0;
+    CHECK_FALSE(r.read(card, far * 512U, out, b.sector, b.fat).has_value());
+    CHECK(card.reads == 1); // the FAT sector: it didn't get as far as any data
+    // Asking again goes on from where that stopped, the limit's worth further each time.
+    std::uint32_t asked = 1;
+    while (!r.read(card, far * 512U, out, b.sector, b.fat).has_value()) {
+        REQUIRE(++asked < 100);
+    }
+    CHECK(asked + 1 == (far / fw::FileReader::kMostChainSteps) + 1U);
+    CHECK(card.reads == 2);
+}
+
+TEST_CASE("FAT32: a read from kMostChainSteps along a whole chain is still one call") {
+    MemoryCard card;
+    const Volume v = format(card);
+    Buffers b;
+    const auto fs = fw::fat32_mount(card, b.sector);
+    REQUIRE(fs);
+    std::array<std::uint8_t, 120> out{};
+    const std::uint32_t far = fw::FileReader::kMostChainSteps;
+    for (std::uint32_t c = 3; c < 3 + far; ++c) {
+        set_fat(card, v, c, c + 1);
+    }
+    set_fat(card, v, 3 + far, 0x0FFFFFFFU);
+    fw::FileReader r;
+    r.open(*fs, {.number = 1, .first_cluster = 3, .size = (far + 1U) * 512U});
+    CHECK(r.read(card, far * 512U, out, b.sector, b.fat) == std::optional<std::size_t>{120});
 }
 
 TEST_CASE("FAT32: when the card stops answering, a read fails and the next goes on from there") {

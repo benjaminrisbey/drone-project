@@ -1,5 +1,10 @@
 # Pushing a tag like v0.3.0 runs the tests, builds the firmware and attaches it to a GitHub
-# release. Only firmware from a release goes on a quad with its props on (CONTRIBUTING.md, Safety).
+# release. Only firmware from a release goes on a quad with its props on (CONTRIBUTING.md, Safety),
+# so not every tag is released: scripts/check-release-tag.sh must pass first. The tag has to be
+# the version the code calls itself, on a commit that is on main, on which CI passed.
+#
+# Each action is pinned to a commit, with the tag that commit had in a comment. A tag can be
+# moved to other code; a commit can't.
 name: Release
 
 on:
@@ -8,13 +13,21 @@ on:
 
 permissions:
   contents: write
+  checks: read # to ask how CI went on the tagged commit
 
 jobs:
   release:
     name: Release the firmware
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # all of the history, to see whether the tag is on main
+      - name: Check that this tag may be released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: scripts/check-release-tag.sh "$TAG"
       - name: Install tools
         run: sudo scripts/install-tools-ubuntu.sh cpp firmware
       - name: Run the tests

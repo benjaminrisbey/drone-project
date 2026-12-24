@@ -23,8 +23,9 @@ enum class StartUpPart : std::uint8_t {
     ImuBus = 4,       // the IMU's SPI bus
     Imu = 5,          // the IMU didn't answer as the chip it should be
     ImuInterrupt = 6, // the IMU's data-ready pin can't call the firmware
+    Clock = 7,        // the chip isn't running at the speed, or from the crystal, the board says
 };
-inline constexpr std::uint8_t kStartUpParts = 7;
+inline constexpr std::uint8_t kStartUpParts = 8;
 
 // Why the chip restarted, numbered as STARTUP sends it.
 enum class ResetCause : std::uint8_t {
@@ -83,15 +84,31 @@ public:
         return failed_;
     }
 
-    // True if the quad mustn't arm, whatever else is right: with no motor outputs it would
-    // count itself armed and flying while nothing turned. The other parts stop it in their own
-    // way: no receiver port is no radio link, and no IMU is a sensor fault.
+    // True if the quad mustn't arm, whatever else is right:
+    //   - with no motor outputs it would count itself armed and flying while nothing turned;
+    //   - on a slower clock than the board's a control step takes longer than the time between
+    //     two, and nothing is timed as it was tested;
+    //   - with its saved settings lost (settings_lost) it would fly on the defaults where the
+    //     pilot's tune, rates and accelerometer offsets should be.
+    // The other parts stop it in their own way: no receiver port is no radio link, and no IMU
+    // is a sensor fault.
     [[nodiscard]] constexpr bool blocks_arming() const noexcept {
-        return failed(StartUpPart::Motors);
+        return failed(StartUpPart::Motors) || failed(StartUpPart::Clock) || settings_lost();
     }
 
-    // What became of the settings kept in flash.
+    // What became of the settings kept in flash, as this run started.
     SettingsLoad saved_settings{SettingsLoad::Nothing};
+    // A save has worked in this run: what is in flash now is what the pilot chose to keep.
+    constexpr void note_saved() noexcept {
+        saved_since_ = true;
+    }
+    // The saved settings were found damaged (a save cut short by the power going, say), and none
+    // have been saved since: the firmware is on its defaults without the pilot having chosen
+    // them. Nothing saved yet isn't this (a new board flies on the defaults), and nor is a
+    // record from another firmware's list, which the pilot changed the firmware to get.
+    [[nodiscard]] constexpr bool settings_lost() const noexcept {
+        return saved_settings == SettingsLoad::Damaged && !saved_since_;
+    }
     // Why the chip restarted into this run.
     ResetCause restarted_by{ResetCause::Unknown};
 
@@ -101,6 +118,7 @@ private:
     }
 
     std::uint16_t failed_{};
+    bool saved_since_{};
 };
 
 } // namespace fw

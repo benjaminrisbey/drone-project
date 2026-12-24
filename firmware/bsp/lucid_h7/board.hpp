@@ -1,11 +1,14 @@
 // The TBS Lucid H7 flight controller (STM32H743): what is wired to which pin.
 //
-// MOSTLY NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for
-// this board, checked against each other and against the chip's datasheet; the wiki's Lucid page
-// (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
-// the bench. Proven so far: the LEDs and the clocks, by the blink program (blink.cpp); and by
-// the self-test (selftest.cpp), USART6 inside the chip, not its pads, both IMUs with the first
-// one's data-ready pin, the four motor pins, and the settings' flash sector.
+// The pins are from Betaflight's and ArduPilot's files for this board, checked against each
+// other and against the chip's datasheet. Most have since been checked on the board itself: the
+// wiki's Lucid page (docs/firmware/5-lucid-h7.md) says where each came from, how it was checked,
+// and what is still to check. Checked: the LEDs and the clocks, by the blink program
+// (blink.cpp); both IMUs with the first one's data-ready pin, the four motor pins, the
+// settings' flash sector, the battery's voltage and the card, by the self-test (selftest.cpp);
+// and under the flight firmware, the receiver on USART6, USB, and each motor in its place.
+// NOT CHECKED YET: the second IMU's data-ready pin, that the 9 V supply's pin high is "on", the
+// beeper's pin, the VTX's port, and the current sensor's scale.
 //
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high
@@ -143,6 +146,10 @@ inline constexpr float kBatteryVoltageScale = 11.0F; // battery volts per volt a
 inline constexpr hal::Pin kBatteryCurrent{hal::Port::C, 1};
 inline constexpr hal::AdcInput kBatteryCurrentInput{.channel = 11};
 inline constexpr float kBatteryAmpsPerVolt = 40.0F;
+// The cells of the pack this quad flies on, for what the radio is told is left of it
+// (fw::BatteryGauge). 0 has the firmware count them from the voltage, as Betaflight does, which
+// takes a part-used 6-cell pack for a nearly full 5-cell one.
+inline constexpr std::uint8_t kBatteryCells = 6;
 
 // The CPU's clock once init() has done all it set out to.
 inline constexpr std::uint32_t kCpuHz = 400'000'000;
@@ -155,6 +162,12 @@ void init() noexcept;
 
 // True if the PLL runs from the crystal rather than the internal oscillator.
 [[nodiscard]] bool clock_from_hse() noexcept;
+
+// True if init() did all it set out to: the CPU at kCpuHz, from the crystal. The firmware asks as
+// it starts, and won't arm otherwise (fw::StartUpPart::Clock). If the regulator or the PLL didn't
+// come up the chip is still on its internal oscillator's 64 MHz, where a control step takes
+// longer than the time between two.
+[[nodiscard]] bool clock_as_designed() noexcept;
 
 // The chip's built-in USB loader, the program in ROM that the BOOT button starts: its first two
 // words, which like any program's are where its stack starts and where its code does.

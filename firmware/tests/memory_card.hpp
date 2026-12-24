@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <vector>
 
 namespace test {
 
@@ -55,7 +56,7 @@ public:
 // told to fail writes: `fail_next` of them, or every `fail_every`th, each after its polls, with
 // none of that write's data kept, or with its first sectors kept (`kept_of_failed`), as a card cut
 // off part-way keeps them. And to refuse them (`refusing`), as a card that has stopped answering
-// does.
+// does; or to stall (`stalled`), when a write in flight stays busy until it is told otherwise.
 class SlowCard final : public fw::AsyncSectorDevice {
 public:
     explicit SlowCard(MemoryCard& card, int polls) : card_{card}, polls_{polls} {}
@@ -78,7 +79,7 @@ public:
         if (!busy_) {
             return State::Idle;
         }
-        if (left_-- > 0) {
+        if (stalled || left_-- > 0) {
             return State::Busy;
         }
         busy_ = false;
@@ -91,8 +92,19 @@ public:
             return State::Failed;
         }
         (void)card_.write(lba_, data_);
+        if (keep_writes) {
+            written.push_back({.lba = lba_, .data = {data_.begin(), data_.end()}});
+        }
         return State::Idle;
     }
+    // Each write that reached the card, in order, if `keep_writes`: for a test that cuts the
+    // power after every one of them.
+    struct Written {
+        std::uint32_t lba{};
+        std::vector<std::uint8_t> data;
+    };
+    bool keep_writes{};
+    std::vector<Written> written;
     int writes{};
     int fail_next{};              // how many of the next writes fail
     int fail_every{};             // and every write whose number this divides, if not 0
@@ -100,6 +112,7 @@ public:
     int failed{};
     bool refusing{};
     int refused{};
+    bool stalled{};
 
 private:
     MemoryCard& card_;
@@ -124,26 +137,29 @@ inline std::uint32_t get32(const Sector& s, std::size_t at) {
            (static_cast<std::uint32_t>(s[at + 3]) << 24U);
 }
 
-// A small FAT32 volume of one-sector clusters, from sector `start` (with a partition table
-// before it if `start` isn't 0), as mkfs.fat lays one out: two FATs, FSInfo in sector 1, the top
-// folder in cluster 2.
+// A small FAT32 volume, from sector `start` (with a partition table before it if `start` isn't
+// 0), as mkfs.fat lays one out: two FATs, FSInfo in sector 1, the top folder in cluster 2. Its
+// clusters are a sector each unless told otherwise; a real card's are 64 sectors, or more.
 struct Volume {
     std::uint32_t start{};
     std::uint32_t reserved{32};
     std::uint32_t clusters{70'000};
+    std::uint32_t sectors_per_cluster{1};
     std::uint32_t fat_size{};
     std::uint32_t fat_lba{};
     std::uint32_t data_lba{};
 };
 
-inline Volume format(MemoryCard& card, std::uint32_t start = 0, std::uint32_t clusters = 70'000) {
+inline Volume format(MemoryCard& card, std::uint32_t start = 0, std::uint32_t clusters = 70'000,
+                     std::uint32_t sectors_per_cluster = 1) {
     Volume v;
     v.start = start;
     v.clusters = clusters;
+    v.sectors_per_cluster = sectors_per_cluster;
     v.fat_size = (((clusters + 2U) * 4U) + 511U) / 512U;
     v.fat_lba = start + v.reserved;
     v.data_lba = v.fat_lba + (2U * v.fat_size);
-    const std::uint32_t total = v.reserved + (2U * v.fat_size) + clusters;
+    const std::uint32_t total = v.reserved + (2U * v.fat_size) + (clusters * sectors_per_cluster);
 
     if (start != 0) {
         Sector mbr{};
@@ -159,7 +175,7 @@ inline Volume format(MemoryCard& card, std::uint32_t start = 0, std::uint32_t cl
     boot[1] = 0x58;
     boot[2] = 0x90;
     put16(boot, 11, 512);
-    boot[13] = 1;
+    boot[13] = static_cast<std::uint8_t>(sectors_per_cluster);
     put16(boot, 14, v.reserved);
     boot[16] = 2;
     boot[21] = 0xF8;

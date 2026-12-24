@@ -3,8 +3,10 @@
 
 #include <fc/arming.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 // At least one test per transition in arming.hpp's table, every way arming must *not* happen, and
 // the reasons it gives.
@@ -70,6 +72,13 @@ TEST_CASE("arming: the throttle must be down", "[arming]") {
     fc::Arming a;
     a.update(rc(false), true, kDt);
     CHECK(hold(a, rc(true, throttle), 0.5F) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
+}
+
+TEST_CASE("arming: a throttle that isn't a number isn't down", "[arming]") {
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true, std::nanf("")), true, kDt) == fc::ArmState::Disarmed);
     CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
 }
 
@@ -288,6 +297,38 @@ TEST_CASE("arming: the throttle limit comes from the config", "[arming]") {
     CHECK(a.update(rc(true, 0.15F), true, kDt) == fc::ArmState::Armed);
 }
 
+namespace {
+
+// The words of every reason not to arm. Every number a reason could be is tried, so that one
+// added later is here too: a number that is no reason reads "?".
+std::vector<std::string> reason_texts() {
+    std::vector<std::string> texts;
+    for (int number = 1; number < 256; ++number) {
+        const std::string text = fc::to_string(static_cast<fc::ArmBlock>(number));
+        if (text != "?") {
+            texts.push_back(text);
+        }
+    }
+    return texts;
+}
+
+} // namespace
+
+TEST_CASE("arming: every reason not to arm has words of its own", "[arming]") {
+    // For the screen that says why the quad won't arm: no two the same, and none left blank.
+    const std::vector<std::string> texts = reason_texts();
+    CHECK(texts.size() >= 8); // the eight there were when this was written
+    for (const std::string& text : texts) {
+        CAPTURE(text);
+        CHECK_FALSE(text.empty());
+        CHECK(std::ranges::count(texts, text) == 1);
+    }
+    CHECK(std::string(fc::to_string(fc::ArmBlock::RunawayTakeoff)) != "?");
+    // A number that is no reason, or no state, isn't given another's name.
+    CHECK(std::string(fc::to_string(static_cast<fc::ArmBlock>(200))) == "?");
+    CHECK(std::string(fc::to_string(static_cast<fc::ArmState>(200))) == "?");
+}
+
 TEST_CASE("arming: every state and reason has a name", "[arming]") {
     CHECK(std::string(fc::to_string(fc::ArmState::Disarmed)) == "disarmed");
     CHECK(std::string(fc::to_string(fc::ArmState::Armed)) == "armed");
@@ -295,6 +336,21 @@ TEST_CASE("arming: every state and reason has a name", "[arming]") {
     CHECK(std::string(fc::to_string(fc::ArmBlock::None)).empty());
     CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::NoLink)).empty());
     CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::SwitchNotCycled)).empty());
+}
+
+TEST_CASE("arming: a failing sensor is the reason, even before the gyro is calibrated",
+          "[arming]") {
+    // The calibration waits for good readings, so with none it never ends: "calibrating" would
+    // be shown for ever, and it asks the pilot only to keep the quad still.
+    fc::Arming a;
+    a.update(rc(false), false, kDt, 0.0F, false);
+    CHECK(a.blocked_by() == fc::ArmBlock::SensorFault);
+    // Good readings, and the calibration still to finish: now that is the reason.
+    a.update(rc(false), false, kDt, 0.0F, true);
+    CHECK(a.blocked_by() == fc::ArmBlock::NotCalibrated);
+    // And a bad reading in the middle of the calibration shows while it lasts.
+    a.update(rc(false), false, kDt, 0.0F, false);
+    CHECK(a.blocked_by() == fc::ArmBlock::SensorFault);
 }
 
 TEST_CASE("arming: not during a sensor fault, and a flip during one doesn't count", "[arming]") {

@@ -37,14 +37,48 @@ TEST_CASE("Each part has the bit the settings link's page gives it") {
     CHECK(bit_of(fw::StartUpPart::ImuBus) == 0x10);
     CHECK(bit_of(fw::StartUpPart::Imu) == 0x20);
     CHECK(bit_of(fw::StartUpPart::ImuInterrupt) == 0x40);
+    CHECK(bit_of(fw::StartUpPart::Clock) == 0x80);
 }
 
-TEST_CASE("Only the motor outputs block arming by themselves") {
+TEST_CASE("Only the motor outputs and the clock block arming by themselves") {
     for (std::uint8_t part = 0; part < fw::kStartUpParts; ++part) {
         fw::StartUp started;
         started.note(static_cast<fw::StartUpPart>(part), false);
-        CHECK(started.blocks_arming() == (part == 0));
+        const bool blocks = static_cast<fw::StartUpPart>(part) == fw::StartUpPart::Motors ||
+                            static_cast<fw::StartUpPart>(part) == fw::StartUpPart::Clock;
+        CHECK(started.blocks_arming() == blocks);
     }
+}
+
+TEST_CASE("Saved settings found damaged block arming, until a save has worked") {
+    fw::StartUp started;
+    started.saved_settings = fw::SettingsLoad::Damaged;
+    CHECK(started.settings_lost());
+    CHECK(started.blocks_arming());
+    CHECK(started.failed() == 0); // not a part that didn't start
+    started.note_saved();
+    CHECK_FALSE(started.settings_lost());
+    CHECK_FALSE(started.blocks_arming());
+    // What this start found is still what STARTUP tells.
+    CHECK(started.saved_settings == fw::SettingsLoad::Damaged);
+}
+
+TEST_CASE("Only damaged settings count as lost: nothing saved, or another list's, still arms") {
+    for (const fw::SettingsLoad load : {fw::SettingsLoad::Loaded, fw::SettingsLoad::Nothing,
+                                        fw::SettingsLoad::OtherList, fw::SettingsLoad::Partly}) {
+        fw::StartUp started;
+        started.saved_settings = load;
+        CHECK_FALSE(started.settings_lost());
+        CHECK_FALSE(started.blocks_arming());
+    }
+}
+
+TEST_CASE("A save doesn't make up for a part that didn't start") {
+    fw::StartUp started;
+    started.note(fw::StartUpPart::Motors, false);
+    started.saved_settings = fw::SettingsLoad::Damaged;
+    started.note_saved();
+    CHECK(started.blocks_arming());
 }
 
 TEST_CASE("With nothing noted, the cause of the restart is unknown") {

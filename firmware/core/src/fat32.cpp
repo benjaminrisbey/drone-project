@@ -124,25 +124,17 @@ bool walk_root(SectorDevice& dev, const Fat32& fs, SectorBuffer buffer, Visit vi
 
 } // namespace
 
-std::optional<Fat32> fat32_mount(SectorDevice& dev, SectorBuffer buffer) noexcept {
-    if (!dev.read(0, buffer)) {
-        return std::nullopt;
-    }
-    std::uint32_t start = 0;
+void VolumeFinder::start() noexcept {
+    fs_ = {};
+    start_ = 0;
+    fsinfo_ = 0;
+    stage_ = Stage::First;
+    state_ = State::Working;
+}
+
+bool VolumeFinder::take_boot_sector(SectorBuffer buffer) noexcept {
     if (!fat32_boot_sector(buffer)) {
-        if (buffer[510] != 0x55 || buffer[511] != 0xAA) {
-            return std::nullopt;
-        }
-        // A partition table: the first partition of a FAT32 type (0x0B, or 0x0C with LBA).
-        for (std::size_t i = 0; i < 4 && start == 0; ++i) {
-            const std::size_t at = 446 + (16 * i);
-            if (buffer[at + 4] == 0x0B || buffer[at + 4] == 0x0C) {
-                start = le32(buffer, at + 8);
-            }
-        }
-        if (start == 0 || !dev.read(start, buffer) || !fat32_boot_sector(buffer)) {
-            return std::nullopt;
-        }
+        return false;
     }
     Fat32 fs;
     fs.sectors_per_cluster = buffer[13];
@@ -150,33 +142,108 @@ std::optional<Fat32> fat32_mount(SectorDevice& dev, SectorBuffer buffer) noexcep
     fs.fat_count = buffer[16];
     const std::uint32_t total = le16(buffer, 19) != 0 ? le16(buffer, 19) : le32(buffer, 32);
     fs.fat_size = le32(buffer, 36);
+    // The flags: bit 7 says the FATs aren't kept alike, and the low four which one is then in
+    // use. We read the first and write them all, so only the first in use will do.
+    const std::uint32_t flags = le16(buffer, 40);
+    if ((flags & 0x0080U) != 0 && (flags & 0x000FU) != 0) {
+        return false;
+    }
     fs.root_cluster = le32(buffer, 44);
     const std::uint32_t fsinfo = le16(buffer, 48);
-    fs.fat_lba = start + reserved;
+    fs.fat_lba = start_ + reserved;
     // In 64 bits: the sizes are the card's word for it, and two that don't fit 32 bits between
     // them must not come out as a small number that puts the data on top of the FAT.
     const std::uint64_t meta = reserved + (std::uint64_t{fs.fat_count} * fs.fat_size);
-    if (total <= meta || start + std::uint64_t{total} > 0xFFFFFFFFULL) {
-        return std::nullopt;
+    if (total <= meta || start_ + std::uint64_t{total} > 0xFFFFFFFFULL) {
+        return false;
     }
-    fs.data_lba = start + static_cast<std::uint32_t>(meta);
+    fs.data_lba = start_ + static_cast<std::uint32_t>(meta);
     fs.clusters = (total - static_cast<std::uint32_t>(meta)) / fs.sectors_per_cluster;
     // FAT32 by the count of clusters, as the specification decides it, and no more than a FAT's
     // entries can number; a FAT big enough for them; and a top folder among them.
     if (fs.clusters < 65525 || fs.clusters > kMostClusters ||
         static_cast<std::uint64_t>(fs.fat_size) * kEntriesPerFatSector < fs.clusters + 2ULL ||
         !valid_cluster(fs, fs.root_cluster)) {
-        return std::nullopt;
+        return false;
     }
-    if (fsinfo != 0 && fsinfo != 0xFFFF && fsinfo < reserved && dev.read(start + fsinfo, buffer) &&
-        fsinfo_sector(buffer)) {
-        fs.fsinfo_lba = start + fsinfo;
-        const std::uint32_t hint = le32(buffer, 492);
-        if (valid_cluster(fs, hint)) {
-            fs.next_free_hint = hint;
+    fs_ = fs;
+    fsinfo_ = fsinfo != 0 && fsinfo != 0xFFFF && fsinfo < reserved ? fsinfo : 0U;
+    return true;
+}
+
+// The card's first sector: a volume's own, if the volume fills the card, or a partition table.
+void VolumeFinder::first_sector(SectorBuffer buffer) noexcept {
+    if (fat32_boot_sector(buffer)) {
+        boot_sector(buffer);
+        return;
+    }
+    if (buffer[510] != 0x55 || buffer[511] != 0xAA) {
+        state_ = State::Failed;
+        return;
+    }
+    // A partition table: the first partition of a FAT32 type (0x0B, or 0x0C with LBA).
+    for (std::size_t i = 0; i < 4 && start_ == 0; ++i) {
+        const std::size_t at = 446 + (16 * i);
+        if (buffer[at + 4] == 0x0B || buffer[at + 4] == 0x0C) {
+            start_ = le32(buffer, at + 8);
         }
     }
-    return fs;
+    if (start_ == 0) {
+        state_ = State::Failed;
+    } else {
+        stage_ = Stage::Partition;
+    }
+}
+
+// The volume's first sector: then FSInfo's, if it has one.
+void VolumeFinder::boot_sector(SectorBuffer buffer) noexcept {
+    if (!take_boot_sector(buffer)) {
+        state_ = State::Failed;
+    } else if (fsinfo_ != 0) {
+        stage_ = Stage::FsInfo;
+    } else {
+        state_ = State::Done;
+    }
+}
+
+VolumeFinder::State VolumeFinder::step(SectorDevice& dev, SectorBuffer buffer) noexcept {
+    if (state_ != State::Working) {
+        return state_;
+    }
+    const std::uint32_t lba =
+        stage_ == Stage::First ? 0U : start_ + (stage_ == Stage::FsInfo ? fsinfo_ : 0U);
+    const bool read = dev.read(lba, buffer);
+    if (stage_ == Stage::FsInfo) {
+        // The last, and the one a volume can do without: an FSInfo that can't be read, or isn't
+        // one, is left alone.
+        if (read && fsinfo_sector(buffer)) {
+            fs_.fsinfo_lba = lba;
+            const std::uint32_t hint = le32(buffer, 492);
+            if (valid_cluster(fs_, hint)) {
+                fs_.next_free_hint = hint;
+            }
+        }
+        state_ = State::Done;
+    } else if (!read) {
+        state_ = State::Failed;
+    } else if (stage_ == Stage::First) {
+        first_sector(buffer);
+    } else {
+        boot_sector(buffer);
+    }
+    return state_;
+}
+
+std::optional<Fat32> fat32_mount(SectorDevice& dev, SectorBuffer buffer) noexcept {
+    VolumeFinder finder;
+    finder.start();
+    while (finder.step(dev, buffer) == VolumeFinder::State::Working) {
+        // three steps at most
+    }
+    if (finder.state() != VolumeFinder::State::Done) {
+        return std::nullopt;
+    }
+    return finder.volume();
 }
 
 std::optional<std::size_t> fat32_logs(SectorDevice& dev, const Fat32& fs, std::span<LogFile> out,
@@ -266,6 +333,32 @@ void FileReader::open(const Fat32& fs, const LogFile& file) noexcept {
     fat_held_ = false;
 }
 
+// Moves along the file's chain to its `want`th cluster, from the start again if that is behind:
+// false if the chain isn't one, a FAT sector couldn't be read, or `steps`, which counts them
+// for the whole of one read(), has reached the most a call may take.
+bool FileReader::follow_chain(SectorDevice& dev, std::uint32_t want, SectorBuffer fat_buffer,
+                              std::uint32_t& steps) noexcept {
+    if (want < cluster_index_) {
+        cluster_index_ = 0;
+        cluster_ = file_.first_cluster;
+    }
+    while (cluster_index_ < want) {
+        if (!valid_cluster(fs_, cluster_)) {
+            return false; // before its FAT entry is looked for
+        }
+        if (steps++ >= kMostChainSteps) {
+            return false; // far enough for one call: the next goes on from here
+        }
+        const auto next = fat_entry(dev, fs_, cluster_, fat_buffer, fat_held_lba_, fat_held_);
+        if (!next || !valid_cluster(fs_, *next)) {
+            return false;
+        }
+        cluster_ = *next;
+        ++cluster_index_;
+    }
+    return valid_cluster(fs_, cluster_);
+}
+
 std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t offset,
                                             std::span<std::uint8_t> out, SectorBuffer sector,
                                             SectorBuffer fat_buffer) noexcept {
@@ -275,6 +368,7 @@ std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t off
     const std::size_t n = std::min<std::size_t>(out.size(), file_.size - offset);
     const std::uint32_t cluster_bytes = fs_.cluster_bytes();
     std::size_t copied = 0;
+    std::uint32_t steps = 0; // along the chain, in this call
     while (copied < n) {
         const std::uint32_t pos = offset + static_cast<std::uint32_t>(copied);
         const std::uint32_t want = pos / cluster_bytes;
@@ -283,22 +377,7 @@ std::optional<std::size_t> FileReader::read(SectorDevice& dev, std::uint32_t off
         if (want >= fs_.clusters) {
             return std::nullopt;
         }
-        if (want < cluster_index_) {
-            cluster_index_ = 0;
-            cluster_ = file_.first_cluster;
-        }
-        while (cluster_index_ < want) {
-            if (!valid_cluster(fs_, cluster_)) {
-                return std::nullopt; // before its FAT entry is looked for
-            }
-            const auto next = fat_entry(dev, fs_, cluster_, fat_buffer, fat_held_lba_, fat_held_);
-            if (!next || !valid_cluster(fs_, *next)) {
-                return std::nullopt;
-            }
-            cluster_ = *next;
-            ++cluster_index_;
-        }
-        if (!valid_cluster(fs_, cluster_)) {
+        if (!follow_chain(dev, want, fat_buffer, steps)) {
             return std::nullopt;
         }
         const std::uint32_t lba = fs_.cluster_lba(cluster_) +
@@ -625,12 +704,16 @@ void LogFileWriter::start_record(bool final) noexcept {
     target_size_ = static_cast<std::uint32_t>(final ? head_ : std::min(tail_, head_));
     target_clusters_ = clusters_for(target_size_);
     if (target_clusters_ > recorded_clusters_) {
-        // From the sector with the last cluster chained so far, whose entry changes from "last"
-        // to the next, to the sector with the new last.
+        // From the sector with the new last cluster down to the one with the last cluster
+        // chained so far, whose entry changes from "last" to the next. The highest first: the
+        // new clusters are marked taken, and chained to their end, before the sector that
+        // joins them to the file is written. Lowest first, a power cut between two sectors
+        // left the file's chain leading into clusters the FAT still called free, where the
+        // next log would have been put.
         const std::uint32_t from =
             plan_.first_cluster + std::max<std::uint32_t>(recorded_clusters_, 1U) - 1U;
-        fat_sector_ = fat_sector_of(from);
-        fat_end_ = fat_sector_of(plan_.first_cluster + target_clusters_ - 1U);
+        fat_sector_ = fat_sector_of(plan_.first_cluster + target_clusters_ - 1U);
+        fat_end_ = fat_sector_of(from);
         fat_copy_ = 0;
         stage_ = Stage::Fat;
     } else {
@@ -752,8 +835,8 @@ void LogFileWriter::next_stage() noexcept {
             break;
         }
         fat_copy_ = 0;
-        if (fat_sector_ < fat_end_) {
-            ++fat_sector_;
+        if (fat_sector_ > fat_end_) {
+            --fat_sector_;
             break;
         }
         recorded_clusters_ = target_clusters_;
@@ -823,15 +906,18 @@ void LogFileWriter::poll(AsyncSectorDevice& dev, std::uint32_t now_ms) noexcept 
         (void)start_meta(dev);
         return;
     }
-    if (start_data(dev, now_ms)) {
+    // Records: every kRecordEveryMs while bytes have gone since the last, and the last once all
+    // the bytes are on the card. One that is due goes before more data. Data first, a card slow
+    // enough to have a write's worth always waiting (16 sectors of a log come in 0.22 s) never
+    // got a record at all: its folder went on saying no bytes, and a battery pulled left no file.
+    const bool record_due = state_ == State::Logging && std::min(tail_, head_) > recorded_size_ &&
+                            now_ms - last_record_ms_ >= kRecordEveryMs;
+    if (!record_due && start_data(dev, now_ms)) {
         return;
     }
-    // Records: every kRecordEveryMs while bytes have gone since the last, and the last once all
-    // the bytes are on the card.
     if (state_ == State::Ending && tail_ >= head_) {
         start_record(true);
-    } else if (std::min(tail_, head_) > recorded_size_ &&
-               now_ms - last_record_ms_ >= kRecordEveryMs) {
+    } else if (record_due) {
         start_record(false);
     } else {
         return;

@@ -118,14 +118,22 @@ payload is, all big-endian:
 | 4 to 6 | The mAh drawn | 0, for the same reason |
 | 7 | What is left, in % | From the voltage, between 3.3 and 4.3 V a cell |
 
-`crsf_pack_battery()` writes it, and `fw::BatteryGauge` works out the numbers. It counts the
-cells, as Betaflight does, as the voltage over 4.3 V plus one, once the voltage has settled after
-the pack goes in. On USB alone the pin reads a volt or two, which counts as no pack: 0 %.
+`crsf_pack_battery()` writes it, and `fw::BatteryGauge` works out the numbers. What is left
+goes by the pack's cells, which the board says: `kBatteryCells` in its `board.hpp`, 6 on the
+Lucid. On USB alone the pin reads a volt or two, which counts as no pack: 0 %.
+
+A board that says 0 cells has them counted, as Betaflight does by default: the voltage over
+4.3 V plus one, once the voltage has settled after the pack goes in. That is only right for a
+pack that goes in nearly full. A 6-cell pack plugged in at 21.4 V or less, one already flown,
+counts as 5 cells: Bat% then reads 98 where 26 is right, and still 66 with the pack empty. The
+other way round, a smaller pack than the board says reads 0 %.
 
 The firmware sends it at most ten times a second, and only just after a frame of channels has
 come in, so none goes out while the link is down. EdgeTX shows it as the sensors **RxBt** (the
 voltage), **Curr**, **Capa** and **Bat%**, once Telemetry → Discover new has found them. A
-low-battery alarm is then set on the radio: our quad has no beeper.
+low-battery alarm is then set on the radio: our quad has no beeper. Set it on **RxBt**, the
+voltage, which is measured and doesn't depend on how many cells anything thinks the pack has:
+21.0 V is 3.5 V a cell on 6 cells.
 
 ## Not done yet
 
@@ -137,8 +145,16 @@ sends only the battery.
 
 - **The parser finds a frame by its first byte, `0xC8`.** A length below 2 or above 62 means it
   wasn't a frame after all, and the parser starts again from the length byte, in case that's
-  the next `0xC8`. After a bad CRC it carries on from the byte after the dropped frame. It
-  doesn't look back, so a real frame that began inside the dropped one is lost too.
+  the next `0xC8`. After a bad CRC it gives up only that `0xC8`, and looks for the next one in
+  the bytes that followed it, so a real frame that began inside the dropped one is still read.
+- **That is what keeps it in step at 1000 Hz.** `0xC8` turns up inside frames too. A parser
+  that begins at one of those, and gives up every byte the bad CRC covered, can begin at the
+  same wrong place in the next frame, and the next. With the sticks held still every frame is
+  the same, and at 1000 Hz no pause sets them apart, so no frame was read again until a stick
+  moved. Of 200 000 sets of positions tried, with the four sticks anywhere and the switches at
+  an end or the middle, 142 held the parser out of step that way (1 in 1400); with all 16
+  channels anywhere, 1 in 100; with the sticks centred, none. The unit tests have six such
+  sets.
 - **A frame whose bytes pause is dropped.** The receiver sends a frame's bytes back to back, so
   a pause of more than 0.5 ms in the middle of one (`kCrsfMaxPauseUs`) means a byte was lost,
   and the parser starts again with the byte after the pause. Counting bytes alone, it would
@@ -146,7 +162,8 @@ sends only the battery.
   every channel after the lost byte read 8 bits out: the unit tests have a frame that reads
   full roll, full throttle and ARM off that way. Betaflight checks for the same thing (a
   frame must be whole within 1.75 ms of its first byte). Ours works up to ExpressLRS's
-  500 Hz; at 1000 Hz the pause between frames is shorter than 0.5 ms. Each byte is timed by
+  500 Hz; at 1000 Hz the pause between frames is shorter than 0.5 ms, so a lost byte isn't
+  caught there, and the one time in 256 can happen. Each byte is timed by
   the serial port's interrupt as it arrives (`hal::Uart::read`), not when the loop collects
   it: a slow pass of the loop would otherwise look like a pause, and a queue of bytes
   collected in one go would hide one.
@@ -155,5 +172,6 @@ sends only the battery.
   aren't used, and it doesn't keep the link up.
 - **The serial port's queue holds about 12 ms of bytes at 420 000 baud,** so the loop has to
   collect them at least that often. It collects them every time round.
-- **Frames with a bad CRC are counted** (`crc_errors()`). So far only the self-test prints the
-  count.
+- **Frames with a bad CRC are counted** (`crc_errors()`), once each: a false start met while
+  looking for the next frame after one isn't counted again. So far only the self-test prints
+  the count.

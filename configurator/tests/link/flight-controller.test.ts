@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   calibrateAccelerometer,
@@ -7,6 +9,7 @@ import {
   readStartUp,
   resetToDefaults,
   save,
+  SAVE_TIMEOUT_MS,
   sayHello,
   setMotorDirection,
   setValue,
@@ -190,7 +193,7 @@ describe('sayHello', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 5,
+        listVersion: 6,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -198,7 +201,7 @@ describe('sayHello', () => {
     )
 
     await failed
-    await expect(greeting).rejects.toMatchObject({ listVersion: 5 })
+    await expect(greeting).rejects.toMatchObject({ listVersion: 6 })
   })
 })
 
@@ -326,14 +329,60 @@ describe('calibrateAccelerometer', () => {
 })
 
 describe('save', () => {
-  it('waits up to 3 s for the answer', async () => {
+  /** A file of the firmware's, as text. */
+  function firmwareFile(path: string): string {
+    return readFileSync(
+      new URL(`../../../firmware/${path}`, import.meta.url),
+      'utf8',
+    )
+  }
+
+  /** The number a constant of the firmware's is given, where it is declared. */
+  function firmwareNumber(source: string, name: string): number {
+    const found = new RegExp(`\\b${name} = (\\d+);`).exec(source)
+    if (!found) throw new Error(`the firmware's ${name} wasn't found`)
+    return Number(found[1])
+  }
+
+  it('waits for the answer for as long as it is given, and asks once', async () => {
     vi.useFakeTimers()
     const transport = new TestTransport()
     const saving = save(new Link(transport))
-    await vi.advanceTimersByTimeAsync(2900)
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS - 1)
     expect(transport.written).toHaveLength(1)
 
     transport.answer('>', SAVE)
     await expect(saving).resolves.toBeUndefined()
+  })
+
+  it('is given longer than the firmware gives its flash, so a save still running is never asked for again', () => {
+    // The flash driver's save: a wait for the flash to be free, then the erase, each given up
+    // after kEraseMostMs; then the record a flash word at a time, each given up after
+    // kWordMostMs. Either way the firmware answers then. A page that asks again before that is
+    // refused, because a save is running, and the save is stored all the same.
+    const driver = firmwareFile('chip/stm32h7/system.cpp')
+    const eraseMostMs = firmwareNumber(driver, 'kEraseMostMs')
+    const wordMostMs = firmwareNumber(driver, 'kWordMostMs')
+    const flashWordBytes = firmwareNumber(driver, 'kFlashWordBytes')
+    // The record's size is worked out from the number of settings. If that sum changes, so
+    // must the one below.
+    const store = firmwareFile('core/include/fw/settings_store.hpp')
+    expect(store).toContain(
+      'kSettingsRecordSize = 4 + 2 + (8 * kSettingCount) + 4;',
+    )
+    const settingCount = firmwareNumber(
+      firmwareFile('core/include/fw/settings.hpp'),
+      'kSettingCount',
+    )
+    const flashWords = Math.ceil(
+      (4 + 2 + 8 * settingCount + 4) / flashWordBytes,
+    )
+    const firmwareMostMs = 2 * eraseMostMs + flashWords * wordMostMs
+
+    expect(eraseMostMs).toBeGreaterThan(0)
+    expect(flashWords).toBeGreaterThan(0)
+    // A second to spare for the two checks of the sector, which wait for nothing, and for the
+    // answer's way here.
+    expect(SAVE_TIMEOUT_MS).toBeGreaterThanOrEqual(firmwareMostMs + 1000)
   })
 })

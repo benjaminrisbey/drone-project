@@ -24,8 +24,12 @@ A new board on a chip family we already have needs, in `firmware/bsp/<board>/`:
    relative to the quad, which IMU driver to use, the motor pins, their alternate function
    and protocol (`kMotorPins`, `kMotorPinsAf`, `kMotorProtocol`), and whether the chip has a
    loader of its own on the settings link's cable for the firmware to restart into when
-   [asked](3-settings-link.md#the-loader) (`kHasLoader`, `restart_into_loader()`). `main.cpp`
-   and the board's `motors.cpp` won't build without them.
+   [asked](3-settings-link.md#the-loader) (`kHasLoader`, `restart_into_loader()`). Also the
+   cells of the pack the quad flies on (`kBatteryCells`, or 0 to have them
+   [counted](../protocols/1-crsf.md#telemetry)), and `clock_as_designed()`, which says whether
+   `init()` got the chip to the speed it set out for: `main.cpp` asks, and
+   [won't arm](3-settings-link.md#what-didnt-start) otherwise. `main.cpp` and the board's
+   `motors.cpp` won't build without them.
 
     The settings port is a serial port (`hal::Uart`) on a board with a serial-to-USB chip
     between it and the computer. On a board whose USB socket
@@ -68,7 +72,7 @@ A board whose settings port is the chip's own USB socket needs a seventh, `usb.c
 
 A board that measures its battery with the chip's analog-to-digital converter needs `adc.cpp`,
 for `firmware/hal/adc.hpp`, and asks for it the same way: the Lucid's line is
-`set(BOARD_CHIP_EXTRAS adc usb)`. The H7's is written.
+`set(BOARD_CHIP_EXTRAS adc sdmmc usb)`. The H7's is written.
 
 `main.cpp` needs all six, so until they are written the board builds a first program of its own
 instead. Its `board.cmake` lists the chip files that exist in `BOARD_CHIP_FILES` and the

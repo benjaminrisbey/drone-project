@@ -74,7 +74,10 @@ proto::BlackboxMain flight_log_frame(std::uint32_t iteration, const FlightLogSte
 proto::BlackboxSlow flight_log_slow(const FlightLogStep& step) noexcept {
     const fc::State& s = *step.state;
     const bool failsafe = s.arm_state == fc::ArmState::Failsafe;
-    return {.flight_mode_flags = (s.mode == fc::Mode::Angle ? proto::kBlackboxAngleMode : 0U) |
+    // In failsafe it is armed still: the motors may be turning.
+    const bool armed = s.arm_state != fc::ArmState::Disarmed;
+    return {.flight_mode_flags = (armed ? proto::kBlackboxArmMode : 0U) |
+                                 (s.mode == fc::Mode::Angle ? proto::kBlackboxAngleMode : 0U) |
                                  (failsafe ? proto::kBlackboxFailsafeMode : 0U),
             .failsafe_phase =
                 failsafe ? proto::kBlackboxFailsafeRxLossDetected : proto::kBlackboxFailsafeIdle,
@@ -194,6 +197,29 @@ bool FlightLog::put(std::span<const std::uint8_t> bytes) noexcept {
     return true;
 }
 
+// The step's main frame, and only if it surely fits: one encoded and then left out would leave
+// the reader's history behind the encoder's. If not, the next one that fits starts afresh, and
+// says first that frames were left out: Betaflight's decoder reads nothing more of a log whose
+// loop count jumps 5000 steps unannounced.
+void FlightLog::main_frame(const FlightLogStep& step) noexcept {
+    const std::size_t needed =
+        proto::kBlackboxMaxFrame + (gap_ ? proto::kBlackboxResumeEventMax : 0U);
+    if (writer_.room() < needed) {
+        ++dropped_;
+        encoder_.reset();
+        gap_ = true;
+        return;
+    }
+    if (gap_) {
+        const std::size_t resumed =
+            proto::BlackboxEncoder::resume_event(iteration_, step.time_us, frame_);
+        (void)put(std::span{frame_}.first(resumed));
+        gap_ = false;
+    }
+    const std::size_t n = encoder_.main(flight_log_frame(iteration_, step), frame_);
+    (void)put(std::span{frame_}.first(n));
+}
+
 void FlightLog::step(const FlightLogStep& step, const fc::Config& cfg,
                      std::uint32_t now_ms) noexcept {
     const fc::ArmState state = step.state->arm_state;
@@ -205,6 +231,7 @@ void FlightLog::step(const FlightLogStep& step, const fc::Config& cfg,
         logging_ = true;
         iteration_ = 0;
         dropped_ = 0;
+        gap_ = false;
         encoder_.reset();
         if (!prepared_for(step.config_version)) {
             prepare(cfg, step.config_version);
@@ -219,17 +246,9 @@ void FlightLog::step(const FlightLogStep& step, const fc::Config& cfg,
     }
 
     if (logging_ && flying) {
-        // A frame every steps_a_frame_ steps, and only if it surely fits: one encoded and then
-        // left out would leave the reader's history behind the encoder's. If not, the next one
-        // that fits starts afresh.
+        // A frame every steps_a_frame_ steps.
         if (iteration_ % steps_a_frame_ == 0) {
-            if (writer_.room() >= proto::kBlackboxMaxFrame) {
-                const std::size_t n = encoder_.main(flight_log_frame(iteration_, step), frame_);
-                (void)put(std::span{frame_}.first(n));
-            } else {
-                ++dropped_;
-                encoder_.reset();
-            }
+            main_frame(step);
         }
         ++iteration_;
         const proto::BlackboxSlow slow = flight_log_slow(step);

@@ -37,6 +37,7 @@ import {
 } from './helpers/faults.ts'
 import { examplePacket } from './helpers/packets.ts'
 import {
+  CLOCK_AND_DAMAGED_FIELDS,
   START_UP_FAILURES_FIELDS,
   STARTED_WELL_FIELDS,
 } from './helpers/start-up.ts'
@@ -161,6 +162,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       ['startup reply', []],
       ['startup reply failures', ['--startup-failures']],
       ['startup reply partly', ['--startup-partly']],
+      ['startup reply clock', ['--startup-clock']],
     ])(
       '%s: the firmware sends the same report as the same bytes',
       async (name, bridgeArguments) => {
@@ -221,7 +223,7 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
     it('hello: the version of the list, the board and the firmware', async () => {
       const hello = await sayHello(new Link(board()))
       expect(hello).toMatchObject({
-        listVersion: 4,
+        listVersion: 5,
         firmwareVersion: '0.1.0',
         board: 'TBS-LUCID-H7',
       })
@@ -353,6 +355,9 @@ describe.skipIf(bridgePath === '')('against the firmware’s own code', () => {
       expect(await readStartUp(new Link(board()))).toEqual(STARTED_WELL_FIELDS)
       expect(await readStartUp(new Link(board('--startup-failures')))).toEqual(
         START_UP_FAILURES_FIELDS,
+      )
+      expect(await readStartUp(new Link(board('--startup-clock')))).toEqual(
+        CLOCK_AND_DAMAGED_FIELDS,
       )
     })
 

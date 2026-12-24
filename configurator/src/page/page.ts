@@ -1,6 +1,6 @@
 // The page: what each button does, and what is shown when.
 
-import { backupText, readBackup } from './backup.ts'
+import { backupText, readBackup, restoreReport } from './backup.ts'
 import { byId, make } from './dom.ts'
 import { describeFault } from './fault.ts'
 import { describeStartUp } from './start-up.ts'
@@ -54,6 +54,11 @@ interface Connection {
 
 const LIVE_EVERY_MS = 100
 const BACKUP_FILE_NAME = 'drone-settings.txt'
+/**
+ * A file bigger than this isn't read as a backup. One is a thousand bytes or so: a file a
+ * thousand times that was chosen by mistake, and reading it through would hold the page still.
+ */
+const BACKUP_FILE_MOST_BYTES = 1_000_000
 /**
  * How often the motor test asks again while a motor should turn. The flight controller holds
  * each request for 500 ms, which leaves room for a few answers that are slow to come.
@@ -344,13 +349,53 @@ export function startPage(parts: PageParts): () => void {
 
   function saveSettings(): Promise<void> {
     return run(async (current) => {
-      await save(current.link)
+      try {
+        await save(current.link)
+      } catch (error) {
+        if (error instanceof LinkError && error.failure === 'refused') {
+          return whySaveWasRefused(current)
+        }
+        throw error
+      }
       return 'Saved. The settings are kept when the power goes off.'
     })
   }
 
+  /**
+   * A refused SAVE doesn't say why, and there are two reasons that call for different things.
+   * The firmware starts no save unless it is disarmed, which a live reading tells. Otherwise it
+   * tried, or was busy, and its answer is the same for a save its flash failed.
+   */
+  async function whySaveWasRefused(current: Connection): Promise<string> {
+    const live = await readLive(current.link)
+    if (connection === current) showReading(live)
+    if (live.state !== 'disarmed') {
+      return 'Not saved: the drone is armed or in failsafe. It saves only while disarmed.'
+    }
+    return (
+      'Not saved, though the drone is disarmed: the flight controller was busy with ' +
+      'something else, or its flash memory failed. It still holds the settings, until the ' +
+      'power goes off. Press Save again in a few seconds. If that fails too, keep them ' +
+      'with “Save settings to a file”.'
+    )
+  }
+
   async function reset(): Promise<void> {
-    if (!window.confirm('Put every setting back to its default?')) return
+    // The question holds this page's script still for as long as it is up, the motor test's
+    // requests with it, and the flight controller stops the motors by itself half a second
+    // after the last one. With a slider left up, they started again the moment the question
+    // was answered with Cancel. So the question closes the test, as everything else that
+    // interrupts it does.
+    const wasTurning = sliderValues().some((value) => value > 0)
+    zeroSliders()
+    if (!window.confirm('Put every setting back to its default?')) {
+      if (wasTurning && connection) {
+        note.textContent =
+          'The motors were stopped while the question was showing. ' +
+          'Move a slider to start again.'
+      }
+      return
+    }
     await run(async (current) => {
       await resetToDefaults(current.link)
       await showWhatItHolds(current)
@@ -551,6 +596,12 @@ export function startPage(parts: PageParts): () => void {
   async function restore(): Promise<void> {
     const file = restoreInput.files?.[0]
     if (!file) return
+    // Cleared so that choosing the same file again is noticed.
+    restoreInput.value = ''
+    if (file.size > BACKUP_FILE_MOST_BYTES) {
+      note.textContent = `${file.name} is too big to be a file of settings. Nothing was loaded.`
+      return
+    }
     let backup
     try {
       backup = readBackup(await file.text())
@@ -560,32 +611,15 @@ export function startPage(parts: PageParts): () => void {
     }
     if (!connection) return
 
-    const loaded = new Set<string>()
     for (const setting of connection.settings) {
       const text = backup.values.get(setting.name)
-      if (text === undefined) continue
-      inputFor(groups, setting).value = text
-      loaded.add(setting.name)
+      if (text !== undefined) inputFor(groups, setting).value = text
     }
-    const unknown = [...backup.values.keys()].filter(
-      (name) => !loaded.has(name),
+    note.textContent = restoreReport(
+      file.name,
+      backup,
+      connection.settings.map((setting) => setting.name),
     )
-
-    const report = [
-      `Loaded ${count(loaded.size, 'setting')} from ${file.name}.`,
-      'Nothing is sent until you press Write.',
-    ]
-    if (unknown.length > 0) {
-      report.push(`The flight controller has no ${unknown.join(', ')}.`)
-    }
-    if (backup.unreadable.length > 0) {
-      report.push(
-        `These lines couldn't be read: ${backup.unreadable.join('; ')}.`,
-      )
-    }
-    note.textContent = report.join(' ')
-    // Cleared so that choosing the same file again is noticed.
-    restoreInput.value = ''
     refresh()
   }
 

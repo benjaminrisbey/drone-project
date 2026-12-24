@@ -31,12 +31,24 @@ export function showWithUnit(value: number, unit: string): string {
   return unit === '' ? showValue(value) : `${showValue(value)} ${unit}`
 }
 
+/**
+ * A number written in decimal: 12, -0.5, .5 or 1e-3. Number() alone would also read 0x10 as 16
+ * and an empty box as 0.
+ */
+const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i
+
 /** Reads the text typed for a setting: no change, a new value, or something that can't be sent. */
 export function readTyped(setting: Setting, text: string): Typed {
-  const value = Math.fround(Number(text))
-  if (text.trim() === '' || Number.isNaN(value)) {
-    return { kind: 'invalid', problem: 'not a number' }
+  const typed = text.trim()
+  if (!DECIMAL.test(typed)) {
+    // 0,005 is how much of the world writes it, and 1,200 how the rest writes a thousand: the
+    // page can't tell which a comma is, so it takes neither.
+    const problem = typed.includes(',')
+      ? 'not a number: decimals take a point, as in 0.5'
+      : 'not a number'
+    return { kind: 'invalid', problem }
   }
+  const value = Math.fround(Number(typed))
   if (value < setting.lowest || value > setting.highest) {
     const lowest = showValue(setting.lowest)
     const highest = showValue(setting.highest)

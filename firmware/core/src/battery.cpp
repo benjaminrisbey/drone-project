@@ -123,8 +123,10 @@ void BatteryGauge::update(std::uint16_t pack_mv, std::uint32_t now_ms) noexcept 
         return;
     }
     if (cells_ == 0 && from_a_pack(mv_)) {
-        const std::uint32_t cells = (static_cast<std::uint32_t>(mv_) / kCellFullMv) + 1U;
-        cells_ = static_cast<std::uint8_t>(std::min<std::uint32_t>(cells, kMostCells));
+        const std::uint32_t counted = (static_cast<std::uint32_t>(mv_) / kCellFullMv) + 1U;
+        cells_ = pack_cells_ != 0
+                     ? pack_cells_
+                     : static_cast<std::uint8_t>(std::min<std::uint32_t>(counted, kMostCells));
     } else if (cells_ != 0 && !from_a_pack(mv_)) {
         cells_ = 0;
     }

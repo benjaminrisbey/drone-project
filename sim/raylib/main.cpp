@@ -28,6 +28,7 @@
 #include <raylib.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <optional>
 #include <vector>
 
@@ -100,6 +101,14 @@ void run() {
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(kWindowWidth, kWindowHeight, "drone sim");
+    if (!IsWindowReady()) {
+        // No screen to open a window on: the dev container, or a shell on another computer.
+        // raylib has said why, above. Carrying on crashed at the first thing that needs a window.
+        std::fputs("drone_sim: couldn't open a window. It needs a screen: run it on the computer "
+                   "you are sitting at, not in the dev container or over a remote shell.\n",
+                   stderr);
+        return 1;
+    }
     SetWindowMinSize(kWindowWidth / 2, kWindowHeight / 2);
     sim::set_up_joystick();
     const int refresh = GetMonitorRefreshRate(GetCurrentMonitor());

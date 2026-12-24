@@ -31,5 +31,8 @@ catch_discover_tests(firmware_tests)
 
 # The program that scripts/check-settings-link.sh runs the settings page's own code against.
 add_subdirectory(settings_link)
-# And the one scripts/check-flight-log.sh logs a simulated flight with.
-add_subdirectory(flight_log)
+# And the one scripts/check-flight-log.sh logs a simulated flight with. It flies the simulator,
+# so a build without one (-DDRONE_BUILD_SIM=OFF) has none: the configure step failed on it.
+if(TARGET sim_core)
+  add_subdirectory(flight_log)
+endif()

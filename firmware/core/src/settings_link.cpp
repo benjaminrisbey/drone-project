@@ -103,7 +103,7 @@ std::size_t SettingsLink::handle(const proto::MspPacket& request,
 }
 
 bool SettingsLink::unsaved() const noexcept {
-    return !same_settings(host_.config(), saved_);
+    return save_lost_ || !same_settings(host_.config(), saved_);
 }
 
 bool SettingsLink::hello(proto::ByteWriter& reply) const noexcept {
@@ -243,6 +243,9 @@ std::size_t SettingsLink::poll(std::span<std::uint8_t> out) noexcept {
     if (stored) {
         saved_ = being_saved_;
     }
+    // A save that began and didn't end well has erased what was stored before it: until one
+    // works, nothing is saved, whatever saved_ says.
+    save_lost_ = !stored;
     return proto::msp_encode(stored ? proto::MspDirection::Reply : proto::MspDirection::Refusal,
                              kMsgSave, {}, out);
 }

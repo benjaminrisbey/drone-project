@@ -60,6 +60,11 @@ yaw torque = −spin × rotor inertia × change in rotor speed, per second
 Each step (125 µs) updates velocity and turn rate, then position and attitude from the new values
 (semi-implicit Euler, steadier than plain Euler).
 
+A position is a `float`, and far from the pad a float is coarse: 100 m out it changes in steps
+of 7.6 µm, more than a slow quad moves in one step. So what the position can't take of a step
+is kept and added to the next (`move()`, `QuadState::position_carry_m`). Without it a quad
+drifting at 2 cm/s there didn't move at all.
+
 ## The flat ground
 
 - **Coming down faster than 0.5 m/s,** whatever the thrust, the quad bounces as off a wall

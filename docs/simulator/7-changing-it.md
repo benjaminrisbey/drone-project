@@ -64,7 +64,7 @@ build/host-debug/tests/sim_tests "[angle mode]"
 
 | Tests | Tags |
 |---|---|
-| Flights | `[acro]`, `[angle mode]`, `[failsafe]`, `[estimate]`, `[filtered loop]`, `[controller_in_sim]` |
+| Flights | `[acro]`, `[angle mode]`, `[failsafe]`, `[runaway in flight]`, `[estimate]`, `[filtered loop]`, `[controller_in_sim]` |
 | Hitting things, alone and in flight | `[bounce]`, `[floors]`, `[foliage]` |
 | The other parts | Named after the part: `[quad]`, `[motor]`, `[imu]`, `[mixer on quad]` and so on |
 | The windows' frames | `[to_screen]` (raylib), `[unreal_frames]` (Unreal) |

@@ -76,6 +76,29 @@ TEST_CASE("pid I is held within plus or minus i_limit", "[pid]") {
     CHECK_THAT(pid.terms().i, WithinAbs(-0.3, 1e-6));
 }
 
+TEST_CASE("pid with an I limit below 0 gathers no I term", "[pid]") {
+    // As with a limit of 0. Its sign isn't taken off and used: a setting that is wrong does
+    // nothing.
+    fc::Pid pid(i_only(10.0F, -0.3F));
+    for (int i = 0; i < 1000; ++i) {
+        pid.update(100.0F, 0.0F, kDt);
+        REQUIRE(pid.terms().i == 0.0F);
+    }
+    for (int i = 0; i < 1000; ++i) {
+        pid.update(-100.0F, 0.0F, kDt);
+        REQUIRE(pid.terms().i == 0.0F);
+    }
+    // And set_gains with one clears what was gathered.
+    fc::Pid gathered(i_only(10.0F, 0.3F));
+    for (int i = 0; i < 1000; ++i) {
+        gathered.update(100.0F, 0.0F, kDt);
+    }
+    REQUIRE(gathered.terms().i > 0.2F);
+    gathered.set_gains(i_only(10.0F, -0.3F));
+    gathered.update(0.0F, 0.0F, kDt);
+    CHECK(gathered.terms().i == 0.0F);
+}
+
 TEST_CASE("pid I starts unwinding as soon as the error changes sign (no windup)", "[pid]") {
     fc::Pid pid(i_only(10.0F, 0.3F));
     for (int i = 0; i < 10000; ++i) {

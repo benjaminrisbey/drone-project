@@ -17,7 +17,7 @@ The code is in
 
 ```mermaid
 flowchart LR
-    imu["IMU"] -->|"SPI, 1000 samples a second"| step["One step:<br>FlightController"]
+    imu["IMU"] -->|"SPI, 8000 samples a second"| step["One step:<br>FlightController"]
     receiver["Receiver"] -->|CRSF| step
     step -->|DShot| esc["ESC"]
     page["Settings page"] <-->|MSP| step
@@ -51,6 +51,11 @@ controller treats each as a sensor fault: it flies on the last good reading for 
 stops the motors, and the ARM switch and failsafe keep working. The IMU takes over again with
 its next sample.
 
+A reading whose bytes are all `0xFF`, or all `0x00`, is a sensor fault too. That is what the
+bus reads when the IMU's data line has come loose or its supply has gone, and decoded it would
+be a gyro at rest on every axis, which the controller would otherwise fly on
+(`fw::imu_bytes_plausible`, called by the IMU's driver).
+
 Each step feeds the chip's **watchdog**. If no step runs for 250 ms, the watchdog restarts the
 chip, which comes back disarmed with the motors stopped. Nothing else feeds it. A save is taken
 a step at a time and never waits for the flash. The loop reads the microSD card for 75 ms a
@@ -72,18 +77,20 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    full speed, then `hal::time_init()` starts the microsecond counter and the millisecond tick.
 3. **Motors.** The outputs start, sending "stop", so the ESC sees a valid signal early. Whether
    this part and each one below started is kept, for the settings page to ask about
-   ([What didn't start](3-settings-link.md#what-didnt-start)).
+   ([What didn't start](3-settings-link.md#what-didnt-start)). So is whether step 2 got the
+   chip to the board's full speed, from its crystal: if not, the firmware runs on, to say so,
+   but won't arm.
 4. **What the last run left.** If it ended in a [crash](#when-the-program-crashes), the fault
    handler's record is taken from RAM, for the settings page to ask about. And the chip's own
    note of why it restarted is taken, which is all a watchdog restart leaves.
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
    a firmware with none of this list's settings, or they are damaged, the defaults are used.
    If they were saved from a different list, the settings both have are loaded. Which of those
-   it was is kept too.
+   it was is kept too. Damaged, it won't arm until settings have been saved again.
 6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
    volume found, and the first log readied, a fifth of a second in all (half a second at most:
    the loop finishes what is left). Then **the IMU:** its
-   identity is checked and it is set up for 1000 samples a second.
+   identity is checked and it is set up for 8000 samples a second.
 
 ## Where things are
 
@@ -139,7 +146,7 @@ When something new first works on the bench, change this table.
 | On | Armed |
 | Fast flicker | Failsafe: the radio link is lost |
 | Two short blinks a second | No IMU readings: none answered at start-up, or it has stopped |
-| Three short blinks a second | The motor outputs didn't start, so it won't arm; or the settings port didn't, so the page can't say what is wrong |
+| Three short blinks a second | It won't arm because of how it started: the motor outputs or the clock didn't start, or the saved settings were found damaged and none have been saved since ([What didn't start](3-settings-link.md#what-didnt-start)). Or the settings port didn't start, so the page can't say what is wrong |
 
 ## The flight log
 
@@ -173,6 +180,15 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
   switch are answered as usual. A sample that comes during a read still waits for it, and
   counts as missed. A card whose folder or FAT doesn't make sense is given up on, not read for
   ever: no folder is longer than 4096 sectors.
+- **The card's volume is found the same way,** a sector each time round, three at most
+  (`fw::VolumeFinder`). A card that is slow to answer only makes this take longer. Read all at
+  once, as it was, the three shared one pass's 75 ms of reading: a first read of 75 ms had
+  the next refused, which was taken for a card with no volume, and there was no log until the
+  next start-up. And when a pass's reading time is used up, readying waits for the next pass
+  for the same reason.
+- **A volume whose two FATs aren't kept alike is used only if the first is the one in use.**
+  FAT32 lets a volume say that only one of them is kept up. Ours reads the first, so a volume
+  that says the second is in use is treated as a card with no volume.
 - **The room is looked for through the whole card, if need be.** From where the card says its
   first free cluster is, or after the last log, the first run of 256 free clusters or more is
   taken (8 MiB with 32 KiB clusters, three minutes and more), up to 8192 of them. Only a card
@@ -185,14 +201,26 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
 - **While armed, nothing waits.** Each step's frame goes into 128 KiB of memory, three seconds of
   log, and the loop sends it on to the card 32 KiB at a time, the card's own controller and DMA
   moving the bytes. A card can stop to tidy itself for a quarter of a second now and then; the
-  memory covers that, and a frame that finds it full is left out and counted (the next is
-  written whole, so the log reads on).
+  memory covers that, and a frame that finds it full is left out and counted. The next is
+  written whole, after an event that says logging resumed, so the log reads on however many
+  were left out ([why it needs saying](../protocols/4-blackbox.md#numbers)).
 - **A log that uses up its room is full.** It takes no more frames, each is counted as left
   out, and the settings page says "full" ([Live data](3-settings-link.md#live-data)). It is
   ended as any log is on disarming, and the next is readied.
 - **Every second the file's records are brought up to date:** its chain of clusters in both
   FATs, then its size in the folder, always after the data. So a battery pulled in flight leaves
   a log a second or so short, never a broken file system.
+- **Of the FAT's sectors, the highest is written first.** A record that takes the chain into
+  the FAT's next sector writes two. The new clusters are marked taken, and chained to their
+  end, before the sector that joins them to the file. A cut between the two then leaves a few
+  clusters taken that no file uses, which any repair tool frees. The other way round, it left
+  the file's chain leading into clusters the FAT still called free, where the next log would
+  have gone: in a test log that crosses into a new FAT sector three times, a cut after any of
+  6 of its writes did that.
+- **Once its second has gone, a record goes before more data.** Data first, a card slow enough
+  to have 16 sectors always waiting (they come in 0.22 s; SD allows a write 0.25 s) never got a
+  record: its folder went on saying 0 bytes, and a pulled battery left no file. Such a card now
+  keeps its file up to date and may leave frames out instead, which the page counts.
 - **A write the card doesn't take is sent again.** The driver stops the write, asks the card
   its state until it is ready for data again, and says it failed; the writer then sends the same
   sectors again, which leaves the card as if the first had worked. After four failures in a row
@@ -322,6 +350,10 @@ To find the line, give the address to `addr2line` with the build that was on the
 ```bash
 arm-none-eabi-addr2line -e build/firmware-lucid-debug/firmware/drone_firmware.elf 0x08001234
 ```
+
+It has to be the `.elf` of that very build: for a release, the one attached to it. Every build
+keeps its line numbers there, the release build too. They aren't in the `.bin` that is flashed,
+which is the same with them or without.
 
 To stop in the debugger instead of restarting, `break HardFault_Handler` before `continue`.
 

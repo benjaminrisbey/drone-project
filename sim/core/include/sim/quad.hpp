@@ -85,7 +85,13 @@ struct Ground {
 };
 
 struct QuadState {
-    fc::Vec3 position_m{};   // world, from the take-off point
+    fc::Vec3 position_m{}; // world, from the take-off point
+    // What position_m was too coarse to take of the movement so far: move() keeps it here and
+    // adds it to the next movement. Far from the take-off point one step's movement is less than
+    // the smallest change a float can show there, and without this a slow quad didn't move.
+    // Always under half of that smallest change, so it never matters to where the quad is: the
+    // ground and the map place the quad by position_m alone.
+    fc::Vec3 position_carry_m{};
     fc::Vec3 velocity_mps{}; // world
     fc::Quat attitude{};     // body to world
     fc::Vec3 rate_rps{};     // body angular velocity
@@ -125,6 +131,11 @@ struct HardHit {
 
 // Where motor `motor` (0 .. 3, in motor order) sits in the body frame.
 [[nodiscard]] fc::Vec3 motor_position_m(const QuadParams& p, std::size_t motor) noexcept;
+
+// Moves the quad by `by_m`, keeping for the next move the part of it that position_m is too
+// coarse to take (QuadState::position_carry_m). Everything that moves the quad a little at a
+// time goes through this.
+void move(QuadState& s, fc::Vec3 by_m) noexcept;
 
 // One push from a surface the quad touches, within a step of dt seconds. `normal` is the surface's
 // way out (world frame, towards the quad) and lever_m how far from the quad's centre it touches.

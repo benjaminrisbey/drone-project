@@ -15,7 +15,7 @@ the same pull request.
 | `angle.kp` | 6 | °/s of rotation asked for per degree of tilt error: levels the quad well inside a second |
 | `angle.max_rate_dps` | 300 °/s | The fastest angle mode will rotate to reach its tilt |
 | `angle.trim_roll_deg`, `angle.trim_pitch_deg` | 0° | The roll and pitch the estimate reads with the quad standing level, which angle mode then holds as level. Stand the quad on a level surface, read its attitude on the settings page's live view, and set these to it. Measuring the accelerometer's level (`accel_offset_g`, [below](#sensing)) does the same job better and puts these back to 0 |
-| `angle.takeoff_throttle` | 0.25 | After arming, angle mode levels with a share of its force in proportion to the throttle, until the throttle first reaches this; then in full until it disarms. [Why](4-arming-and-failsafe.md#arming) |
+| `angle.takeoff_throttle` | 0.25 | After arming, angle mode levels with a share of its force in proportion to the throttle, until the throttle first reaches this; then in full until it disarms. [Why](4-arming-and-failsafe.md#arming). Keep it below the throttle the quad hovers at: [failsafe](4-arming-and-failsafe.md#failsafe) levels by the highest throttle the flight has had |
 
 ## The rate loop
 
@@ -46,8 +46,10 @@ D 30, 34, 0), brought into our units with Betaflight's own scales. They are what
 set up with on Betaflight, and what
 [its tune file](../firmware/5-lucid-h7.md#betaflights-tune) works out. The limits are
 Betaflight's too: its PID sum stops at half the mixer's range on roll and pitch and 0.4 on yaw,
-and the I term at 80 % of that. The parts of Betaflight's rate loop that go with them are here
-as well, with its numbers:
+and the I term at 80 % of that. The settings page takes a P gain up to 0.008 and a D gain up to
+0.00013, which is where Betaflight's own limit of 250 falls, and an I gain up to 0.05. Each is
+under ten times its default, so a decimal point that slips a place is refused. The parts of
+Betaflight's rate loop that go with the gains are here as well, with its numbers:
 
 - **I-term relax.** Betaflight's I gain is strong: six times what we had. During a quick stick
   move the error is only the quad not having got there yet, and an I term that takes it all in

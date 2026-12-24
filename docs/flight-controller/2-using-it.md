@@ -38,9 +38,11 @@ can run inside the firmware's control loop.
 | `failsafe_s` | Seconds in failsafe so far |
 | `mode` | The mode flown: failsafe always flies angle mode |
 | `calibrated`, `gyro_bias_dps` | Whether the start-up calibration is done, and the bias it last measured: while disarmed, each still second measures it again |
-| `imu_fault` | The last sample had a NaN or an infinity in it, so the motors got 0 |
+| `imu_fault` | The last sample had a NaN or an infinity in it. The controller flies on the last good one for 20 ms, then gives the motors 0 |
+| `gyro_raw_dps` | The gyro after calibration, before the filter |
 | `gyro_dps` | The gyro after calibration and the filter: what the rate loop sees |
-| `attitude` | The attitude estimate |
+| `accel_g` | The accelerometer less its level offsets, before any filter |
+| `attitude`, `accel_trust` | The attitude estimate, and how far it trusted the accelerometer this step, 0 to 1 |
 | `command` | The tilt, yaw rate and throttle asked for (in failsafe: level, throttle down) |
 | `rate_setpoint_dps`, `pid` | The rates aimed for, and each axis's P, I, D and F terms |
 | `rc_frames_hz` | How often the radio's readings come, as measured from `RcInput::frame`: 100 until it has been |

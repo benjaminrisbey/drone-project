@@ -49,7 +49,9 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 
 - **It asks the flight controller for its settings** and makes a box for each, grouped by the
   start of their names (`rates.roll`, `angle`, ...), with its limits, unit and default beside
-  it.
+  it. They are text boxes, so that only typing changes one: in a number box an arrow key or a
+  turn of the mouse wheel steps the value by 1, which takes a gain of 0.00144 to 0. Decimals
+  take a point (`0.5`); the page won't guess at a comma.
 - **Nothing is sent until you press Write.** The Changes list shows each value now beside the
   new one first, and Write sends exactly that list. A box that isn't a number, or is outside its
   limits, stops Write until it's fixed. **Discard** puts every box back to what the flight
@@ -62,6 +64,11 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
   flight controller's memory. Like a write, it needs Save to last.
 - **Save and the backup file take what the flight controller holds,** so they wait until what
   you have typed is written or discarded.
+- **Save waits for the flight controller's answer,** which comes when the settings are stored:
+  a second or two, and 15 s at the very most. A save that is refused doesn't say why, so the
+  page looks at a live reading. Armed or in failsafe, it says that. Disarmed, the flight
+  controller was busy or its flash failed: it still holds the settings until the power goes
+  off, and the page says to save again, and to keep them in a backup file if that fails too.
 - **Measure level** has the flight controller measure what its accelerometer is off by
   ([CALIBRATE](../firmware/3-settings-link.md#the-accelerometers-level)). Stand the quad level
   and leave it still, then press it: a second later the page shows the three offsets it
@@ -73,10 +80,17 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 - **If a request gets no answer twice, or the flight controller restarts,** the page closes the
   link, because it can no longer be sure what the flight controller holds. Connecting again
   shows it.
+- **If the USB port goes,** as when the cable is pulled, the browser says so and the page
+  closes the link at once, whatever it was waiting for.
 - **A backup file,** `drone-settings.txt`, is a `#` line naming the board and firmware, then
   one `name = value` line for each setting. Loading one only fills in the boxes, and lists any
   name the flight controller doesn't have and any line it couldn't read. It can't be loaded
   while armed.
+- **The wrong file does no harm.** The page names five unknown settings and five unreadable
+  lines at most and counts the rest, asks whether the file is a backup when none of its lines
+  is a setting, and doesn't read a file bigger than 1 MB at all. A file that stops straight
+  after a value, with no line end, may have been cut short, and that value with it (`0.00` of
+  `0.005` is still a number), so the page says which to check.
 - **The live view** shows LIVE's readings ([Live data](../firmware/3-settings-link.md#live-data)),
   asked for ten times a second: the state and why it won't arm, the radio link, the mode,
   whether the sensors are faulty, where the flight log is (ready, being written, or why there
@@ -91,7 +105,8 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 - **If part of the flight controller didn't start, the page says so** as it connects: which
   parts, and whether it will arm. It also says if the saved settings couldn't all be used,
   because they were damaged or were saved by a firmware with a different list of settings, and
-  whether the defaults are in use for all of them or only some. And it says if the watchdog
+  whether the defaults are in use for all of them or only some. Damaged, it won't arm until
+  settings have been saved again, and the page says that too. And it says if the watchdog
   restarted the firmware, or the supply fell too low
   ([What didn't start](../firmware/3-settings-link.md#what-didnt-start)).
 
@@ -104,6 +119,9 @@ way. **Take the propellers off first.** It uses
 - **It is locked until you tick "The propellers are off",** and while the drone is armed or
   in failsafe, a write, save or reset is running, or the page is hidden. Each connection
   starts with the box unticked.
+- **Reset's question stops it.** The browser holds the page still while the question is up, so
+  no requests go out and the firmware stops the motors by itself. The page puts the sliders
+  back to 0 first, so that answering Cancel doesn't start the motors again.
 - **Each slider is one motor, from 0 to 15 %.** The firmware holds any motor at most at 15 %
   anyway. Beside each slider is what the firmware says that motor is being sent.
 - **The motors stop by themselves.** The page asks again every 0.1 s while a slider is above
@@ -195,6 +213,11 @@ builds what it needs and runs it.
 
 - **The look:** change `index.html` and `src/styles/` freely. `src/page/page.ts` finds elements
   by their `id`, so keep those. A missing one is named in the browser's console.
+- **The header stays at the top of the window,** so it must stay small: the note in it scrolls
+  past four lines. `src/main.ts` keeps the header's height in the CSS variable
+  `--header-height`, which places the side column just below it.
+- **A notice that comes and goes** is shown and hidden inside an element with `role="status"`
+  that is always there, so that a screen reader says it when it appears.
 - **No libraries in the page,** and no framework. The packages in `package.json` only build and
   test it.
 - **A test with every piece.** Code that works something out is kept apart from code that

@@ -91,6 +91,11 @@ export class PretendFlightController implements Transport {
   /** How a calibration of its accelerometer ends. Set it to try the page's other answers. */
   calibrationEnds: CalibrateResult = 'measured'
   /**
+   * Set it to have SAVE fail though disarmed, as the firmware's does when its flash can't be
+   * written: it refuses, and stores nothing.
+   */
+  storingFails = false
+  /**
    * Whether each motor's pretend ESC turns its reversed way, motor 1 first. A direction change
    * tells the ESC at its end. The real firmware holds no such list: only the ESC knows.
    */
@@ -98,6 +103,7 @@ export class PretendFlightController implements Transport {
 
   private readonly reader = new PacketReader()
   private listener: (bytes: Uint8Array) => void = () => {}
+  private lostListener: () => void = () => {}
   private timeMs = RUNNING_FOR_MS
   /** What the last MOTORS asked for, as kept, and until when on its clock it holds. */
   private motorTest = { percent: MOTORS_STOPPED, untilMs: 0 }
@@ -121,6 +127,19 @@ export class PretendFlightController implements Transport {
 
   onBytes(listener: (bytes: Uint8Array) => void): void {
     this.listener = listener
+  }
+
+  onLost(listener: () => void): void {
+    this.lostListener = listener
+  }
+
+  /**
+   * Its cable is pulled: it answers nothing more, and the link is told, as a USB port tells the
+   * browser. (`unplugged` alone is a board that has stopped answering with its port still open.)
+   */
+  pullCable(): void {
+    this.unplugged = true
+    this.lostListener()
   }
 
   close(): Promise<void> {
@@ -173,6 +192,8 @@ export class PretendFlightController implements Transport {
           // The firmware ends the motor test first. (It stores the settings over a second or
           // two and answers when it has; this pretend one stores them at once.)
           this.endMotorTest()
+          // A save the flash failed is a refusal too, and the firmware's only other answer.
+          if (this.storingFails) return null
           this.stored = this.settings.map((setting) => setting.value)
           return NO_DATA
         case RESET:
@@ -359,13 +380,13 @@ function pretendSettings(): Setting[] {
   for (const axis of ['roll', 'pitch', 'yaw']) {
     const isYaw = axis === 'yaw'
     const isPitch = axis === 'pitch'
-    add(`rates.${axis}.kp`, '', 0, 0.05, isPitch ? 0.00151 : 0.00144)
+    add(`rates.${axis}.kp`, '', 0, 0.008, isPitch ? 0.00151 : 0.00144)
     add(`rates.${axis}.ki`, '', 0, 0.05, isPitch ? 0.0205 : 0.0196)
     add(
       `rates.${axis}.kd`,
       '',
       0,
-      0.001,
+      0.00013,
       isYaw ? 0 : isPitch ? 0.000018 : 0.000016,
     )
     add(`rates.${axis}.i_limit`, '', 0, 1, isYaw ? 0.32 : 0.4)

@@ -30,7 +30,7 @@ files each one cares about. A change to the shared tooling (CI's files, `flake.n
 
 | Job | What it does |
 |---|---|
-| Format and file checks | Every pre-commit hook, on every file |
+| Format and file checks | Every pre-commit hook, on every file; then `scripts/tests/run.sh`, the flash scripts against a pretend board |
 | C++ lint | `scripts/run-clang-tidy.sh` |
 | Host build and tests | `host-debug` and `host-asan` on Linux, `host-msvc` on Windows: build, then `ctest` |
 | Firmware | The Lucid H7's two presets; the sizes in the job summary, and the Lucid H7's release build kept for download |
@@ -45,6 +45,16 @@ files each one cares about. A change to the shared tooling (CI's files, `flake.n
 pull request's title against the [commit format](#commit-messages). Every C++ build in CI treats
 warnings as errors (`-DDRONE_WARNINGS_AS_ERRORS=ON`), which a local build doesn't unless you add
 it.
+
+A new push to a pull request cancels the run before it. On `main` every commit has a run of its
+own, and none is cancelled. There the wiki is built for every commit, and only the run of the
+newest commit publishes it, so an older run that finishes late can't put an older wiki back.
+
+What CI downloads is pinned to a commit, not a tag, which can be moved: each action in
+`.github/workflows/`, each hook in `.pre-commit-config.yaml` and each library in
+`cmake/Dependencies.cmake`. To move one on, look up the new tag's commit
+(`git ls-remote <repository> 'refs/tags/<tag>*'`, taking the line ending `^{}` if there is one)
+and change the comment beside it too.
 
 ## Commit messages
 

@@ -115,13 +115,24 @@ TEST_CASE("Why it won't arm goes on the link as the wiki numbers it") {
 }
 
 TEST_CASE("The \"writing a flight log\" flag is set only while the log's state is logging") {
-    for (std::uint8_t state = 0; state <= 6; ++state) {
+    // Every state there is, the last of them (a full log) too.
+    for (std::uint8_t state = 0; state <= static_cast<std::uint8_t>(fw::LiveLog::Full); ++state) {
         fw::LiveData s;
         s.log = static_cast<fw::LiveLog>(state);
         const std::vector<std::uint8_t> data = encode(s);
         CHECK(((data[6] & 0x10U) != 0) == (s.log == fw::LiveLog::Logging));
         CHECK(data[39] == state); // after the missed steps, before the four counts
     }
+}
+
+TEST_CASE("LIVE is 51 bytes and two more for each channel: 83 with all 16, as the wiki says") {
+    // docs/protocols/3-msp.md gives the 83, and docs/firmware/3-settings-link.md the fields.
+    fw::LiveData s;
+    CHECK(encode(s).size() == 51);
+    s.channel_count = 4;
+    CHECK(encode(s).size() == 59);
+    s.channel_count = fw::kLiveMaxChannels;
+    CHECK(encode(s).size() == 83);
 }
 
 TEST_CASE("The flight log's state goes on the link as the wiki numbers it") {

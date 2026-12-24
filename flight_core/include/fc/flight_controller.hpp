@@ -36,8 +36,8 @@ namespace fc {
 
 // Every gain and limit, in one place.
 struct Config {
-    // The step the gyro filter is set up for. 1 kHz here and in the simulator; the firmware sets
-    // its IMU's rate, 8 kHz on our board, and calibration.samples to go with it.
+    // The step the gyro filter is set up for. 1 kHz here; the simulator sets its own step and
+    // the firmware its IMU's rate, both 8 kHz, and calibration.samples to go with it.
     float loop_dt{0.001F};
     float gyro_cutoff_hz{60.0F}; // the gyro's low-pass filter; 0 means none
     RateConfig rates{};          // acro rates, the rate PIDs and their D-term filters
@@ -93,14 +93,19 @@ public:
     FlightController() noexcept; // with the default Config
     explicit FlightController(const Config& cfg) noexcept;
 
-    // One step, dt seconds after the last: returns the four motor commands, each 0 .. 1: all 0
-    // while disarmed, and none below Config::motor_idle, nor 0, while armed (all at it until the
-    // throttle is first raised, State::throttle_raised). A sample with a NaN or an infinity in it
-    // is a sensor fault. It never reaches the calibration, the filter or the estimate: for
-    // Config::sensor_hold_s the step flies on the last good sample instead, and after that the
-    // motors get 0, and the rate loop is reset, until a good sample comes (so a sensor that keeps
-    // failing keeps them stopped). The radio side still runs, so the ARM switch and the failsafe
-    // timer work as usual, and it won't arm during a fault.
+    // One step, dt seconds after the last (a dt that isn't a positive number is taken as
+    // Config::loop_dt): returns the four motor commands, each 0 .. 1: all 0 while disarmed, and
+    // none below Config::motor_idle, nor 0, while armed. Until the throttle is first raised
+    // (State::throttle_raised) all four get the same: the idle, or the throttle if that is
+    // higher, which it can only be up to ArmingConfig::throttle_low, whatever the stick was doing
+    // before it armed.
+    //
+    // A sample with a NaN or an infinity in it is a sensor fault. It never reaches the
+    // calibration, the filter or the estimate: for Config::sensor_hold_s the step flies on the
+    // last good sample instead, and after that the motors get 0, and the rate loop is reset,
+    // until a good sample comes (so a sensor that keeps failing keeps them stopped). The radio
+    // side still runs, so the ARM switch and the failsafe timer work as usual, and it won't arm
+    // during a fault.
     MotorOutputs update(const ImuSample& imu, const RcInput& rc, float dt) noexcept;
 
     [[nodiscard]] const State& state() const noexcept;
@@ -135,10 +140,10 @@ private:
     RateController rates_;
     Arming arming_;
     RunawayGuard runaway_;
-    bool past_takeoff_throttle_{}; // to angle.takeoff_throttle, since it last armed
-    ImuSample last_good_{};        // the last sample with no NaN or infinity in it
-    bool has_good_{};              // there has been one
-    float fault_s_{};              // seconds of bad samples in a row
+    float highest_throttle_{}; // the highest flown since it last armed
+    ImuSample last_good_{};    // the last sample with no NaN or infinity in it
+    bool has_good_{};          // there has been one
+    float fault_s_{};          // seconds of bad samples in a row
 };
 
 } // namespace fc

@@ -14,7 +14,9 @@ namespace sim {
 
 namespace {
 
-constexpr int kMaxGamepads = 4;
+// As many joysticks as raylib is built to look at here (CMakeLists.txt). A raylib that came with
+// the computer looks at fewer, and says none is there for the rest.
+constexpr int kMaxGamepads = 16;
 constexpr int kMaxAxes = 8;
 
 // Which axis is which stick or switch: the Boxer's over USB, with axes 0-3 the sticks (roll,

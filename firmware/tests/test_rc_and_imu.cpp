@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 using Catch::Matchers::WithinAbs;
@@ -127,4 +128,35 @@ TEST_CASE("An axis map must turn the chip's axes, not mirror them") {
 TEST_CASE("Big-endian bytes make a signed 16-bit number") {
     CHECK(fw::be_i16(0x12, 0x34) == 0x1234);
     CHECK(fw::be_i16(0xFF, 0xFE) == -2);
+}
+
+TEST_CASE("Bytes that are all 0xFF or all 0x00 aren't a reading: the IMU's data line is loose") {
+    // What the driver reads in one go: a temperature, three axes of accelerometer, three of gyro.
+    std::array<std::uint8_t, 14> bytes{};
+    bytes.fill(0xFF); // the pin pulled high: a gyro at -1 count, -0.06 deg/s, on every axis
+    CHECK_FALSE(fw::imu_bytes_plausible(bytes));
+    bytes.fill(0x00); // or held low
+    CHECK_FALSE(fw::imu_bytes_plausible(bytes));
+    CHECK_FALSE(fw::imu_bytes_plausible({})); // and nothing read is no reading
+}
+
+TEST_CASE("A reading passes, however still the quad lies") {
+    // At rest, flat: 25 C (0 counts), 1 g on Z (0x0800 at 2048 counts a g), the gyro at 0.
+    const std::array<std::uint8_t, 14> at_rest{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08,
+                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    CHECK(fw::imu_bytes_plausible(at_rest));
+    // One byte that differs is enough, wherever it is, among 0xFF or 0x00.
+    for (std::size_t i = 0; i < at_rest.size(); ++i) {
+        std::array<std::uint8_t, 14> bytes{};
+        bytes.fill(0xFF);
+        bytes[i] = 0xFE;
+        CHECK(fw::imu_bytes_plausible(bytes));
+        bytes.fill(0x00);
+        bytes[i] = 0x01;
+        CHECK(fw::imu_bytes_plausible(bytes));
+    }
+    // All alike, but neither 0xFF nor 0x00, isn't a stuck line.
+    std::array<std::uint8_t, 14> alike{};
+    alike.fill(0x55);
+    CHECK(fw::imu_bytes_plausible(alike));
 }

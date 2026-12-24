@@ -50,10 +50,10 @@ LOGS, LOG_READ = 0x5040, 0x5041
 STATES = ["disarmed", "armed", "failsafe"]
 BLOCKS = ["nothing", "no radio link", "gyro calibrating", "ARM switch off", "throttle up",
           "ARM switch not turned off first", "a tool is talking", "tilted",
-          "sensor fault", "runaway takeoff", "a part didn't start"]
+          "sensor fault", "runaway takeoff", "a start-up fault"]
 # STARTUP's parts, in the order of its bits, and what became of the saved settings.
 PARTS = ["motor outputs", "settings port", "receiver's port", "battery measurement", "IMU's bus",
-         "IMU", "IMU's data-ready pin"]
+         "IMU", "IMU's data-ready pin", "clock"]
 SAVED_SETTINGS = ["loaded", "nothing saved", "for another settings list", "damaged",
                   "partly loaded"]
 RESTARTED_BY = ["unknown", "power on", "reset pin", "the firmware", "watchdog", "brown-out"]
