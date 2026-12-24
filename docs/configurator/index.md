@@ -49,7 +49,9 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 
 - **It asks the flight controller for its settings** and makes a box for each, grouped by the
   start of their names (`rates.roll`, `angle`, ...), with its limits, unit and default beside
-  it.
+  it. They are text boxes, so that only typing changes one: in a number box an arrow key or a
+  turn of the mouse wheel steps the value by 1, which takes a gain of 0.00144 to 0. Decimals
+  take a point (`0.5`); the page won't guess at a comma.
 - **Nothing is sent until you press Write.** The Changes list shows each value now beside the
   new one first, and Write sends exactly that list. A box that isn't a number, or is outside its
   limits, stops Write until it's fixed. **Discard** puts every box back to what the flight

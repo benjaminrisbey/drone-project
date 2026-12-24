@@ -73,6 +73,26 @@ describe('readTyped', () => {
     expect(readTyped(TILT, '1e1')).toEqual({ kind: 'change', value: 10 })
   })
 
+  it.each([
+    ['60.', 60],
+    ['+60', 60],
+    ['6E1', 60],
+    ['600e-1', 60],
+    ['060', 60],
+  ])(
+    'reads %s as %d: any way of writing a number in decimal',
+    (text, value) => {
+      expect(readTyped(TILT, text)).toEqual({ kind: 'change', value })
+    },
+  )
+
+  it('reads a number that starts at its point, and one below zero', () => {
+    const trim = { ...TILT, lowest: -1, highest: 1, value: 0 }
+    expect(readTyped(trim, '.5')).toEqual({ kind: 'change', value: 0.5 })
+    expect(readTyped(trim, '-.25')).toEqual({ kind: 'change', value: -0.25 })
+    expect(readTyped(trim, '-0')).toEqual({ kind: 'same' })
+  })
+
   it('accepts the limits themselves', () => {
     expect(readTyped(TILT, '10')).toEqual({ kind: 'change', value: 10 })
     expect(readTyped(TILT, '80')).toEqual({ kind: 'change', value: 80 })
@@ -82,7 +102,7 @@ describe('readTyped', () => {
     })
   })
 
-  it.each(['', '   ', 'abc', '5 5', '1,5'])(
+  it.each(['', '   ', 'abc', '5 5', '.', '-', '+', 'e5', '5e', '5e+', '1.2.3'])(
     'reads "%s" as not a number',
     (text) => {
       expect(readTyped(TILT, text)).toEqual({
@@ -92,7 +112,28 @@ describe('readTyped', () => {
     },
   )
 
-  it.each(['9.99', '80.01', '-55', 'Infinity'])(
+  // Number() reads each of these, and a number box never let them through.
+  it.each(['0x3C', '0b111100', '0o74', 'Infinity', '-Infinity', 'NaN'])(
+    'reads %s as not a number: only decimal is one here',
+    (text) => {
+      expect(readTyped(TILT, text)).toEqual({
+        kind: 'invalid',
+        problem: 'not a number',
+      })
+    },
+  )
+
+  it.each(['1,5', '60,0', '1,200', ',5'])(
+    'reads %s as not a number, and says how decimals are written',
+    (text) => {
+      expect(readTyped(TILT, text)).toEqual({
+        kind: 'invalid',
+        problem: 'not a number: decimals take a point, as in 0.5',
+      })
+    },
+  )
+
+  it.each(['9.99', '80.01', '-55', '1e400'])(
     'reads %s as outside the limits, and names them',
     (text) => {
       expect(readTyped(TILT, text)).toEqual({

@@ -33,6 +33,8 @@ const ROLL_KP = setting(1, 'rates.roll.kp', '', [0, 0.05], 0.005)
 const ROLL_KI = setting(2, 'rates.roll.ki', '', [0, 0.05], 0.003)
 const TILT = setting(3, 'angle.max_tilt_deg', 'deg', [10, 80], 55)
 const SETTINGS = [CUTOFF, ROLL_KP, ROLL_KI, TILT]
+/** One that can be below zero, for the tests that build their own form with it. */
+const TRIM = setting(4, 'angle.trim_roll_deg', 'deg', [-10, 10], 0)
 
 let groups: HTMLElement
 
@@ -77,13 +79,36 @@ describe('buildSettingsForm', () => {
     )
   })
 
-  it('makes a number box holding the value, with the setting’s limits', () => {
+  it('makes a box holding the value', () => {
+    expect(inputFor(groups, ROLL_KP).value).toBe('0.005')
+    expect(inputFor(groups, TILT).value).toBe('55')
+  })
+
+  // A number box steps by 1 at an arrow key or a turn of the mouse wheel, and stops at its
+  // limits: one press took a gain of 0.00144 to 0, as a change to send. jsdom doesn't step, so
+  // what is tested is that the box is of a kind that can't.
+  it('makes it a text box, with nothing for a browser to step by or stop at', () => {
+    buildSettingsForm(groups, [...SETTINGS, TRIM])
+    for (const setting of [...SETTINGS, TRIM]) {
+      const input = inputFor(groups, setting)
+      expect(input.type).toBe('text')
+      for (const attribute of ['min', 'max', 'step']) {
+        expect(input.hasAttribute(attribute)).toBe(false)
+      }
+    }
+  })
+
+  it('asks a phone for its number pad, but not where a minus sign is needed', () => {
+    buildSettingsForm(groups, [...SETTINGS, TRIM])
+    expect(inputFor(groups, ROLL_KP).getAttribute('inputmode')).toBe('decimal')
+    expect(inputFor(groups, TILT).getAttribute('inputmode')).toBe('decimal')
+    expect(inputFor(groups, TRIM).getAttribute('inputmode')).toBe('text')
+  })
+
+  it('keeps the browser from offering or correcting what is typed', () => {
     const input = inputFor(groups, ROLL_KP)
-    expect(input.type).toBe('number')
-    expect(input.value).toBe('0.005')
-    expect(input.min).toBe('0')
-    expect(input.max).toBe('0.05')
-    expect(input.step).toBe('any')
+    expect(input.getAttribute('autocomplete')).toBe('off')
+    expect(input.getAttribute('spellcheck')).toBe('false')
   })
 
   it('says the limits, unit and default beside the box', () => {
@@ -92,6 +117,10 @@ describe('buildSettingsForm', () => {
     )
     expect(rowOf(ROLL_KP).querySelector('.facts')?.textContent).toBe(
       '0 to 0.05, default 0.005',
+    )
+    buildSettingsForm(groups, [TRIM])
+    expect(rowOf(TRIM).querySelector('.facts')?.textContent).toBe(
+      '-10 to 10 deg, default 0',
     )
   })
 
@@ -136,6 +165,19 @@ describe('readForm', () => {
     })
     expect(rowOf(TILT).classList.contains('changed')).toBe(true)
     expect(rowOf(CUTOFF).classList.contains('changed')).toBe(false)
+  })
+
+  it('reads what a number box would never have held as something that can’t be sent', () => {
+    type(TILT, '0x3C')
+    type(CUTOFF, '60,5')
+
+    expect(readForm(groups, SETTINGS)).toEqual({ changes: [], problemCount: 2 })
+    expect(rowOf(TILT).querySelector('.problem')?.textContent).toBe(
+      'not a number',
+    )
+    expect(rowOf(CUTOFF).querySelector('.problem')?.textContent).toBe(
+      'not a number: decimals take a point, as in 0.5',
+    )
   })
 
   it('counts a value that can’t be sent, marks its box and says why', () => {
