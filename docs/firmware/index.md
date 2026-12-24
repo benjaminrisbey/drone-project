@@ -185,8 +185,9 @@ How it is written, so that the steps never wait for the card (`fw/fat32.hpp`):
 - **While armed, nothing waits.** Each step's frame goes into 128 KiB of memory, three seconds of
   log, and the loop sends it on to the card 32 KiB at a time, the card's own controller and DMA
   moving the bytes. A card can stop to tidy itself for a quarter of a second now and then; the
-  memory covers that, and a frame that finds it full is left out and counted (the next is
-  written whole, so the log reads on).
+  memory covers that, and a frame that finds it full is left out and counted. The next is
+  written whole, after an event that says logging resumed, so the log reads on however many
+  were left out ([why it needs saying](../protocols/4-blackbox.md#numbers)).
 - **A log that uses up its room is full.** It takes no more frames, each is counted as left
   out, and the settings page says "full" ([Live data](3-settings-link.md#live-data)). It is
   ended as any log is on disarming, and the next is readied.

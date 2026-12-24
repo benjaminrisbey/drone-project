@@ -55,7 +55,7 @@ public:
 // told to fail writes: `fail_next` of them, or every `fail_every`th, each after its polls, with
 // none of that write's data kept, or with its first sectors kept (`kept_of_failed`), as a card cut
 // off part-way keeps them. And to refuse them (`refusing`), as a card that has stopped answering
-// does.
+// does; or to stall (`stalled`), when a write in flight stays busy until it is told otherwise.
 class SlowCard final : public fw::AsyncSectorDevice {
 public:
     explicit SlowCard(MemoryCard& card, int polls) : card_{card}, polls_{polls} {}
@@ -78,7 +78,7 @@ public:
         if (!busy_) {
             return State::Idle;
         }
-        if (left_-- > 0) {
+        if (stalled || left_-- > 0) {
             return State::Busy;
         }
         busy_ = false;
@@ -100,6 +100,7 @@ public:
     int failed{};
     bool refusing{};
     int refused{};
+    bool stalled{};
 
 private:
     MemoryCard& card_;

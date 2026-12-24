@@ -35,7 +35,7 @@ struct FlightLogStep {
 [[nodiscard]] proto::BlackboxMain flight_log_frame(std::uint32_t iteration,
                                                    const FlightLogStep& step) noexcept;
 
-// Its slow fields: the flight mode, failsafe and the link.
+// Its slow fields: armed, the flight mode, failsafe and the link.
 [[nodiscard]] proto::BlackboxSlow flight_log_slow(const FlightLogStep& step) noexcept;
 
 // A log's header: how often a frame is written, the field definitions, the firmware and board,
@@ -73,7 +73,8 @@ public:
         return logging_;
     }
     // Frames left out because the writer had no room: the card stalled for too long, or the
-    // log is full.
+    // log is full. The first frame written after some were left out has a "logging resumed"
+    // event before it, so that a reader takes the jump in the loop count and the time as meant.
     [[nodiscard]] std::uint32_t dropped() const noexcept {
         return dropped_;
     }
@@ -86,6 +87,7 @@ public:
 
 private:
     bool put(std::span<const std::uint8_t> bytes) noexcept;
+    void main_frame(const FlightLogStep& step) noexcept;
 
     LogFileWriter& writer_;
     std::string_view firmware_version_;
@@ -101,6 +103,7 @@ private:
     proto::BlackboxSlow last_slow_{};
     std::uint32_t iteration_{};
     std::uint32_t dropped_{};
+    bool gap_{}; // frames have been left out since the last one written
     bool logging_{};
 };
 

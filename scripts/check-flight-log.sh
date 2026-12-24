@@ -3,7 +3,8 @@
 # logged the firmware's way (firmware/tests/flight_log/example.cpp) onto a FAT32 image made by
 # mkfs.fat, twice; fsck.fat checks the file system; scripts/fat32_extract.py, a FAT reader of
 # its own, copies the logs out; and Betaflight's own decoder, blackbox_decode, must read every
-# frame of them, with the disarm and a clean end.
+# frame of them, with the disarm and a clean end. The last of them is flown with a card that
+# stalls for long enough that frames are left out: the decoder must read on past the gap.
 #
 # Needs dosfstools (mkfs.fat, fsck.fat), python3, git and a C compiler: blackbox-tools is fetched
 # and built into build/blackbox-tools the first time.
@@ -40,6 +41,11 @@ mkfs.fat -F 32 -s 8 -n LOGTEST "$work/card.img" >/dev/null
 "$example" "$work/card.img" 5
 # And one flown at 8 steps a millisecond, as our board flies: a frame every eighth step.
 "$example" "$work/card.img" 5 8
+# And one whose card takes nothing for six seconds of a twelve-second hover: the log's buffer
+# holds three and a half of them, so about two and a half seconds of frames are left out.
+stalled="$("$example" "$work/card.img" 12 8 6000)"
+echo "$stalled"
+left_out="$(echo "$stalled" | sed -n 's/.* \([0-9][0-9]*\) frames dropped$/\1/p')"
 fsck.fat -n "$work/card.img"
 python3 scripts/fat32_extract.py "$work/card.img" "$work/logs"
 
@@ -76,4 +82,26 @@ if ! awk -F, 'NR > 2 { if ($1 - loop != 8 || $2 - time != 1000) bad++ } NR > 1 {
 fi
 grep -a -m1 "^H looptime:" "$work/logs/LOG00003.BFL"
 grep -a -m1 "^H P interval:" "$work/logs/LOG00003.BFL"
+# The fourth: the decoder gives up on a log whose loop count jumps 5000 steps (625 of these
+# frames) or more unannounced, and reads nothing after. So the gap must be longer than that for
+# this to check anything, and every frame that was written, before the gap and after, must be
+# read: the 13 500 of the flight, less those left out.
+if [ -z "$left_out" ] || [ "$left_out" -lt 1000 ]; then
+    echo "error: LOG00004: only ${left_out:-no} frames were left out: the stall checks nothing" >&2
+    fail=1
+else
+    check_log "$work/logs/LOG00004.BFL" "$((13500 - left_out))"
+    if ! grep -q '"Logging resume"' "$work/logs/LOG00004.01.event"; then
+        echo "error: LOG00004: no logging resumed event" >&2
+        fail=1
+    fi
+    # And on the far side of the gap the frames are still 8 steps and 1000 us apart, with one
+    # jump between them, of the frames left out.
+    if ! awk -F, -v left="$left_out" 'NR > 2 { if ($1 - loop != 8 || $2 - time != 1000) { bad++; jump = $1 - loop } }
+            NR > 1 { loop = $1; time = $2 }
+            END { exit !(bad == 1 && jump == (left + 1) * 8) }' "$work/logs/LOG00004.01.csv"; then
+        echo "error: LOG00004: its frames aren't 8 steps apart but for one jump of the frames left out" >&2
+        fail=1
+    fi
+fi
 exit $fail
