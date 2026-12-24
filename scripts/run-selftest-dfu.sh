@@ -181,7 +181,9 @@ if [ "$length" -gt $((report_size - 8)) ]; then
     exit 2
 fi
 
-text="$(tail -c +9 "$work/report.bin" | head -c "$length" | tr -d '\0')"
+# head first, as it stops early: with tail before it, tail would now and then be cut off while still
+# writing, and pipefail would end the script without printing the report.
+text="$(head -c $((8 + length)) "$work/report.bin" | tail -c +9 | tr -d '\0')"
 printf '%s\n' "$text"
 
 # What the computer's side of --try-usb saw, after the board's own account of it above.
