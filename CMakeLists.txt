@@ -31,6 +31,10 @@ if(CMAKE_CROSSCOMPILING)
   include("${CMAKE_CURRENT_SOURCE_DIR}/firmware/bsp/${DRONE_BOARD}/board.cmake")
   add_compile_options(${BOARD_CPU_FLAGS} -ffunction-sections -fdata-sections)
   add_link_options(${BOARD_CPU_FLAGS})
+  # Line numbers in every build, the release one too: a crash report gives an address, and
+  # addr2line needs them to name its line. They go in the .elf only. The .bin that is flashed
+  # is the same with them or without, byte for byte.
+  add_compile_options(-g)
   # GCC 15's C++ library checks its own assertions in unoptimised builds, and a failed one prints
   # to stderr and stops: stdio and a heap the firmware doesn't have. The PC builds keep the checks.
   add_compile_definitions(_GLIBCXX_NO_ASSERTIONS)

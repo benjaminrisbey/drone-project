@@ -351,6 +351,10 @@ To find the line, give the address to `addr2line` with the build that was on the
 arm-none-eabi-addr2line -e build/firmware-lucid-debug/firmware/drone_firmware.elf 0x08001234
 ```
 
+It has to be the `.elf` of that very build: for a release, the one attached to it. Every build
+keeps its line numbers there, the release build too. They aren't in the `.bin` that is flashed,
+which is the same with them or without.
+
 To stop in the debugger instead of restarting, `break HardFault_Handler` before `continue`.
 
 In the air, a crash means a fall either way: the restart can't arm the quad again. What the
