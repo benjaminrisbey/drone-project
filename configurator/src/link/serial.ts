@@ -30,6 +30,11 @@ export function serialTransport(port: SerialPort): Transport {
   const reader = port.readable.getReader()
   const writer = port.writable.getWriter()
   let listener: (bytes: Uint8Array) => void = () => {}
+  let lostListener: () => void = () => {}
+  /** The reading has ended, and not because the page closed the port. */
+  let lost = false
+  /** The page is closing the port: the reading ending now is its own doing. */
+  let closing = false
 
   // Runs until the port is closed, or until a read fails.
   const reading = (async () => {
@@ -41,10 +46,15 @@ export function serialTransport(port: SerialPort): Transport {
       }
     } catch {
       // Unplugged, or a line error the port could have carried on after. Either way the
-      // reading stops here: the link sees that nothing answers, and the page closes it.
+      // reading stops here.
     } finally {
       reader.releaseLock()
     }
+    // Nothing more will be read. Unless that was the page's own doing, the link is told, so
+    // that it doesn't wait out the time of answers that can't come.
+    if (closing) return
+    lost = true
+    lostListener()
   })()
 
   return {
@@ -52,7 +62,13 @@ export function serialTransport(port: SerialPort): Transport {
     onBytes(next) {
       listener = next
     },
+    onLost(next) {
+      lostListener = next
+      // It may have gone before anyone was listening.
+      if (lost) next()
+    },
     async close() {
+      closing = true
       // Each step can fail on a port that has already gone, and there is nothing to do about it.
       await reader.cancel().catch(() => {})
       await reading

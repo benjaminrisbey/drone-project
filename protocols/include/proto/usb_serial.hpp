@@ -104,6 +104,7 @@ public:
         std::size_t length{}; // Receive: how many bytes
         Effect effect{Effect::None};
         std::uint8_t endpoint{}; // Halt and Resume: which endpoint, by its address
+        std::uint8_t also{};     // Resume: a second endpoint to do the same to, or 0 for none
     };
 
     // The computer reset the bus: no address, not configured, as if just plugged in.

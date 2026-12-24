@@ -474,8 +474,9 @@ TEST_CASE("flight controller: a quad that races off as it takes off is disarmed,
           "switched off",
           "[flight_controller]") {
     // As with a motor turning the wrong way: the quad rolls at 500 deg/s however hard the rate
-    // loop pushes back. (At the default gains it takes that much to push past 0.6: at 200 the
-    // push is 0.4, P and all of I. Betaflight's tune pushes harder, and trips sooner.)
+    // loop pushes back. (At the default gains the P term alone is then past 0.6, at 0.72, so the
+    // 75 ms start as soon as the gyro filter has caught up that far, at 417 deg/s. The filtered
+    // rate is still climbing from there, against the push, which is what a runaway does.)
     fc::FlightController ctrl = armed();
     fc::RcInput rc = sticks(true);
     rc.throttle = 0.3F;
@@ -874,6 +875,41 @@ TEST_CASE("flight controller: disarming forgets that the throttle was raised",
     CHECK(all_at(ctrl.update(rolling_right(), sticks(true), kDt), fc::Config{}.motor_idle));
 }
 
+TEST_CASE("flight controller: armed the moment the throttle is cut, the motors get the idle and "
+          "not the throttle it had",
+          "[flight_controller]") {
+    // Arming goes by the throttle as the radio sends it. The smoothed one is still on its way
+    // down from where the stick stood, and none of that may reach the motors.
+    const float idle = fc::Config{}.motor_idle;
+    fc::FlightController ctrl;
+    fc::RcInput rc = sticks(false);
+    rc.throttle = 1.0F;
+    run(ctrl, still(), rc, kCalibrationSamples); // disarmed, the throttle full
+    rc.throttle = 0.0F;
+    rc.arm_switch = true;
+    for (int i = 0; i < 200; ++i) {
+        const fc::MotorOutputs out = ctrl.update(still(), rc, kDt);
+        REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+        REQUIRE(all_at(out, idle));
+    }
+    CHECK_FALSE(ctrl.state().throttle_raised);
+}
+
+TEST_CASE("flight controller: a throttle cut just before arming doesn't count as a take-off",
+          "[flight_controller]") {
+    // On a slope, in angle mode. Were the throttle the stick had before arming taken for this
+    // flight's, the levelling would be whole from the start, and the quad would level itself
+    // against the ground.
+    fc::FlightController ctrl;
+    fc::RcInput rc = sticks(false, fc::Mode::Angle);
+    rc.throttle = 1.0F;
+    run(ctrl, still(10.0F), rc, kCalibrationSamples);
+    ctrl.update(still(10.0F), angle_throttle(0.0F), kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    settle(ctrl, still(10.0F), angle_throttle(0.125F)); // half of takeoff_throttle
+    CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-30.0, 0.1));
+}
+
 TEST_CASE("flight controller: a lost link before the throttle was raised leaves the motors at the "
           "idle",
           "[flight_controller]") {
@@ -901,6 +937,57 @@ TEST_CASE("flight controller: a lost link after the throttle was raised still co
     CHECK(ctrl.state().throttle_raised);
     CHECK(out.m[0] > out.m[2]);
     CHECK(out.m[1] > out.m[3]);
+}
+
+TEST_CASE("flight controller: failsafe levels by the highest throttle since arming, its own being "
+          "down",
+          "[flight_controller]") {
+    // A quad that hovers below takeoff_throttle never earns the whole of the levelling. By the
+    // throttle failsafe flies at, which is none, it would get no levelling at all.
+    fc::FlightController ctrl = armed_on_a_slope(10.0F);
+    settle(ctrl, still(10.0F), angle_throttle(0.2F)); // four fifths of the way to 0.25
+    REQUIRE_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-48.0, 0.1));
+    // The throttle eased off before the link goes: under the pilot's hand the share goes with it.
+    settle(ctrl, still(10.0F), angle_throttle(0.1F));
+    REQUIRE_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-24.0, 0.1));
+
+    fc::RcInput lost = angle_throttle(0.1F);
+    lost.link_ok = false;
+    const fc::MotorOutputs out = ctrl.update(still(10.0F), lost, kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    CHECK(ctrl.state().command.throttle == 0.0F);
+    CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-48.0, 0.1));
+    // Rolled right, so the right motors (1 and 2) are the ones that lift.
+    CHECK(out.m[0] > out.m[2]);
+    CHECK(out.m[1] > out.m[3]);
+
+    // The link back, and the share is the pilot's throttle's again.
+    settle(ctrl, still(10.0F), angle_throttle(0.1F));
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Armed);
+    CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-24.0, 0.1));
+}
+
+TEST_CASE("flight controller: failsafe in acro levels by the highest throttle since arming too",
+          "[flight_controller]") {
+    fc::FlightController ctrl = armed_on_a_slope(10.0F);
+    fc::RcInput rc = sticks(true, fc::Mode::Acro);
+    rc.throttle = 0.2F;
+    settle(ctrl, still(10.0F), rc);
+    REQUIRE_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(0.0, 1e-6)); // acro: no levelling
+    rc.link_ok = false;
+    ctrl.update(still(10.0F), rc, kDt);
+    REQUIRE(ctrl.state().mode == fc::Mode::Angle);
+    CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-48.0, 0.1));
+}
+
+TEST_CASE("flight controller: failsafe after a take-off levels in full", "[flight_controller]") {
+    fc::FlightController ctrl = armed_on_a_slope(10.0F);
+    settle(ctrl, still(10.0F), angle_throttle(0.3F));
+    fc::RcInput lost = angle_throttle(0.0F);
+    lost.link_ok = false;
+    ctrl.update(still(10.0F), lost, kDt);
+    REQUIRE(ctrl.state().arm_state == fc::ArmState::Failsafe);
+    CHECK_THAT(ctrl.state().rate_setpoint_dps.x, WithinAbs(-60.0, 0.1));
 }
 
 TEST_CASE("flight controller: a bad sample doesn't forget that the throttle was raised",
@@ -1077,6 +1164,22 @@ TEST_CASE("flight controller: won't arm while the IMU's readings are failing",
     CHECK(ctrl.state().arm_state == fc::ArmState::Armed);
 }
 
+TEST_CASE("flight controller: an IMU that never gives a good reading is the reason it won't arm",
+          "[flight_controller]") {
+    // Not "calibrating": the calibration never gets a reading to count, so that would stay up
+    // for as long as the quad was on.
+    fc::FlightController ctrl;
+    run(ctrl, with_value(0, kNaN), sticks(false), 3 * kCalibrationSamples);
+    CHECK_FALSE(ctrl.state().calibrated);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::SensorFault);
+    // The readings come good: now it is calibrating, and then nothing is in the way but ARM.
+    ctrl.update(still(), sticks(false), kDt);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::NotCalibrated);
+    run(ctrl, still(), sticks(false), kCalibrationSamples);
+    CHECK(ctrl.state().calibrated);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::SwitchOff);
+}
+
 TEST_CASE("flight controller: with motor_idle 0 an armed motor is never told 0, which is stop",
           "[flight_controller]") {
     fc::Config cfg;
@@ -1132,6 +1235,33 @@ TEST_CASE("flight controller: with zero inputs it stays stopped", "[flight_contr
     CHECK(stopped(ctrl.state().motors));
     CHECK_FALSE(ctrl.state().imu_fault);
     CHECK(std::isfinite(ctrl.state().attitude.w));
+}
+
+TEST_CASE("flight controller: a step that isn't a positive time is taken as the configured step",
+          "[flight_controller]") {
+    // With a time that isn't a number added to them, failsafe's timer and the sensor fault's
+    // would never run out, and the estimate would be lost for good.
+    const float bad = GENERATE(kNaN, kInf, -kInf, 0.0F, -0.001F);
+    CAPTURE(bad);
+    fc::Config cfg;
+    cfg.loop_dt = kDt;
+    fc::FlightController ctrl = armed(fc::Mode::Acro, cfg);
+    fc::RcInput rc = sticks(true);
+    rc.throttle = 0.4F;
+    ctrl.update(still(), rc, kDt);
+    rc.link_ok = false;
+    for (int i = 0; i < 900; ++i) {
+        ctrl.update(still(), rc, bad);
+    }
+    CHECK(ctrl.state().arm_state == fc::ArmState::Failsafe); // 0.9 of its second
+    CHECK_THAT(ctrl.state().failsafe_s, WithinAbs(0.9, 0.01));
+    for (int i = 0; i < 200; ++i) {
+        ctrl.update(still(), rc, bad);
+    }
+    CHECK(ctrl.state().arm_state == fc::ArmState::Disarmed);
+    CHECK(stopped(ctrl.state().motors));
+    CHECK(std::isfinite(ctrl.state().attitude.w));
+    CHECK(std::isfinite(ctrl.state().gyro_dps.x));
 }
 
 // ---------------------------------------------------------------------------

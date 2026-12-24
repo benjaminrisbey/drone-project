@@ -1,5 +1,5 @@
 // Betaflight's log format (proto/blackbox.hpp). The bytes are checked here by hand; a whole log
-// is also read back by Betaflight's own decoder (scripts/check-blackbox.sh).
+// is also read back by Betaflight's own decoder (scripts/check-flight-log.sh).
 
 #include <proto/blackbox.hpp>
 
@@ -291,16 +291,26 @@ TEST_CASE("Blackbox: frames read back as written, wrapping values included") {
     CHECK(reader.done());
 }
 
+TEST_CASE("Blackbox: the flight mode bits are Betaflight 4.5's mode boxes") {
+    // BOXARM, BOXANGLE and BOXFAILSAFE of its fc/rc_modes.h: 0, 1 and 6. Blackbox Explorer names
+    // the bits of a 4.5 log by that list, so any other numbers show as other modes.
+    CHECK(proto::kBlackboxArmMode == 1U << 0U);
+    CHECK(proto::kBlackboxAngleMode == 1U << 1U);
+    CHECK(proto::kBlackboxFailsafeMode == 1U << 6U);
+}
+
 TEST_CASE("Blackbox: slow frames, the disarm event and the end of the log") {
     std::array<std::uint8_t, proto::kBlackboxMaxFrame> out{};
     std::size_t n = proto::BlackboxEncoder::slow(
-        {.flight_mode_flags = proto::kBlackboxAngleMode | proto::kBlackboxFailsafeMode,
+        {.flight_mode_flags =
+             proto::kBlackboxArmMode | proto::kBlackboxAngleMode | proto::kBlackboxFailsafeMode,
+         .state_flags = 300,
          .failsafe_phase = proto::kBlackboxFailsafeRxLossDetected,
          .rx_signal_received = true},
         out);
-    // 1025 is 0x81 0x08.
+    // The flags are 1 + 2 + 64, and 300 is 0xAC 0x02.
     CHECK(std::vector<std::uint8_t>(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n)) ==
-          std::vector<std::uint8_t>{'S', 0x81, 0x08, 0, 1, 1, 0});
+          std::vector<std::uint8_t>{'S', 67, 0xAC, 0x02, 1, 1, 0});
     n = proto::BlackboxEncoder::disarm_event(proto::kBlackboxDisarmRunawayTakeoff, out);
     CHECK(std::vector<std::uint8_t>(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n)) ==
           std::vector<std::uint8_t>{'E', 15, 6});
@@ -310,11 +320,28 @@ TEST_CASE("Blackbox: slow frames, the disarm event and the end of the log") {
                                                   '\0');
 }
 
+TEST_CASE("Blackbox: the logging resumed event carries the next frame's loop count and time") {
+    // 'E', Betaflight's FLIGHT_LOG_EVENT_LOGGING_RESUME (14), then the two numbers as its
+    // blackboxWriteUnsignedVB writes them: 7 bits a byte, the lowest first.
+    std::array<std::uint8_t, proto::kBlackboxMaxFrame> out{};
+    std::size_t n = proto::BlackboxEncoder::resume_event(40'000, 0x12345678U, out);
+    CHECK(std::vector<std::uint8_t>(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n)) ==
+          std::vector<std::uint8_t>{'E', 14, 0xC0, 0xB8, 0x02, 0xF8, 0xAC, 0xD1, 0x91, 0x01});
+    n = proto::BlackboxEncoder::resume_event(0, 0, out);
+    CHECK(std::vector<std::uint8_t>(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n)) ==
+          std::vector<std::uint8_t>{'E', 14, 0, 0});
+    // At its longest it is kBlackboxResumeEventMax, which the log leaves room for.
+    CHECK(proto::BlackboxEncoder::resume_event(0xFFFFFFFFU, 0xFFFFFFFFU, out) ==
+          proto::kBlackboxResumeEventMax);
+}
+
 TEST_CASE("Blackbox: no frame is written into less than kBlackboxMaxFrame") {
     std::array<std::uint8_t, proto::kBlackboxMaxFrame - 1> out{};
     proto::BlackboxEncoder e;
     CHECK(e.main({}, out) == 0);
     CHECK(proto::BlackboxEncoder::slow({}, out) == 0);
+    CHECK(proto::BlackboxEncoder::resume_event(1, 2, out) == 0);
+    CHECK(proto::BlackboxEncoder::disarm_event(4, out) == 0);
     CHECK(proto::BlackboxEncoder::end_event(out) == 0);
     CHECK(out == std::array<std::uint8_t, proto::kBlackboxMaxFrame - 1>{});
 }

@@ -194,6 +194,20 @@ TEST_CASE("attitude estimate learns a gyro bias that calibration missed", "[atti
     CHECK(tilt_error_deg(est.attitude(), fc::Quat{}) < 0.5);
 }
 
+TEST_CASE("attitude estimate with max_bias_dps below 0 learns no bias", "[attitude]") {
+    // As with 0: a limit the wrong way round mustn't become a bias of its own.
+    fc::AttitudeConfig cfg;
+    cfg.max_bias_dps = -5.0F;
+    fc::AttitudeEstimator est(cfg);
+    const fc::Vec3 bias{.x = 0.5F, .y = -0.3F, .z = 0.0F};
+    for (int i = 0; i < 20000; ++i) {
+        est.update(bias, {.x = 0.0F, .y = 0.0F, .z = -1.0F}, kDt);
+    }
+    CHECK(est.bias_dps().x == 0.0F);
+    CHECK(est.bias_dps().y == 0.0F);
+    CHECK(est.bias_dps().z == 0.0F);
+}
+
 TEST_CASE("attitude estimate without the accelerometer drifts with a gyro bias", "[attitude]") {
     // kp = ki = 0: the gyro alone. 1 dps of bias for 10 s is 10 degrees.
     fc::AttitudeEstimator est({.kp = 0.0F, .kp_fast = 0.0F, .ki = 0.0F});

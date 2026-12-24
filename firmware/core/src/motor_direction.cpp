@@ -14,6 +14,7 @@ bool MotorDirection::start(std::size_t motor, bool reversed) noexcept {
     motor_ = motor;
     reversed_ = reversed;
     step_ = 0;
+    frame_sent_ = false; // its first frame goes on the next step, whatever the time
     busy_ = true;
     return true;
 }
@@ -22,13 +23,20 @@ void MotorDirection::stop() noexcept {
     busy_ = false;
 }
 
-std::optional<MotorDirection::Output> MotorDirection::next(bool disarmed) noexcept {
+std::optional<MotorDirection::Output> MotorDirection::next(bool disarmed,
+                                                           std::uint32_t now_us) noexcept {
     if (!disarmed) {
         busy_ = false;
     }
     if (!busy_) {
         return std::nullopt;
     }
+    // Unsigned, so the count of microseconds running out and starting again changes nothing.
+    if (frame_sent_ && now_us - frame_us_ < kFrameGapUs) {
+        return Output{.motor = motor_, .command = proto::kDshotStop, .send = false};
+    }
+    frame_sent_ = true;
+    frame_us_ = now_us;
     const std::uint32_t step = step_;
     step_ = step_ + 1;
     constexpr std::uint32_t kDirectionEnd = kSettleSteps + kRepeats;

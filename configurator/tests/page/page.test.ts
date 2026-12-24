@@ -248,7 +248,7 @@ describe('connecting', () => {
       '>',
       HELLO,
       encodeHello({
-        listVersion: 5,
+        listVersion: 6,
         settingCount: 0,
         firmwareVersion: '9.0.0',
         board: 'a newer board',
@@ -257,7 +257,7 @@ describe('connecting', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(text('status')).toBe(
-      'This page speaks version 4 of the message list, and the firmware speaks version 5.',
+      'This page speaks version 5 of the message list, and the firmware speaks version 6.',
     )
     expect(transport.closed).toBe(true)
   })
@@ -523,6 +523,36 @@ describe('saving and resetting', () => {
     await unsavedWarningIs(false)
   })
 
+  it('says the save failed, and not that the drone is armed, when a save is refused while disarmed', async () => {
+    pretend.storingFails = true
+    button('save').click()
+
+    await noteSays('Not saved, though the drone is disarmed')
+    expect(text('note')).toContain('its flash memory failed')
+    expect(text('note')).toContain('Press Save again in a few seconds.')
+    expect(text('note')).not.toContain('It refuses changes unless')
+    // Let go again, for that second press.
+    await vi.waitFor(() => expect(button('save').disabled).toBe(false))
+    expect(boxesAreLocked()).toBe(false)
+
+    pretend.storingFails = false
+    button('save').click()
+    await noteSays('Saved.')
+  })
+
+  it('says the drone is armed when that is why a save was refused, and locks the settings', async () => {
+    // It armed since the last live reading, so the page hadn't locked Save yet.
+    pretend.state = 'armed'
+    expect(button('save').disabled).toBe(false)
+    button('save').click()
+
+    await noteSays(
+      'Not saved: the drone is armed or in failsafe. It saves only while disarmed.',
+    )
+    expect(boxesAreLocked()).toBe(true)
+    expect(element('locked').hidden).toBe(false)
+  })
+
   it('reset asks first, then puts every setting back to its default', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     type('angle.kp', '7')
@@ -707,6 +737,44 @@ describe('when the link is lost', () => {
     expect(isConnected()).toBe(false)
     expect(button('connect-pretend').hidden).toBe(false)
   })
+
+  it('closes at once when the cable is pulled, even while a save waits for its answer', async () => {
+    vi.useFakeTimers()
+    openPage()
+    button('connect-pretend').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(isConnected()).toBe(true)
+
+    // The save's answer never comes. It is given 15 s, and then a second try.
+    pretend.unplugged = true
+    button('save').click()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(isConnected()).toBe(true)
+    expect(button('disconnect').disabled).toBe(true)
+
+    // The port tells the page it has gone, and the page is closed within one live reading's
+    // wait: not held still, saying "Connected", until both tries have run out.
+    pretend.pullCable()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(isConnected()).toBe(false)
+    expect(text('status')).toBe(
+      "The flight controller didn't answer. The link is closed.",
+    )
+    expect(button('connect-pretend').hidden).toBe(false)
+    expect(button('connect-pretend').disabled).toBe(false)
+  })
+
+  it('closes at once when the cable is pulled while nothing is asked', async () => {
+    vi.useFakeTimers()
+    openPage()
+    button('connect-pretend').click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(isConnected()).toBe(true)
+
+    pretend.pullCable()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(isConnected()).toBe(false)
+  })
 })
 
 describe('when the flight controller restarts', () => {
@@ -791,7 +859,11 @@ describe('the backup file', () => {
   })
 
   /** Chooses a file in the page's file box. */
-  function chooseFile(file: { name: string; text: () => Promise<string> }) {
+  function chooseFile(file: {
+    name: string
+    size?: number
+    text: () => Promise<string>
+  }) {
     Object.defineProperty(element('restore'), 'files', {
       configurable: true,
       value: [file],
@@ -850,6 +922,71 @@ describe('the backup file', () => {
 
     await noteSays("gone.txt couldn't be read.")
     expect(listedChanges()).toEqual([])
+  })
+
+  it('keeps the note short when the file is no backup at all', async () => {
+    // The shape of a Betaflight "dump": 300 lines, and no setting of ours among them. Every
+    // one of them used to go in the note, which is in the header that stays in view.
+    const lines = Array.from({ length: 300 }, (_, i) =>
+      i % 3 === 0
+        ? `feature -THING_${i}`
+        : `set betaflight_setting_${i} = ${i}`,
+    )
+    chooseFileHolding('dump.txt', lines.join('\n') + '\n')
+
+    await noteSays('Loaded 0 settings from dump.txt.')
+    expect(text('note')).toContain('and 195 more.')
+    expect(text('note')).toContain('and 95 more.')
+    expect(text('note')).toContain('Is it a file that')
+    expect(text('note').length).toBeLessThan(600)
+    expect(listedChanges()).toEqual([])
+  })
+
+  it('turns away a file far too big to be a backup, without reading it', async () => {
+    let read = false
+    chooseFile({
+      name: 'LOG00001.BFL',
+      size: 5_000_000,
+      text: async () => {
+        read = true
+        return 'angle.kp = 7\n'
+      },
+    })
+
+    await noteSays('LOG00001.BFL is too big to be a file of settings.')
+    expect(read).toBe(false)
+    expect(listedChanges()).toEqual([])
+  })
+
+  it('says to check the value on a last line that was never ended', async () => {
+    // Cut short in the middle of "rates.roll.kp = 0.00144".
+    chooseFileHolding('cut.txt', 'angle.kp = 7\nrates.roll.kp = 0.00')
+
+    await noteSays('Loaded 2 settings from cut.txt.')
+    expect(text('note')).toContain(
+      'The file stops straight after its value for rates.roll.kp, with no line end.',
+    )
+    expect(listedChanges()).toContainEqual(['rates.roll.kp', '0.00144', '0'])
+  })
+})
+
+describe('for a screen reader', () => {
+  it('shows the locked and the unsaved notice inside regions that are there from the start', async () => {
+    openPage()
+    await connect()
+    for (const id of ['locked', 'unsaved']) {
+      const notice = element(id)
+      const region = notice.parentElement!
+      // A region that is always there says what appears in it. One that is itself hidden
+      // until then is new when it shows, and what a new region already holds isn't read out.
+      expect(region.getAttribute('role'), id).toBe('status')
+      expect(region.hidden, id).toBe(false)
+      expect(notice.hidden, id).toBe(true)
+    }
+
+    pretend.state = 'armed'
+    await vi.waitFor(() => expect(element('locked').hidden).toBe(false))
+    expect(element('locked').parentElement!.hidden).toBe(false)
   })
 })
 
@@ -1109,6 +1246,36 @@ describe('the motor test', () => {
     )
     expect(sliders()).toEqual(['0', '0', '0', '0'])
     expect(text('motor-1-kept')).toBe('0.0 %')
+  })
+
+  it('is closed by Reset’s question, and stays stopped when the answer is no', async () => {
+    openPage()
+    const sent = watchMotors()
+    await connectNow()
+    propsOff().click()
+    moveSlider(1, 5)
+    await vi.advanceTimersByTimeAsync(150)
+    expect(sent.at(-1)).toEqual([5, 0, 0, 0])
+    const before = sent.length
+
+    // In a browser the question holds the page's script still for as long as it is up, and
+    // the flight controller stops the motors by itself meanwhile. What matters is what the
+    // page sends once it is answered.
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    button('reset').click()
+    expect(sliders()).toEqual(['0', '0', '0', '0'])
+    await vi.advanceTimersByTimeAsync(1000)
+
+    // One request of 0 and no more. The slider's 5 % used to be sent again, and on and on.
+    expect(sent.slice(before)).toEqual([STOPPED])
+    expect(text('motor-1-kept')).toBe('0.0 %')
+    expect(text('note')).toBe(
+      'The motors were stopped while the question was showing. Move a slider to start again.',
+    )
+    // The test is still open: moving a slider starts it again.
+    moveSlider(2, 3)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent.at(-1)).toEqual([0, 3, 0, 0])
   })
 
   it('sends nothing while the box is unticked, even for a slider moved anyway', async () => {

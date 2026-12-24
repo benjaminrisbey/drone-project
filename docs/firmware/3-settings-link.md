@@ -44,8 +44,11 @@ Every message is one packet of MSP version 2:
   message, can't use the value (a setting that doesn't exist, a value that isn't a number,
   MOTORS without four values, DIRECTION for a fifth motor), or won't do it now. A packet that
   is a reply or a refusal gets no answer at all.
-- **No answer in 250 ms** and the page asks once more, then counts the link as broken. Saving
-  may take 3 s, and so may measuring the accelerometer.
+- **No answer in 250 ms** and the page asks once more, then counts the link as broken.
+  Measuring the accelerometer may take 3 s. Saving may take 15 s: the firmware answers when
+  the save has ended, whichever way, and its flash driver gives one up after about 11 s at the
+  very most. A page that asked again sooner, while the save still ran, would be refused for
+  that, and the save stored all the same.
 - **Every request is safe to send twice.** A message sets a value; it never adds to one.
 - **HELLO first.** The page stops if that's refused or the version isn't one it knows.
 - **Changes are in memory until saved.** A changed setting takes effect at once, and is kept
@@ -55,10 +58,13 @@ Every message is one packet of MSP version 2:
 - **Nothing changes during a save.** SAVE's reply comes when the settings are stored, a second
   or two later. Until then those seven are refused, and the firmware won't arm. Everything
   that only reads (HELLO, LIVE, SETTING and the rest) is answered as usual.
+- **A save that failed leaves nothing stored,** since storing starts by erasing. LIVE then says
+  the settings are unsaved until a save works, even if they are the ones saved before.
 - **Nor while the accelerometer is measured.** CALIBRATE's reply comes when the measurement
   has ended, a second later, and the same holds until then.
-- **No arming while a tool is talking.** The firmware won't arm for 2 s after any request,
-  whatever the page does, and after that only once the ARM switch has been off.
+- **No arming while a tool is talking.** The firmware won't arm for 2 s after it answers any
+  request, whatever the page does, and after that only once the ARM switch has been off. SAVE's
+  and CALIBRATE's answers come late, and the 2 s start from them.
 - **The motor test stops by itself.** Each MOTORS request holds for 0.5 s, so the page repeats
   it while a motor should turn, and a page that stops asking stops the motors.
 
@@ -105,7 +111,7 @@ LIVE's reply, field after field. Angles and rates have the signs on
 |---|---|---|
 | Time since start | `u32` | ms |
 | State | `u8` | 0 disarmed, 1 armed, 2 failsafe |
-| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list), 10 a part it can't fly without [didn't start](#what-didnt-start) (from version 3) |
+| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list), 10 [how it started](#what-didnt-start) stops it: a part it can't fly without didn't start, or its saved settings were lost (from version 3) |
 | Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved, 4 writing a flight log (the flight log field below is then 3) |
 | Roll, pitch, yaw | 3 × `i16` | 0.1° |
 | Gyro roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
@@ -213,10 +219,11 @@ The first field has a bit for each part, 1 if it didn't start:
 | 4 | The IMU's bus | No IMU readings: a sensor fault |
 | 5 | The IMU | It didn't answer as the chip it should be: a sensor fault |
 | 6 | The IMU's data-ready pin | No sample is ever announced: a sensor fault |
+| 7 | The clock | The chip isn't running at the board's speed from its crystal, so nothing is timed as it was tested: at the chip's own 64 MHz a control step takes longer than the time between two. **It won't arm:** LIVE's "why it won't arm" is 10 until a restart. From version 5 of the list |
 
-Only the motor outputs block arming by themselves. Each of the others already stops the quad
-in its own way, shown in the last column. The microSD card isn't here: a quad flies without
-one.
+Only the motor outputs and the clock block arming by themselves. Each of the others already
+stops the quad in its own way, shown in the last column. The microSD card isn't here: a quad
+flies without one.
 
 The second field says what became of the settings kept in flash:
 
@@ -225,11 +232,20 @@ The second field says what became of the settings kept in flash:
 | 0 | Loaded |
 | 1 | Nothing has been saved yet: the flash is erased. The defaults are in use |
 | 2 | A good record, saved by a firmware with a different list of settings, and none of it is for a setting this firmware has. The defaults are in use |
-| 3 | Damaged, or the flash couldn't be read. The defaults are in use |
+| 3 | Damaged, or the flash couldn't be read. The defaults are in use. **It won't arm** until a SAVE has worked in this run: LIVE's "why it won't arm" is 10 until then |
 | 4 | Partly loaded: a good record from a firmware with a different list. The settings it has values for are loaded, and the rest of this firmware's are at their defaults |
 
 Saved values go by each setting's name, so a firmware that adds a setting still loads the rest
 ([Worth knowing](index.md#worth-knowing)).
+
+**Damaged settings stop it arming** because the pilot didn't choose the defaults: the tune, the
+rates and the accelerometer's level are gone, and it would fly without them. The usual cause is
+the power going during a save, which erases the settings' part of the flash before writing it
+again. Saving, with the defaults or with a backup loaded, is the pilot choosing, and lets it
+arm. This field goes on saying 3 until the next start, since it is about how this run began.
+Two things it can't catch: a cut that leaves the flash wholly erased reads as 1, nothing saved
+yet, as a new board does; and a record for another list (2) is taken for a change of firmware,
+which the pilot made.
 
 The third field says why the chip restarted into this run, as the chip itself noted it:
 
@@ -253,7 +269,7 @@ from before records went by name loaded whole.
 
 The page shows a notice for any part that didn't start, for saved settings that are 2, 3 or 4,
 and for a restart by the watchdog or a brown-out. It stops with an error on a bit or a value it
-doesn't know.
+doesn't know, which is why the clock's bit made the list version 5.
 
 ## Faults
 
@@ -316,7 +332,9 @@ the firmware tell one motor's ESC, with the DShot
 [commands](../protocols/2-dshot.md#commands) "turn the normal way" or "turn the reversed way",
 then "store your settings". The settings page's motor test sends it, with the propellers off.
 
-The reply comes at once, and the telling takes 2.1 s, a frame every control step:
+The reply comes at once, and the telling takes 2.1 s, a frame a millisecond. That goes by the
+clock, not by a count of control steps: every eighth of the IMU's 8000 steps a second sends a
+frame, and every one of the 1000 the firmware makes when it has no IMU:
 
 | For | Every motor is sent | But that motor |
 |---|---|---|
@@ -394,8 +412,8 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
 - **Only on a board with such a loader on the settings link's cable.** A board says so in its
   `board.hpp` (`kHasLoader`). A board without one refuses LOADER.
 - **A firmware from before LOADER refuses it too,** as it does any message it doesn't know
-  (DIRECTION as well). So LOADER didn't change the list's version. (It is 2 because of a new
-  reason not to arm, which an older page would stop on.)
+  (DIRECTION as well). So LOADER didn't change the list's version. (That changes for what an
+  older page would stop on: a new reason not to arm, or a new part that didn't start.)
 - **Getting back** is starting a program from the loader: send one (`scripts/flash-dfu.sh`), or
   unplug the board and plug it in again.
 
@@ -406,7 +424,9 @@ refused with no card, while armed, and while a log is still being written, and w
 would take more reading than the loop allows in one pass (75 ms: a folder of many hundreds of
 files, or a card that has gone slow). LOGS lists them in the card's order, a dozen a reply; LOG_READ reads one from where it is asked to, 120 bytes a reply,
 and an empty reply says the log has ended. The firmware remembers where in the card it read last,
-so reading straight through costs the card one read for each 512 bytes: about 260 kB/s.
+so reading straight through costs the card one read for each 512 bytes: about 260 kB/s. A read
+from more than 4096 clusters past the last one (128 MiB on a card with 32 KiB clusters) is
+refused part of the way there: asking again goes on from where that stopped.
 
 The settings page doesn't ask for them yet: `scripts/bench/settings_link.py` does
 (`logs`, `log N FILE`).

@@ -43,7 +43,14 @@ def main():
             return struct.unpack("<I", f.read(4))[0] & 0x0FFFFFFF
 
         def chain(c):
+            # A chain that leads back into itself would be followed for ever, and one that
+            # leads out of the volume or into a free cluster isn't a file's: a damaged image
+            # fails the check that runs this, and doesn't hang it.
+            seen = set()
             while c < 0x0FFFFFF8:
+                if c < 2 or c in seen:
+                    raise SystemExit(f"error: {image}: a chain of clusters is broken at cluster {c}")
+                seen.add(c)
                 yield c
                 c = next_cluster(c)
 

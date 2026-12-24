@@ -35,8 +35,8 @@ Each frame is a letter, then its fields:
 |---|---|---|
 | `I` | A main frame on its own: every field, whole | Every 32nd main frame, and the first |
 | `P` | A main frame as the change from the frames before it | The others |
-| `S` | The slow fields: the flight mode, failsafe and the link | At the start, and when they change |
-| `E` | An event | The disarm, with why (`4` the switch, `1` failsafe, `6` runaway takeoff), then the end of the log |
+| `S` | The slow fields: armed, the flight mode, failsafe and the link | At the start, and when they change |
+| `E` | An event | "Logging resumed" (`14`) before the first frame after some were left out; the disarm (`15`), with why (`4` the switch, `1` failsafe, `6` runaway takeoff); then the end of the log (`255`) |
 
 ## Numbers
 
@@ -59,6 +59,13 @@ the last two. The encoder keeps the same, and every 32-bit field wraps as the re
 time at 2³² µs included. A frame the firmware had to leave out (no room, the card being slow)
 would leave the two out of step, so it is never encoded: the next one that fits is an I frame.
 
+Before that I frame goes a "logging resumed" event, with the frame's loop count and time. A
+reader takes a jump of 5000 steps or 10 seconds between two main frames for damage, and
+`blackbox_decode` then reads no frame after it: at eight steps a frame that is 625 frames left
+out, a little over half a second. The event tells it the jump was meant, as Betaflight's own
+does when its logging is switched back on. Without it, a log whose card stalled for four
+seconds had all of the flight after the stall on the card, and none of it read.
+
 ## The fields
 
 The fields Betaflight logs by default, in its names and units:
@@ -74,6 +81,13 @@ The fields Betaflight logs by default, in its names and units:
 | `accSmooth` | The accelerometer, less its level offsets and before its filter | 2048 is 1 g |
 | `motor` | What each motor was sent | DShot's 48 to 2047, 0 stopped |
 
+The slow fields are Betaflight's too. `flightModeFlags` is, despite its name, which of
+Betaflight's mode switches ("boxes") are on, a bit for each in the order of its list
+(`boxId_e`, `fc/rc_modes.h`), and Blackbox Explorer names the bits by the list of the
+Betaflight version the header gives. So ours sets 4.5's: bit 0 `ARM` while armed (in failsafe
+too), bit 1 `ANGLE` in angle mode, and bit 6 `FAILSAFE` in failsafe. `failsafePhase` is 1 in
+failsafe, and the two `rx` fields say whether the radio link is up.
+
 They are on Betaflight's axes, so that a log of ours and one of Betaflight's read alike: its z
 points up where ours points down, and its y left where ours points right. So pitch and yaw rates
 and terms change sign, as do the accelerometer's y and z, and its yaw stick reads negative to the
@@ -84,12 +98,18 @@ right.
 `protocols/tests/test_blackbox.cpp` checks the bytes by hand, and reads frames back as
 `parser.c` does, random ones and wrapping ones. `scripts/check-flight-log.sh` goes further: a
 simulated flight logged onto a FAT32 image, read back by a FAT reader of its own, and decoded by
-Betaflight's `blackbox_decode`, which must read every frame, the disarm and a clean end.
+Betaflight's `blackbox_decode`, which must read every frame, the disarm and a clean end. One of
+its flights has a card that takes nothing for six seconds, so that some 2700 frames are left
+out: the decoder must read every frame on both sides of the gap.
 
 ## Worth knowing
 
 - **`blackbox_decode` shows the battery ten times too high,** and some other units its own way:
   it takes the version only from a revision that *starts* with "Betaflight". The numbers in the
   file are right; Blackbox Explorer reads them as Betaflight 4.5's.
+- **`blackbox_decode` names the flight mode bits by an older list** than Blackbox Explorer
+  uses for a 4.5 log: its `ANGLE_MODE` is our armed bit, and its `HORIZON_MODE` our angle mode.
+  Blackbox Explorer shows `ARM`, `ANGLE` and `FAILSAFE`. This was checked against both
+  programs' source; no log of ours has been opened in Blackbox Explorer yet.
 - **No date.** The quad has no clock, so the header's start time is Betaflight's "none",
   `0000-01-01`.

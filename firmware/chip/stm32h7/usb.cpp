@@ -478,6 +478,9 @@ void on_setup() noexcept {
         break;
     case UsbSerialControl::Effect::Resume:
         set_halt(answer.endpoint, false);
+        if (answer.also != 0) {
+            set_halt(answer.also, false);
+        }
         break;
     case UsbSerialControl::Effect::None:
         break;

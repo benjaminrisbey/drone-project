@@ -9,9 +9,10 @@
   <body>
     <!--
       src/page/page.ts finds the elements below by their ids, and fills the empty ones in.
+      (src/main.ts finds the header, to tell the style sheet how tall it is.)
       Everything else here, and all of src/styles/style.css, can change freely.
     -->
-    <header>
+    <header id="header">
       <h1>Drone settings</h1>
       <p>
         <button id="connect-usb" type="button">Connect over USB</button>
@@ -30,9 +31,16 @@
 
       <section>
         <h2>Settings</h2>
-        <p id="locked" hidden>
-          The drone is armed or in failsafe, so its settings can't be changed.
-        </p>
+        <!--
+          The notice is shown and hidden inside a region that is always there, so that a
+          screen reader says it when it appears. A region that is itself hidden until then
+          is new when it shows, and what a new region already holds isn't read out.
+        -->
+        <div role="status">
+          <p id="locked" hidden>
+            The drone is armed or in failsafe, so its settings can't be changed.
+          </p>
+        </div>
         <form id="settings">
           <fieldset id="setting-groups"></fieldset>
         </form>
@@ -60,10 +68,12 @@
 
         <section>
           <h2>Keep or reset</h2>
-          <p id="unsaved" hidden>
-            The flight controller holds settings it hasn't saved. It loses them
-            when the power goes off.
-          </p>
+          <div role="status">
+            <p id="unsaved" hidden>
+              The flight controller holds settings it hasn't saved. It loses
+              them when the power goes off.
+            </p>
+          </div>
           <button id="save" type="button">Save on the flight controller</button>
           <button id="reset" type="button">Reset all to defaults</button>
         </section>

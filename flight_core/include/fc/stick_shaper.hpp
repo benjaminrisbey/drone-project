@@ -64,6 +64,13 @@ public:
     // Takes a new smoothing factor, keeping the filters' outputs.
     void set_config(const StickConfig& cfg) noexcept;
 
+    // Forgets what the sticks have done. The next update() starts the smoothing at the sticks as
+    // it finds them, with nothing moving, as the first did; until a reading is taken, its answer
+    // is centred sticks and no throttle. How often the radio's readings come stays as measured.
+    // For the flight controller as it arms, so that nothing the sticks did while it was disarmed
+    // is carried into the flight.
+    void restart() noexcept;
+
     // The radio's readings a second, as measured and steadied; kStickFramesAssumedHz until then.
     [[nodiscard]] float frames_hz() const noexcept;
     // The smoothing's cut-off in use.

@@ -35,12 +35,20 @@ function whyItRestarted(startUp: StartUp): string {
   }
 }
 
+/** The parts it won't arm without, as words to follow "without its". */
+function partsItNeeds(startUp: StartUp): string {
+  const motors = startUp.failed.includes('motor outputs')
+  const clock = startUp.failed.includes('clock')
+  if (motors && clock) return 'motor outputs and its clock'
+  if (motors) return 'motor outputs'
+  return clock ? 'clock' : ''
+}
+
 function whatFailed(startUp: StartUp): string {
   if (startUp.failed.length === 0) return ''
   const parts = startUp.failed.map((part) => `the ${part}`).join(', ')
-  const wontArm = startUp.failed.includes('motor outputs')
-    ? " It won't arm without its motor outputs."
-    : ''
+  const needed = partsItNeeds(startUp)
+  const wontArm = needed === '' ? '' : ` It won't arm without its ${needed}.`
   return (
     `At this start, part of the flight controller didn't start: ${parts}.${wontArm} ` +
     'Unplug it and plug it in again; if it says so again, the board or the firmware is at fault.'
@@ -57,7 +65,8 @@ function whatOfTheSettings(startUp: StartUp): string {
     case 'damaged':
       return (
         "The saved settings couldn't be read, so it started on the defaults. " +
-        'Set them again, or load a backup, and save.'
+        "It won't arm until settings have been saved again: " +
+        'set them, or load a backup, and save.'
       )
     case 'partly loaded':
       return (

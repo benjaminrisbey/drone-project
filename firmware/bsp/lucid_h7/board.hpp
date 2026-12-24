@@ -143,6 +143,10 @@ inline constexpr float kBatteryVoltageScale = 11.0F; // battery volts per volt a
 inline constexpr hal::Pin kBatteryCurrent{hal::Port::C, 1};
 inline constexpr hal::AdcInput kBatteryCurrentInput{.channel = 11};
 inline constexpr float kBatteryAmpsPerVolt = 40.0F;
+// The cells of the pack this quad flies on, for what the radio is told is left of it
+// (fw::BatteryGauge). 0 has the firmware count them from the voltage, as Betaflight does, which
+// takes a part-used 6-cell pack for a nearly full 5-cell one.
+inline constexpr std::uint8_t kBatteryCells = 6;
 
 // The CPU's clock once init() has done all it set out to.
 inline constexpr std::uint32_t kCpuHz = 400'000'000;
@@ -155,6 +159,12 @@ void init() noexcept;
 
 // True if the PLL runs from the crystal rather than the internal oscillator.
 [[nodiscard]] bool clock_from_hse() noexcept;
+
+// True if init() did all it set out to: the CPU at kCpuHz, from the crystal. The firmware asks as
+// it starts, and won't arm otherwise (fw::StartUpPart::Clock). If the regulator or the PLL didn't
+// come up the chip is still on its internal oscillator's 64 MHz, where a control step takes
+// longer than the time between two.
+[[nodiscard]] bool clock_as_designed() noexcept;
 
 // The chip's built-in USB loader, the program in ROM that the BOOT button starts: its first two
 // words, which like any program's are where its stack starts and where its code does.

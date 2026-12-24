@@ -86,8 +86,8 @@ constexpr std::uint32_t kLoaderReplyMs = 100;
 // chip up for.
 constexpr std::uint32_t kStepHz = board::ImuDriver::kSampleHz;
 constexpr float kStepDt = 1.0F / static_cast<float>(kStepHz);
-// What is done a thousand times a second whatever the rate (a frame of the flight log, a frame
-// of a motor's direction) is done every this many steps.
+// The flight log's frames, a thousand a second whatever the rate, are one every this many
+// steps.
 constexpr std::uint32_t kStepsAMs = kStepHz / 1000U;
 static_assert(kStepHz >= 1000U && kStepHz % 1000U == 0, "a whole number of steps a millisecond");
 // A step's dt is measured, but held inside this range: no shorter than half a step, and, in
@@ -101,10 +101,14 @@ constexpr float kMaxDt = 0.004F;
 // steps are a millisecond apart whatever the IMU's rate was: they read nothing, and only keep
 // the radio, the watchdog and "motors stop" going.
 constexpr std::uint32_t kImuSilentTicks = 3;
-// The watchdog restarts the chip if no step has run for this long. A step comes every
-// 125 us. A save, a second or two, feeds it as it waits for the flash; the 100 ms before a
-// restart into the loader don't need to. Then a restart, and the motors' outputs stop.
+// The watchdog restarts the chip, and with that the motors' outputs stop, if no step has run
+// for this long. A step comes every 125 us, and each one feeds it. A save, a second or two,
+// doesn't hold the steps up: the flash's driver does it a piece at a time
+// (hal::settings_flash_step). The wait before a restart into the loader does hold them up, so
+// it starts by feeding it (leave_for_the_loader).
 constexpr std::uint32_t kWatchdogMs = 250;
+static_assert(kLoaderReplyMs + 50U <= kWatchdogMs,
+              "the wait for LOADER's reply to go must fit inside one feeding of the watchdog");
 // The most time one pass of the loop spends reading the card, for the settings page's requests
 // and for getting the next log ready: a read asked for later in the pass is refused. Reading
 // waits for the card, and what is on the card decides how many reads a request takes, so this,
@@ -132,7 +136,7 @@ hal::SpiDevice g_imu_spi{g_imu_bus, board::kImuCs};
 board::ImuDriver g_imu{g_imu_spi};
 hal::Motors g_motors;
 hal::Battery g_battery;
-fw::BatteryGauge g_battery_gauge;
+fw::BatteryGauge g_battery_gauge{board::kBatteryCells};
 devices::CrsfReceiver g_receiver{g_receiver_uart};
 // The controller, told the step it will be given and how many gyro readings make the second
 // its calibration averages. The saved settings are put in at start-up (main()).
@@ -180,8 +184,12 @@ public:
         from_ms_ = hal::millis();
         allowed_ms_ = ms;
     }
+    // Whether the time allow() gave is used up: a read asked for now would be refused.
+    [[nodiscard]] bool spent() const noexcept {
+        return hal::millis() - from_ms_ >= allowed_ms_;
+    }
     bool read(std::uint32_t lba, fw::SectorBuffer out) override {
-        if (hal::millis() - from_ms_ >= allowed_ms_) {
+        if (spent()) {
             return false;
         }
         return g_card.read(lba, out);
@@ -241,6 +249,7 @@ CardWrites g_card_writes;
 CardStarts g_card_starts;
 fw::CardWatch g_card_watch;
 std::optional<fw::Fat32> g_volume;
+fw::VolumeFinder g_volume_finder;
 fw::LogPlanner g_log_planner;
 fw::LogFileWriter g_log_writer{g_log_ring, g_log_meta};
 fw::FlightLog g_flight_log{g_log_writer, fc::version(), board::kName, kStepsAMs};
@@ -306,6 +315,16 @@ bool tool_talking(std::uint32_t now_ms) {
     return g_tool_seen && (now_ms - g_last_tool_ms) < kToolHoldMs;
 }
 
+// Sends the settings link's answer, and starts the hold on arming from it: every answer goes
+// through here, the ones that come at once and the ones that come when a save or a calibration
+// has ended. `now_ms` is the loop's `now`, not a fresh hal::millis(): this pass's step compares
+// with the same `now`, so the hold starts at once, even if the count just ticked on.
+void answer_the_tool(std::span<const std::uint8_t> answer, std::uint32_t now_ms) {
+    (void)g_settings_port.write(answer);
+    g_last_tool_ms = now_ms;
+    g_tool_seen = true;
+}
+
 // Sends all four motors "stop", for certain, before the loop stops sending them anything. The
 // motor driver skips a frame that is asked for while the last is still going out (27 us at
 // DShot600, twice that at DShot300), and the last may have carried the motor test's values. So
@@ -327,22 +346,34 @@ void plan_next_log() {
 
 // Whether the next log is still being got ready.
 bool readying_next_log() {
-    return g_log_planner.state() == fw::LogPlanner::State::Working ||
+    return g_volume_finder.state() == fw::VolumeFinder::State::Working ||
+           g_log_planner.state() == fw::LogPlanner::State::Working ||
            g_log_writer.state() == fw::LogFileWriter::State::Preparing;
 }
 
-// Moves that on by one sector of the card: first where the log goes (the planner reads the
-// folder and the FAT), then the sectors it will change (the writer keeps them as they were).
+// Moves that on by one sector of the card: first the card's volume, if it was just started
+// (three sectors at most), then where the log goes (the planner reads the folder and the FAT),
+// then the sectors it will change (the writer keeps them as they were).
 // Each read waits for the card, a millisecond or two, so only while disarmed: one that arms
 // before the log is ready flies without one, and this goes on from where it was afterwards.
+// And only while this pass has reading time left: with none, the read would be refused, which
+// the three would take for a card that can't be read, and give up for good. It waits a pass.
 // If the card can't be read or has no room, there is no log on it: until the next start-up, or
 // until the card stops answering and one is started again (watch_card). Which of these it is,
 // the settings page is told (LIVE's flight log: fw::live_log).
 void ready_next_log(bool disarmed) {
-    if (!disarmed) {
+    if (!disarmed || g_card_sectors.spent()) {
         return;
     }
-    if (g_log_planner.state() == fw::LogPlanner::State::Working) {
+    if (g_volume_finder.state() == fw::VolumeFinder::State::Working) {
+        if (g_volume_finder.step(g_card_sectors, g_card_scratch) == fw::VolumeFinder::State::Done) {
+            // The next log's place is looked for from where the card says its first free
+            // cluster is.
+            g_volume = g_volume_finder.volume();
+            g_log_from_cluster = g_volume->next_free_hint;
+            plan_next_log();
+        }
+    } else if (g_log_planner.state() == fw::LogPlanner::State::Working) {
         if (g_log_planner.step(g_card_sectors, g_card_scratch) == fw::LogPlanner::State::Done) {
             g_log_writer.start_prepare(*g_volume, g_log_planner.plan());
         }
@@ -351,21 +382,20 @@ void ready_next_log(bool disarmed) {
     }
 }
 
-// A card has just been started: its volume is found (three sectors read at most), and the
-// next log's place on it looked for from where the card says its first free cluster is.
+// A card has just been started: its volume is looked for, a sector each time round
+// (ready_next_log). Not all three sectors at once, as it was: they shared one pass's reading
+// time, and a card slow to answer its first reads was refused the later ones, and was then
+// taken for a card with no volume until the next start-up.
 void mount_card() {
-    g_card_sectors.allow(kCardReadsMs);
-    g_volume = fw::fat32_mount(g_card_sectors, g_card_scratch);
-    if (g_volume) {
-        g_log_from_cluster = g_volume->next_free_hint;
-        plan_next_log();
-    }
+    g_volume.reset();
+    g_volume_finder.start();
 }
 
 // The card has stopped answering: nothing that was known of it holds. A log that was ready
 // isn't any more (none of it is on the card yet); one being written has failed by itself.
 void drop_card() {
     g_volume.reset();
+    g_volume_finder.stop();
     g_log_planner.stop();
     g_log_writer.abandon();
     g_log_reader_number.reset();
@@ -440,6 +470,9 @@ public:
             return fw::SaveState::Busy;
         case hal::FlashSave::Stored:
             g_saving = false;
+            // If the saved settings were found damaged at start-up, this is what lets it arm
+            // again: the pilot has now chosen what is kept.
+            g_start_up.note_saved();
             return fw::SaveState::Stored;
         case hal::FlashSave::Failed:
             g_saving = false;
@@ -591,6 +624,11 @@ void leave_for_the_loader() {
     g_motor_test.stop();
     g_motor_direction.stop();
     send_stop();
+    // No step runs from here on, so nothing else feeds the watchdog. This pass of the loop may
+    // already have waited for the card (kCardReadsMs, and a last read at its slowest): without
+    // a feed here the wait below could run past kWatchdogMs, and the watchdog's restart goes
+    // back into this firmware, not the loader.
+    hal::watchdog_feed();
     hal::delay_ms(kLoaderReplyMs);
     leave_the_bus(g_settings_port);
     board::restart_into_loader();
@@ -639,7 +677,8 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     if (g_arm_hold && g_controller.state().arm_state == fc::ArmState::Disarmed) {
         rc.arm_switch = false;
     }
-    // A part it can't fly without didn't start: the switch is never seen on.
+    // A part it can't fly without didn't start, or its saved settings were lost and none have
+    // been saved since: the switch is never seen on.
     if (g_start_up.blocks_arming()) {
         rc.arm_switch = false;
     }
@@ -658,17 +697,15 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
             g_accel_calibrator.abandon();
         }
     }
-    if (g_motor_direction.busy() && disarmed && g_steps % kStepsAMs != 0) {
+    if (const auto change = g_motor_direction.next(disarmed, sample_us)) {
         // A motor's ESC is being told which way to turn, a frame a millisecond: that is the
-        // pace the ESC took the change at on the bench, and this step is between two of its
-        // frames. Nothing is sent.
+        // pace the ESC took the change at on the bench. It runs only while disarmed, with every
+        // motor stopped. Going by the samples' times, that is every eighth step with the IMU
+        // running and every step of the tick's without it; on the steps between
+        // (change->send is false) nothing is sent.
         g_motor_commands = {};
-    } else if (const auto change = g_motor_direction.next(disarmed)) {
-        // This step's frame is the change's, with every motor stopped. It too runs only while
-        // disarmed.
-        g_motor_commands = {};
-        if (change->command == proto::kDshotStop ||
-            !g_motors.write_command(change->motor, change->command)) {
+        if (change->send && (change->command == proto::kDshotStop ||
+                             !g_motors.write_command(change->motor, change->command))) {
             g_motors.write(g_motor_commands);
         }
     } else if (g_beacon.due(now_ms, disarmed, g_link_ok, talking)) {
@@ -724,8 +761,9 @@ void send_telemetry(std::uint32_t now_ms) {
 
 // The LED says what state it's in: a slow blink disarmed, on armed, a fast flicker in failsafe,
 // a double blink with no IMU readings, whether there was never an IMU or it has stopped, and a
-// triple blink if the motor outputs didn't start, or the settings port, which leaves the LED as
-// the only way to say so.
+// triple blink if it won't arm because of how it started (fw::StartUp::blocks_arming: the motor
+// outputs, the clock, or saved settings that were lost), or if the settings port didn't start,
+// which leaves the LED as the only way to say so.
 void update_led(std::uint32_t now_ms) {
     bool on = false;
     const std::uint32_t phase = now_ms % 1000U;
@@ -759,6 +797,9 @@ int main() {
     // The motors first, stopped, so the ESC sees a valid "stop" from as early as possible. How
     // this and each part below started is kept, for the settings page to ask (STARTUP).
     g_start_up.note(fw::StartUpPart::Motors, g_motors.init(board::kMotorProtocol));
+    // And the clock all of it is timed by, which board::init() carries on without if the crystal
+    // or the regulator doesn't come up: slower than the control loop needs, so it mustn't fly.
+    g_start_up.note(fw::StartUpPart::Clock, board::clock_as_designed());
 
     // If the last run crashed, the fault handler wrote down where: the settings page asks (FAULT).
     g_last_fault = hal::take_fault_report();
@@ -793,9 +834,14 @@ int main() {
     }
     g_card_watch.reset(card_started, hal::millis());
 
-    g_start_up.note(fw::StartUpPart::ImuBus, g_imu_bus.init(board::kImuSpi));
-    g_imu_spi.init();
-    g_imu_ok = g_start_up.note(fw::StartUpPart::Imu, g_imu.init());
+    // The IMU, only if its bus started: the driver's first write would go through a bus that
+    // isn't there. (The self-test holds back the same way.)
+    const bool imu_bus_ok =
+        g_start_up.note(fw::StartUpPart::ImuBus, g_imu_bus.init(board::kImuSpi));
+    if (imu_bus_ok) {
+        g_imu_spi.init();
+    }
+    g_imu_ok = g_start_up.note(fw::StartUpPart::Imu, imu_bus_ok && g_imu.init());
     g_imu_who_am_i = g_imu.who_am_i();
     if (g_imu_ok) {
         // If this fails no sample is ever announced: the tick's steps stand in, which read
@@ -836,20 +882,18 @@ int main() {
         for (int i = 0; i < kSettingsBytesPerPass && g_settings_port.read(byte); ++i) {
             const std::size_t size = link.on_byte(byte, reply);
             if (size > 0) {
-                (void)g_settings_port.write(std::span{reply}.first(size));
-                // The loop's `now`, not a fresh hal::millis(): this pass's step compares with
-                // the same `now`, so the hold starts at once, even if the count just ticked on.
-                g_last_tool_ms = now;
-                g_tool_seen = true;
+                answer_the_tool(std::span{reply}.first(size), now);
                 if (g_loader_asked) {
                     leave_for_the_loader();
                 }
             }
         }
 
-        // A save under way is moved on a step; when it has ended, this is SAVE's answer.
+        // A save or a calibration under way is moved on a step; when it has ended, this is
+        // SAVE's answer, or CALIBRATE's. It starts the hold on arming like any other answer:
+        // arming was held off while it ran (step), and is for kToolHoldMs after it.
         if (const std::size_t size = link.poll(reply); size > 0) {
-            (void)g_settings_port.write(std::span{reply}.first(size));
+            answer_the_tool(std::span{reply}.first(size), now);
         }
 
         // The next log's header, built here and not by the step that arms: it is a tenth of a

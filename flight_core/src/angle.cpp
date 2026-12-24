@@ -2,7 +2,6 @@
 
 #include "fc/math.hpp"
 
-#include <algorithm>
 #include <cmath>
 
 namespace fc {
@@ -32,15 +31,14 @@ float wrap_deg(float deg) noexcept {
 
 Vec3 angle_rate_setpoint_dps(const AttitudeCommand& cmd, const Euler& attitude,
                              const AngleConfig& cfg) noexcept {
-    const float roll_target = std::clamp(cmd.roll_deg, -cfg.max_tilt_deg, cfg.max_tilt_deg);
-    const float pitch_target = std::clamp(cmd.pitch_deg, -cfg.max_tilt_deg, cfg.max_tilt_deg);
+    const float roll_target = held_within(cmd.roll_deg, cfg.max_tilt_deg);
+    const float pitch_target = held_within(cmd.pitch_deg, cfg.max_tilt_deg);
     const float roll = rad_to_deg(attitude.roll_rad) - cfg.trim_roll_deg;
     const float pitch = rad_to_deg(attitude.pitch_rad) - cfg.trim_pitch_deg;
     const float roll_error = wrap_deg(roll_target - roll);
     const float pitch_error = pitch_target - pitch; // pitch is +-90, give or take the trim
-    const float limit = cfg.max_rate_dps;
-    return {.x = std::clamp(roll_error * cfg.kp, -limit, limit),
-            .y = std::clamp(pitch_error * cfg.kp, -limit, limit),
+    return {.x = held_within(roll_error * cfg.kp, cfg.max_rate_dps),
+            .y = held_within(pitch_error * cfg.kp, cfg.max_rate_dps),
             .z = cmd.yaw_rate_dps};
 }
 
