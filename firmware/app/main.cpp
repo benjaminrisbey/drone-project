@@ -101,10 +101,11 @@ constexpr float kMaxDt = 0.004F;
 // steps are a millisecond apart whatever the IMU's rate was: they read nothing, and only keep
 // the radio, the watchdog and "motors stop" going.
 constexpr std::uint32_t kImuSilentTicks = 3;
-// The watchdog restarts the chip if no step has run for this long. A step comes every
-// 125 us. A save, a second or two, feeds it as it waits for the flash, and the wait before a
-// restart into the loader starts by feeding it (leave_for_the_loader). Then a restart, and the
-// motors' outputs stop.
+// The watchdog restarts the chip, and with that the motors' outputs stop, if no step has run
+// for this long. A step comes every 125 us, and each one feeds it. A save, a second or two,
+// doesn't hold the steps up: the flash's driver does it a piece at a time
+// (hal::settings_flash_step). The wait before a restart into the loader does hold them up, so
+// it starts by feeding it (leave_for_the_loader).
 constexpr std::uint32_t kWatchdogMs = 250;
 static_assert(kLoaderReplyMs + 50U <= kWatchdogMs,
               "the wait for LOADER's reply to go must fit inside one feeding of the watchdog");
