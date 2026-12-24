@@ -28,6 +28,19 @@ header {
   border-bottom: 1px solid GrayText;
 }
 
+/* A long result scrolls inside the header. Left to grow, it made the header, which stays in
+   view, taller than the window, and nothing below it could be reached. */
+#note {
+  max-height: 6rem;
+  overflow-y: auto;
+}
+
+/* Empty, it takes no room. Its margins would: an element that scrolls keeps its own, where an
+   empty paragraph's fold into its neighbours'. */
+#note:empty {
+  margin: 0;
+}
+
 h1 {
   font-size: 1.4rem;
   margin: 0.5rem 0;
@@ -53,12 +66,14 @@ main {
     grid-template-columns: 1fr 1fr;
   }
 
-  /* The side stays in view below the header while the long list of settings scrolls. */
+  /* The side stays in view below the header while the long list of settings scrolls. The page
+     keeps --header-height at the header's height (src/main.ts), which grows with the note in
+     it: at a fixed 9rem, a note of a line or more had the header cover the side's top. */
   .side {
     position: sticky;
-    top: 9rem;
+    top: var(--header-height, 9rem);
     align-self: start;
-    max-height: calc(100vh - 10rem);
+    max-height: calc(100vh - var(--header-height, 9rem) - 1rem);
     overflow-y: auto;
   }
 }

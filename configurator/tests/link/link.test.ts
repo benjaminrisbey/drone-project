@@ -225,6 +225,69 @@ describe('Link.ask', () => {
     await failed
   })
 
+  it('gives up at once when the transport is lost, without waiting its time out or trying again', async () => {
+    const failed = expect(
+      link.ask(LIVE, NO_DATA, { timeoutMs: 12_000 }),
+    ).rejects.toMatchObject({ failure: 'no answer' })
+    await settle()
+    expect(transport.written).toHaveLength(1)
+
+    transport.lose()
+    // No time passes: the wait is over now, not in 12 s, and not in 24.
+    await settle()
+    await failed
+    expect(transport.written).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('fails the asks that were waiting their turn as well, and every later one, when the transport is lost', async () => {
+    const first = expect(link.ask(LIVE)).rejects.toMatchObject({
+      failure: 'no answer',
+    })
+    const second = expect(link.ask(SETTING)).rejects.toMatchObject({
+      failure: 'no answer',
+    })
+    await settle()
+    transport.lose()
+    await settle()
+    await first
+    await second
+
+    await expect(link.ask(LIVE)).rejects.toMatchObject({
+      failure: 'no answer',
+    })
+    // Only the request that was out when it went: nothing is sent into a transport that has gone.
+    expect(transport.written).toHaveLength(1)
+  })
+
+  it('fails every ask at once when the transport was lost with no request out', async () => {
+    const answered = link.ask(LIVE)
+    await settle()
+    transport.answer('>', LIVE)
+    await answered
+
+    transport.lose()
+    await expect(link.ask(SETTING)).rejects.toMatchObject({
+      failure: 'no answer',
+    })
+    expect(transport.written).toHaveLength(1)
+  })
+
+  it('works with a transport that can’t tell when it is lost', async () => {
+    const plain = new TestTransport()
+    const withoutOnLost = {
+      write: (bytes: Uint8Array) => plain.write(bytes),
+      onBytes: (listener: (bytes: Uint8Array) => void) =>
+        plain.onBytes(listener),
+      close: () => plain.close(),
+    }
+    const asking = new Link(withoutOnLost).ask(LIVE)
+    await settle()
+    plain.answer('>', LIVE, Uint8Array.of(3))
+
+    expect([...(await asking)]).toEqual([3])
+  })
+
   it('reads an answer that arrives in pieces', async () => {
     const asking = link.ask(LIVE)
     await settle()
