@@ -65,8 +65,10 @@ The receiver's driver, `firmware/devices/crsf_receiver.cpp`, is the whole patter
 
 ```cpp
 std::uint8_t byte = 0;
-while (uart_.read(byte)) {
-    if (!parser_.push(byte, hal::micros())) {
+std::uint32_t arrived_us = 0;
+while (uart_.read(byte, arrived_us)) {
+    // Timed as it arrived, not as it is read here: the parser drops a frame whose bytes pause.
+    if (!parser_.push(byte, arrived_us)) {
         continue;
     }
     const proto::CrsfFrame& frame = parser_.frame();

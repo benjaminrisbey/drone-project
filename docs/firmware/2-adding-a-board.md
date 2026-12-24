@@ -68,7 +68,7 @@ A board whose settings port is the chip's own USB socket needs a seventh, `usb.c
 
 A board that measures its battery with the chip's analog-to-digital converter needs `adc.cpp`,
 for `firmware/hal/adc.hpp`, and asks for it the same way: the Lucid's line is
-`set(BOARD_CHIP_EXTRAS adc usb)`. The H7's is written.
+`set(BOARD_CHIP_EXTRAS adc sdmmc usb)`. The H7's is written.
 
 `main.cpp` needs all six, so until they are written the board builds a first program of its own
 instead. Its `board.cmake` lists the chip files that exist in `BOARD_CHIP_FILES` and the

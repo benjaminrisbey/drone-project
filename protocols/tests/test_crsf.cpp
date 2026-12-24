@@ -82,6 +82,31 @@ TEST_CASE("CRSF channels unpack to what was packed") {
     CHECK(out == kChannels);
 }
 
+TEST_CASE("Frames written out byte by byte read as the channels they were worked out from") {
+    // Neither is packed by pack_channels above. Both were worked out apart from this code, from
+    // the format alone (16 channels of 11 bits, channel 1 first, each one's lowest bit first;
+    // then CRC-8/DVB-S2 of the type and the payload), so that a mistake the packer and the
+    // parser shared would show here. The first is every channel at its centre.
+    const std::vector<std::uint8_t> centred{0xC8, 0x18, 0x16, 0xE0, 0x03, 0x1F, 0xF8, 0xC0, 0x07,
+                                            0x3E, 0xF0, 0x81, 0x0F, 0x7C, 0xE0, 0x03, 0x1F, 0xF8,
+                                            0xC0, 0x07, 0x3E, 0xF0, 0x81, 0x0F, 0x7C, 0xAD};
+    Wire wire;
+    REQUIRE(wire.send(centred) == 1);
+    std::array<std::uint16_t, 16> all_centred{};
+    all_centred.fill(992);
+    CHECK(channels_of(wire.parser) == all_centred);
+
+    // In the second no two channels are alike, so two that had changed places would show.
+    const std::vector<std::uint8_t> mixed{0xC8, 0x18, 0x16, 0xAC, 0x00, 0xDF, 0xC4, 0xE9, 0xF3,
+                                          0x0B, 0x80, 0x97, 0x0F, 0x7D, 0xAD, 0x90, 0x38, 0x00,
+                                          0xFE, 0x0F, 0xC0, 0x00, 0x54, 0x55, 0x55, 0x5B};
+    wire.pause(kBetweenFramesUs);
+    REQUIRE(wire.send(mixed) == 1);
+    CHECK(channels_of(wire.parser) == std::array<std::uint16_t, 16>{172, 992, 1811, 500, 191, 1792,
+                                                                    997, 1000, 173, 1810, 0, 2047,
+                                                                    1024, 1, 1365, 682});
+}
+
 TEST_CASE("A short channels payload is refused") {
     std::array<std::uint16_t, 16> out{};
     const std::vector<std::uint8_t> short_payload(21, 0);

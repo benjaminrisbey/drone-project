@@ -2,8 +2,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace {
@@ -75,6 +78,27 @@ TEST_CASE("The parser drops a packet whose size is over 128") {
     CHECK(feed(parser, huge) == 0);
     CHECK(parser.errors() == 1);
     CHECK(feed(parser, kHelloRequest) == 1);
+}
+
+TEST_CASE("A packet with 128 bytes of data, the most there can be, is written and read") {
+    std::array<std::uint8_t, proto::kMspMaxData> data{};
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<std::uint8_t>(i + 1);
+    }
+    std::array<std::uint8_t, proto::kMspMaxPacket> out{};
+    REQUIRE(proto::msp_encode(proto::MspDirection::Reply, 0x5041, data, out) == out.size());
+    // Its size on the wire is 0x0080, low byte first: the one above it, 0x0081, is refused.
+    CHECK(out[6] == 0x80);
+    CHECK(out[7] == 0x00);
+    proto::MspParser parser;
+    REQUIRE(feed(parser, {out.begin(), out.end()}) == 1);
+    CHECK(parser.errors() == 0);
+    const auto got = parser.packet().data;
+    REQUIRE(got.size() == data.size());
+    CHECK(std::equal(got.begin(), got.end(), data.begin()));
+    // And not written into room one byte short of it.
+    CHECK(proto::msp_encode(proto::MspDirection::Reply, 0x5041, data,
+                            std::span{out}.first(out.size() - 1)) == 0);
 }
 
 TEST_CASE("A packet split byte by byte still arrives") {

@@ -1,11 +1,14 @@
 // The TBS Lucid H7 flight controller (STM32H743): what is wired to which pin.
 //
-// MOSTLY NOT TESTED ON THE BOARD YET. The pins are from Betaflight's and ArduPilot's files for
-// this board, checked against each other and against the chip's datasheet; the wiki's Lucid page
-// (docs/firmware/5-lucid-h7.md) says where each came from and what still has to be checked on
-// the bench. Proven so far: the LEDs and the clocks, by the blink program (blink.cpp); and by
-// the self-test (selftest.cpp), USART6 inside the chip, not its pads, both IMUs with the first
-// one's data-ready pin, the four motor pins, and the settings' flash sector.
+// The pins are from Betaflight's and ArduPilot's files for this board, checked against each
+// other and against the chip's datasheet. Most have since been checked on the board itself: the
+// wiki's Lucid page (docs/firmware/5-lucid-h7.md) says where each came from, how it was checked,
+// and what is still to check. Checked: the LEDs and the clocks, by the blink program
+// (blink.cpp); both IMUs with the first one's data-ready pin, the four motor pins, the
+// settings' flash sector, the battery's voltage and the card, by the self-test (selftest.cpp);
+// and under the flight firmware, the receiver on USART6, USB, and each motor in its place.
+// NOT CHECKED YET: the second IMU's data-ready pin, that the 9 V supply's pin high is "on", the
+// beeper's pin, the VTX's port, and the current sensor's scale.
 //
 //   LEDs                       PE3 (blue), PE4 (green): lit when the pin is LOW
 //   Beeper                     PA15: sounds when the pin is high

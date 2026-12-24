@@ -76,7 +76,8 @@ Each step ends with something to see. Propellers off throughout.
    **Done,** 16 December 2026: all six checks pass on the board, in the debug build and the
    release build ([what they found](#what-the-first-runs-found)).
 3. **SPI and the IMU,** `spi.cpp` and the pin interrupt in `system.cpp`. *Done when* the
-   self-test finds the IMU, reads 1 g at rest and counts 1000 data-ready pulses a second. Then
+   self-test finds the IMU, reads 1 g at rest and counts a data-ready pulse for every sample
+   (1000 a second then, [8000 now](#the-control-loop-runs-at-8-khz)). Then
    measure which way round the chip sits, and set `kImuAxes`. **Done,** 16 December 2026: the
    three checks pass on the board ([what they found](#step-3-spi-and-the-imus)), and the
    chips' directions are [measured](#which-way-round-the-imus-sit).
@@ -387,7 +388,7 @@ self-test has three more lines.
 | Line | Checks |
 |---|---|
 | `IMU 1` | The IMU the firmware flies on, on SPI1: its identity register, then half a second of readings, which at rest should add up to 1 g with the gyro under 5 degrees a second. Printed along the chip's own axes, and as `kImuAxes` turns them into the quad's |
-| `IMU 1 interrupt` | Its data-ready pin, PB2, as an interrupt: 200 pulses in 200 ms |
+| `IMU 1 interrupt` | Its data-ready pin, PB2, as an interrupt: 1600 pulses in 200 ms |
 | `IMU 2` | The second IMU, on SPI4, which the firmware doesn't use yet: the same identity and readings, through `kImu2Axes` |
 
 What was written for it:
@@ -413,7 +414,8 @@ IMU 2: identity register reads 0x47: ICM-42688-P. Along the chip's X, Y, Z: acce
   assumed the other. The first run, with the MPU6000 driver, failed on both chips' identity,
   `0x47` where an MPU6000 says `0x68`. A driver for the ICM-42688-P was already written;
   `board.hpp` now names it. These runs are the first that driver has made on a chip. It needed
-  no change: the chip takes its set-up, which is read back, and gives 1 g and 1000 samples a second.
+  no change: the chip takes its set-up, which is read back, and gives 1 g and the 1000 samples
+  a second it was set up for then.
 - **Both buses and both chip-selects work.**
 - **PB2 is the first IMU's data-ready pin,** which only Betaflight's file said.
 - **The second IMU's Z reads about 0.07 g high,** in every pose: level it shows about 0.94 g

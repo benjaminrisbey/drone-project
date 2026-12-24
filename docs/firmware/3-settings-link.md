@@ -90,8 +90,8 @@ the firmware shows up on the page. The names follow `fc::Config`'s, such as `rat
 `x`, `y` and `z` (`rates.max_rate_dps.roll`, `rates.center_dps.roll`, `rates.expo.roll`).
 Every setting is a number.
 
-The page treats a refused FAULT as "no fault", so it still works with a firmware from before
-FAULT.
+The page treats a refused FAULT as "no fault". No firmware it talks to refuses it: one from
+before FAULT has an older version of the list, and the page stops at HELLO.
 
 A reply about a setting starts with the setting's number, so a reply that arrives late can't be
 taken for the next setting's.
@@ -305,8 +305,9 @@ it.
   under what lifts the quad if a propeller was left on.
 - **Disarmed only.** It's refused while armed or in failsafe, and ends if the quad arms. (It
   can't arm meanwhile anyway: a tool is talking.)
-- **SAVE ends it** before it erases the flash, because the program stops for the erase. So
-  does [DIRECTION](#a-motors-direction).
+- **SAVE ends it** before it erases the flash: a save has always ended the test, and the page
+  counts on it. (The program doesn't stop for the erase: a save is done a step at a time.)
+  So does [DIRECTION](#a-motors-direction).
 - **LIVE's motors are what the motors are sent,** test or not.
 
 ## A motor's direction

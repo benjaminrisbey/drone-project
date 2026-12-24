@@ -26,7 +26,7 @@ USTRUCT()
 struct DRONESIM_API FRadioAxisLayout {
     GENERATED_BODY()
 
-    // What the screen calls it.
+    // What the game's log calls it, where it says which layout a radio is read with.
     UPROPERTY(EditAnywhere, Category = "Radio")
     FString Name;
 

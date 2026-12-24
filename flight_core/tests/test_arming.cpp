@@ -3,8 +3,10 @@
 
 #include <fc/arming.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 // At least one test per transition in arming.hpp's table, every way arming must *not* happen, and
 // the reasons it gives.
@@ -286,6 +288,38 @@ TEST_CASE("arming: the throttle limit comes from the config", "[arming]") {
     fc::Arming a({.throttle_low = 0.2F, .failsafe_hold_s = 1.0F});
     a.update(rc(false), true, kDt);
     CHECK(a.update(rc(true, 0.15F), true, kDt) == fc::ArmState::Armed);
+}
+
+namespace {
+
+// The words of every reason not to arm. Every number a reason could be is tried, so that one
+// added later is here too: a number that is no reason reads "?".
+std::vector<std::string> reason_texts() {
+    std::vector<std::string> texts;
+    for (int number = 1; number < 256; ++number) {
+        const std::string text = fc::to_string(static_cast<fc::ArmBlock>(number));
+        if (text != "?") {
+            texts.push_back(text);
+        }
+    }
+    return texts;
+}
+
+} // namespace
+
+TEST_CASE("arming: every reason not to arm has words of its own", "[arming]") {
+    // For the screen that says why the quad won't arm: no two the same, and none left blank.
+    const std::vector<std::string> texts = reason_texts();
+    CHECK(texts.size() >= 8); // the eight there were when this was written
+    for (const std::string& text : texts) {
+        CAPTURE(text);
+        CHECK_FALSE(text.empty());
+        CHECK(std::ranges::count(texts, text) == 1);
+    }
+    CHECK(std::string(fc::to_string(fc::ArmBlock::RunawayTakeoff)) != "?");
+    // A number that is no reason, or no state, isn't given another's name.
+    CHECK(std::string(fc::to_string(static_cast<fc::ArmBlock>(200))) == "?");
+    CHECK(std::string(fc::to_string(static_cast<fc::ArmState>(200))) == "?");
 }
 
 TEST_CASE("arming: every state and reason has a name", "[arming]") {
