@@ -318,8 +318,24 @@ UsbSerialControl::Answer UsbSerialControl::about_interface(const UsbSetup& setup
     case kGetInterface:
         scratch_[0] = 0; // each interface has the one setting
         return send(std::span{scratch_}.first(1), setup);
-    case kSetInterface:
-        return setup.value == 0 ? done(setup) : refuse();
+    case kSetInterface: {
+        if (setup.value != 0 || setup.length != 0) {
+            return refuse();
+        }
+        // Choosing an interface's one setting again starts its endpoints afresh, as choosing
+        // the configuration does for them all (USB 2.0, 9.1.1.5): no longer halted, and their
+        // packets from DATA0. The computer starts its end from DATA0 too, so a device that said
+        // yes and left its endpoints as they were would be a packet out of step with it.
+        if (low(setup.index) == 0) {
+            halted_[static_cast<std::size_t>(slot(kUsbSerialNotify))] = false;
+            return accept(Effect::Resume, kUsbSerialNotify);
+        }
+        halted_[static_cast<std::size_t>(slot(kUsbSerialOut))] = false;
+        halted_[static_cast<std::size_t>(slot(kUsbSerialIn))] = false;
+        Answer answer = accept(Effect::Resume, kUsbSerialOut);
+        answer.also = kUsbSerialIn;
+        return answer;
+    }
     default:
         return refuse();
     }
