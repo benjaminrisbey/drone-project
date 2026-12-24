@@ -304,6 +304,21 @@ TEST_CASE("arming: every state and reason has a name", "[arming]") {
     CHECK_FALSE(std::string(fc::to_string(fc::ArmBlock::SwitchNotCycled)).empty());
 }
 
+TEST_CASE("arming: a failing sensor is the reason, even before the gyro is calibrated",
+          "[arming]") {
+    // The calibration waits for good readings, so with none it never ends: "calibrating" would
+    // be shown for ever, and it asks the pilot only to keep the quad still.
+    fc::Arming a;
+    a.update(rc(false), false, kDt, 0.0F, false);
+    CHECK(a.blocked_by() == fc::ArmBlock::SensorFault);
+    // Good readings, and the calibration still to finish: now that is the reason.
+    a.update(rc(false), false, kDt, 0.0F, true);
+    CHECK(a.blocked_by() == fc::ArmBlock::NotCalibrated);
+    // And a bad reading in the middle of the calibration shows while it lasts.
+    a.update(rc(false), false, kDt, 0.0F, false);
+    CHECK(a.blocked_by() == fc::ArmBlock::SensorFault);
+}
+
 TEST_CASE("arming: not during a sensor fault, and a flip during one doesn't count", "[arming]") {
     fc::Arming a;
     a.update(rc(false), true, kDt, 0.0F, false);
