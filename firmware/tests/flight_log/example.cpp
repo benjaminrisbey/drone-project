@@ -2,14 +2,16 @@
 // file: for scripts/check-flight-log.sh, which checks the image with fsck.fat, reads the log back
 // with a FAT reader of its own, and decodes it with Betaflight's blackbox_decode.
 //
-//   flight_log_example IMAGE SECONDS [STEPS_A_MS]
+//   flight_log_example IMAGE SECONDS [STEPS_A_MS [STALL_MS]]
 //
 // IMAGE is a FAT32 volume (mkfs.fat makes one). One log is added to it, as the next LOGnnnnn.BFL:
 // a second and a half on the ground for the gyro, armed, a climb, then SECONDS of hovering with
 // the sticks going round in circles, and disarmed. The card's writes take a while, as a real
 // card's do. It prints the log's number and size. STEPS_A_MS is how many control steps the flight
 // is flown at each millisecond: 1 unless given, 8 for the rate our board flies at. The log has a
-// frame a millisecond either way.
+// frame a millisecond either way. STALL_MS, if given, is for how long the card takes nothing,
+// from a second into the hover: past three and a half seconds of it the log's buffer is full,
+// and frames are left out until the card goes on.
 
 #include <fw/fat32.hpp>
 #include <fw/flight_log.hpp>
@@ -43,7 +45,8 @@ private:
     std::FILE* f_;
 };
 
-// Writes in the background: each write is done three polls after it starts.
+// Writes in the background: each write is done three polls after it starts, or, while the card
+// is `stalled`, not at all.
 class SlowImage final : public fw::AsyncSectorDevice {
 public:
     explicit SlowImage(ImageFile& file) : file_{file} {}
@@ -58,11 +61,12 @@ public:
         if (left_ < 0) {
             return State::Idle;
         }
-        if (left_-- > 0) {
+        if (stalled || left_-- > 0) {
             return State::Busy;
         }
         return file_.write(lba_, data_) ? State::Idle : State::Failed;
     }
+    bool stalled{};
 
 private:
     ImageFile& file_;
@@ -71,12 +75,25 @@ private:
     int left_{-1};
 };
 
+// The whole number that is the command line's `index`th word, or `otherwise` if there are fewer.
+std::uint32_t number_at(std::span<char*> args, std::size_t index, std::uint32_t otherwise) {
+    return args.size() > index ? static_cast<std::uint32_t>(std::strtoul(args[index], nullptr, 10))
+                               : otherwise;
+}
+
+// Whether the card is stalled at `t` seconds into the run: for `stall_s` from a second into the
+// hover.
+bool stalled_at(float t, float stall_s) {
+    constexpr float kFrom = 3.5F;
+    return t >= kFrom && t < kFrom + stall_s;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const std::span args{argv, static_cast<std::size_t>(argc)};
-    if (args.size() != 3 && args.size() != 4) {
-        std::fputs("usage: flight_log_example IMAGE SECONDS [STEPS_A_MS]\n", stderr);
+    if (args.size() < 3 || args.size() > 5) {
+        std::fputs("usage: flight_log_example IMAGE SECONDS [STEPS_A_MS [STALL_MS]]\n", stderr);
         return 2;
     }
     std::FILE* f = std::fopen(args[1], "r+b");
@@ -112,12 +129,12 @@ int main(int argc, char** argv) {
         std::fputs("no room for a log\n", stderr);
         return 1;
     }
-    const std::uint32_t steps_a_ms =
-        args.size() > 3 ? static_cast<std::uint32_t>(std::strtoul(args[3], nullptr, 10)) : 1U;
+    const std::uint32_t steps_a_ms = number_at(args, 3, 1);
     if (steps_a_ms < 1 || steps_a_ms > 32) {
         std::fputs("STEPS_A_MS must be 1 to 32\n", stderr);
         return 1;
     }
+    const float stall_s = static_cast<float>(number_at(args, 4, 0)) / 1000.0F;
     const float dt = 0.001F / static_cast<float>(steps_a_ms);
     fw::FlightLog log{writer, "0.1.0", "TBS-LUCID-H7", steps_a_ms};
 
@@ -161,6 +178,7 @@ int main(int argc, char** argv) {
                                      .link_ok = true,
                                      .config_version = s.controller.config_version()};
         const auto now_ms = static_cast<std::uint32_t>(i) / steps_a_ms;
+        slow.stalled = stalled_at(t, stall_s);
         log.step(step, s.controller.config(), now_ms);
         for (int p = 0; p < 4; ++p) {
             writer.poll(slow, now_ms);

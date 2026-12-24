@@ -82,6 +82,7 @@ constexpr std::array<Field, BlackboxEncoder::kMainFields> kMain{{
 constexpr std::array<std::string_view, 5> kSlow{"flightModeFlags", "stateFlags", "failsafePhase",
                                                 "rxSignalReceived", "rxFlightChannelsValid"};
 
+constexpr std::uint8_t kEventLoggingResume = 14;
 constexpr std::uint8_t kEventDisarm = 15;
 constexpr std::uint8_t kEventLogEnd = 255;
 
@@ -349,6 +350,19 @@ std::size_t BlackboxEncoder::slow(const BlackboxSlow& frame, std::span<std::uint
     b.unsigned_vb(frame.failsafe_phase);
     b.unsigned_vb(frame.rx_signal_received ? 1U : 0U);
     b.unsigned_vb(frame.rx_flight_channels_valid ? 1U : 0U);
+    return b.size();
+}
+
+std::size_t BlackboxEncoder::resume_event(std::uint32_t iteration, std::uint32_t time_us,
+                                          std::span<std::uint8_t> out) noexcept {
+    if (out.size() < kBlackboxMaxFrame) {
+        return 0;
+    }
+    Bytes b{out};
+    b.byte('E');
+    b.byte(kEventLoggingResume);
+    b.unsigned_vb(iteration);
+    b.unsigned_vb(time_us);
     return b.size();
 }
 

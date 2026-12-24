@@ -6,7 +6,7 @@
 //   I  a main frame on its own: every field, whole
 //   P  a main frame as the change from the frames before it
 //   S  the "slow" fields, the flight mode and the like: written when they change
-//   E  an event: the disarm, and the end of the log
+//   E  an event: logging resumed after frames were left out, the disarm, the end of the log
 // The numbers are variable-byte: 7 bits a byte, the lowest first, the top bit set on every byte
 // but the last. A signed one is zig-zagged first (0, -1, 1, -2 ... become 0, 1, 2, 3 ...), so a
 // small negative number stays short. The header names every field's predictor (what it is
@@ -51,15 +51,21 @@ struct BlackboxMain {
 
 // The slow fields, Betaflight's.
 struct BlackboxSlow {
-    std::uint32_t flight_mode_flags{}; // kBlackboxAngleMode, kBlackboxFailsafeMode
+    std::uint32_t flight_mode_flags{}; // kBlackboxArmMode, kBlackboxAngleMode, ...
     std::uint32_t state_flags{};
     std::uint32_t failsafe_phase{}; // kBlackboxFailsafe...
     bool rx_signal_received{};
     bool rx_flight_channels_valid{};
 };
 
-inline constexpr std::uint32_t kBlackboxAngleMode = 1U << 0U;     // ANGLE_MODE
-inline constexpr std::uint32_t kBlackboxFailsafeMode = 1U << 10U; // FAILSAFE_MODE
+// flightModeFlags' bits. Since Betaflight 3.3 the field isn't its flight modes' flags, whatever
+// its name: it is which of the mode "boxes" are on (rcModeActivationMask, a bit for each boxId_e
+// of fc/rc_modes.h), and Blackbox Explorer names the bits by that list for the Betaflight
+// version the log's header gives. These are 4.5's. (blackbox_decode still names them by the old
+// flags: its ANGLE_MODE is the bit that means armed.)
+inline constexpr std::uint32_t kBlackboxArmMode = 1U << 0U;      // BOXARM
+inline constexpr std::uint32_t kBlackboxAngleMode = 1U << 1U;    // BOXANGLE
+inline constexpr std::uint32_t kBlackboxFailsafeMode = 1U << 6U; // BOXFAILSAFE
 inline constexpr std::uint32_t kBlackboxFailsafeIdle = 0;
 inline constexpr std::uint32_t kBlackboxFailsafeRxLossDetected = 1;
 
@@ -72,6 +78,9 @@ inline constexpr std::uint32_t kBlackboxIInterval = 32; // every 32nd main frame
 inline constexpr std::int32_t kBlackboxAcc1G = 2048;
 // The most a frame of any kind takes: 36 fields of at most 5 bytes, and its letter.
 inline constexpr std::size_t kBlackboxMaxFrame = 200;
+// The most a "logging resumed" event takes: its letter, its number, and two numbers of at most
+// 5 bytes.
+inline constexpr std::size_t kBlackboxResumeEventMax = 12;
 
 // Writes a log's header lines into a buffer. Nothing is written past its end: once a line
 // doesn't fit, ok() is false and stays false.
@@ -117,6 +126,12 @@ public:
 
     std::size_t main(const BlackboxMain& frame, std::span<std::uint8_t> out) noexcept;
     static std::size_t slow(const BlackboxSlow& frame, std::span<std::uint8_t> out) noexcept;
+    // "Logging resumed": main frames were left out before the one that comes next, whose loop
+    // count and time these are. A reader takes a jump of 5000 steps or 10 seconds between two
+    // main frames for damage, and Betaflight's decoder then reads no frame after it; this tells
+    // it the jump was meant. Betaflight writes one when its logging is switched back on.
+    static std::size_t resume_event(std::uint32_t iteration, std::uint32_t time_us,
+                                    std::span<std::uint8_t> out) noexcept;
     static std::size_t disarm_event(std::uint32_t reason, std::span<std::uint8_t> out) noexcept;
     static std::size_t end_event(std::span<std::uint8_t> out) noexcept;
 
