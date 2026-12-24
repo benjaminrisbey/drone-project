@@ -27,7 +27,8 @@ namespace fw {
 // takeoff prevention.
 // 3: STARTUP, and LIVE's "why it won't arm" can be 10, a part that didn't start.
 // 4: CALIBRATE.
-inline constexpr std::uint8_t kSettingsListVersion = 4;
+// 5: STARTUP's parts can include bit 7, the clock, which an older page would stop on.
+inline constexpr std::uint8_t kSettingsListVersion = 5;
 
 inline constexpr std::uint16_t kMsgHello = 0x5000;
 inline constexpr std::uint16_t kMsgLive = 0x5001;

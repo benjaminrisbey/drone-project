@@ -162,6 +162,59 @@ TEST_CASE("Battery gauge: cells are counted as Betaflight counts them, the volta
     }
 }
 
+TEST_CASE("Battery gauge: counting takes a part-used 6-cell pack for a full 5-cell one") {
+    // Why a board says how many cells its pack has. 21.0 V is 3.5 V a cell, a fifth left.
+    fw::BatteryGauge counting;
+    hold(counting, 21000, 0, 1500);
+    CHECK(counting.cells() == 5);
+    CHECK(counting.percent() == 90);
+}
+
+TEST_CASE("Battery gauge: told the pack's cells, it counts none") {
+    // The same pack, on a gauge told it has 6 cells: 21.0 of 19.8 to 25.8 V.
+    fw::BatteryGauge told{6};
+    hold(told, 21000, 0, 900);
+    CHECK(told.cells() == 0); // not until the voltage has held, as when counting
+    hold(told, 21000, 900, 1500);
+    CHECK(told.cells() == 6);
+    CHECK(told.percent() == 20);
+    // Empty at 3.3 V a cell is 0 %, where counting it as 5 cells would still say 66 %.
+    hold(told, 19800, 1500, 12000);
+    CHECK(told.cells() == 6);
+    CHECK(told.percent() == 0);
+    // And full is full.
+    fw::BatteryGauge full{6};
+    hold(full, 25200, 0, 1500);
+    CHECK(full.percent() == 90);
+}
+
+TEST_CASE("Battery gauge: told the pack's cells, USB alone is still no pack") {
+    fw::BatteryGauge told{6};
+    hold(told, 2500, 0, 5000);
+    CHECK(told.cells() == 0);
+    CHECK(told.percent() == 0);
+    // The pack goes in, and comes out again.
+    hold(told, 24000, 5000, 12000);
+    CHECK(told.cells() == 6);
+    hold(told, 2500, 12000, 24000);
+    CHECK(told.cells() == 0);
+}
+
+TEST_CASE("Battery gauge: told the pack's cells, a smaller pack reads as empty, not as full") {
+    // A full 4-cell pack on a gauge told 6: 2.8 V a cell. The voltage itself is still right.
+    fw::BatteryGauge told{6};
+    hold(told, 16800, 0, 1500);
+    CHECK(told.cells() == 6);
+    CHECK(told.percent() == 0);
+    CHECK(told.millivolts() == 16800);
+}
+
+TEST_CASE("Battery gauge: told 0 cells, it counts them") {
+    fw::BatteryGauge counting{0};
+    hold(counting, 25200, 0, 1500);
+    CHECK(counting.cells() == 6);
+}
+
 TEST_CASE("Battery gauge: USB alone, a volt or two at the pin, is no pack") {
     fw::BatteryGauge gauge;
     hold(gauge, 2500, 0, 5000);

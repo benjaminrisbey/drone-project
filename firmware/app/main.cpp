@@ -132,7 +132,7 @@ hal::SpiDevice g_imu_spi{g_imu_bus, board::kImuCs};
 board::ImuDriver g_imu{g_imu_spi};
 hal::Motors g_motors;
 hal::Battery g_battery;
-fw::BatteryGauge g_battery_gauge;
+fw::BatteryGauge g_battery_gauge{board::kBatteryCells};
 devices::CrsfReceiver g_receiver{g_receiver_uart};
 // The controller, told the step it will be given and how many gyro readings make the second
 // its calibration averages. The saved settings are put in at start-up (main()).
@@ -440,6 +440,9 @@ public:
             return fw::SaveState::Busy;
         case hal::FlashSave::Stored:
             g_saving = false;
+            // If the saved settings were found damaged at start-up, this is what lets it arm
+            // again: the pilot has now chosen what is kept.
+            g_start_up.note_saved();
             return fw::SaveState::Stored;
         case hal::FlashSave::Failed:
             g_saving = false;
@@ -639,7 +642,8 @@ void step(std::uint32_t sample_us, bool from_imu, std::uint32_t now_ms) {
     if (g_arm_hold && g_controller.state().arm_state == fc::ArmState::Disarmed) {
         rc.arm_switch = false;
     }
-    // A part it can't fly without didn't start: the switch is never seen on.
+    // A part it can't fly without didn't start, or its saved settings were lost and none have
+    // been saved since: the switch is never seen on.
     if (g_start_up.blocks_arming()) {
         rc.arm_switch = false;
     }
@@ -724,8 +728,9 @@ void send_telemetry(std::uint32_t now_ms) {
 
 // The LED says what state it's in: a slow blink disarmed, on armed, a fast flicker in failsafe,
 // a double blink with no IMU readings, whether there was never an IMU or it has stopped, and a
-// triple blink if the motor outputs didn't start, or the settings port, which leaves the LED as
-// the only way to say so.
+// triple blink if it won't arm because of how it started (fw::StartUp::blocks_arming: the motor
+// outputs, the clock, or saved settings that were lost), or if the settings port didn't start,
+// which leaves the LED as the only way to say so.
 void update_led(std::uint32_t now_ms) {
     bool on = false;
     const std::uint32_t phase = now_ms % 1000U;
@@ -759,6 +764,9 @@ int main() {
     // The motors first, stopped, so the ESC sees a valid "stop" from as early as possible. How
     // this and each part below started is kept, for the settings page to ask (STARTUP).
     g_start_up.note(fw::StartUpPart::Motors, g_motors.init(board::kMotorProtocol));
+    // And the clock all of it is timed by, which board::init() carries on without if the crystal
+    // or the regulator doesn't come up: slower than the control loop needs, so it mustn't fly.
+    g_start_up.note(fw::StartUpPart::Clock, board::clock_as_designed());
 
     // If the last run crashed, the fault handler wrote down where: the settings page asks (FAULT).
     g_last_fault = hal::take_fault_report();

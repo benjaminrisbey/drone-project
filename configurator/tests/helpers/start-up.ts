@@ -1,4 +1,4 @@
-// What the three STARTUP replies in firmware/tests/settings_link/packets.txt carry.
+// What the four STARTUP replies in firmware/tests/settings_link/packets.txt carry.
 
 import type { StartUp } from '../../src/link/messages.ts'
 
@@ -24,4 +24,11 @@ export const PARTLY_LOADED_FIELDS: StartUp = {
   failed: [],
   savedSettings: 'partly loaded',
   restartedBy: 'the firmware',
+}
+
+/** "startup reply clock": the clock isn't the board's, and the saved settings were damaged. */
+export const CLOCK_AND_DAMAGED_FIELDS: StartUp = {
+  failed: ['clock'],
+  savedSettings: 'damaged',
+  restartedBy: 'power on',
 }

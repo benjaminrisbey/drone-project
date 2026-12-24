@@ -440,6 +440,18 @@ TEST_CASE("STARTUP's reply says the settings were partly loaded, as the example"
     CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply partly"));
 }
 
+TEST_CASE("STARTUP's reply says the clock isn't the board's and the settings were damaged, as "
+          "the example") {
+    Fixture f;
+    f.host.started.note(fw::StartUpPart::Clock, false);
+    f.host.started.saved_settings = fw::SettingsLoad::Damaged;
+    f.host.started.restarted_by = fw::ResetCause::PowerOn;
+    CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply clock"));
+    // A save in this run lets it arm again, and leaves what the start found as it was.
+    f.host.started.note_saved();
+    CHECK(send(f.link, test::packet("startup request")) == test::packet("startup reply clock"));
+}
+
 TEST_CASE("STARTUP is answered while armed too: it changes nothing") {
     Fixture f;
     f.host.disarmed = false;

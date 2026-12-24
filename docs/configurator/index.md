@@ -91,7 +91,8 @@ whoever is at the computer instead, `scripts/udev/70-drone-project.rules`.
 - **If part of the flight controller didn't start, the page says so** as it connects: which
   parts, and whether it will arm. It also says if the saved settings couldn't all be used,
   because they were damaged or were saved by a firmware with a different list of settings, and
-  whether the defaults are in use for all of them or only some. And it says if the watchdog
+  whether the defaults are in use for all of them or only some. Damaged, it won't arm until
+  settings have been saved again, and the page says that too. And it says if the watchdog
   restarted the firmware, or the supply fell too low
   ([What didn't start](../firmware/3-settings-link.md#what-didnt-start)).
 

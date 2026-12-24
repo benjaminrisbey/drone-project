@@ -270,6 +270,10 @@ bool clock_from_hse() noexcept {
     return g_from_hse;
 }
 
+bool clock_as_designed() noexcept {
+    return g_from_hse && SystemCoreClock == kCpuHz;
+}
+
 Loader loader() noexcept {
     const auto* words = reinterpret_cast<const std::uint32_t*>(kLoader);
     return {.stack = words[0], .entry = words[1]};

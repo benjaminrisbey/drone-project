@@ -34,6 +34,15 @@ struct Row {
     ([](fc::Config& c) -> float& { return c.path; }),                                              \
         ([](const fc::Config& c) -> const float& { return c.path; })
 
+// The most a rate-loop gain may be. Betaflight's own limit is 250 for each, and its defaults (P
+// 45, I 80, D 30) are our 0.00144, 0.0196 and 0.000016: so its 250 is our 0.008 for P and
+// 0.00013 for D, and I's limit is a little under its 0.061. A decimal point that slips one
+// place, 0.0144 for 0.00144, is past the limit, and the settings page refuses it. The test of
+// this table holds every gain's limit under ten times its default.
+constexpr float kMostKp = 0.008F;
+constexpr float kMostKi = 0.05F;
+constexpr float kMostKd = 0.00013F;
+
 // The order is the settings' numbers on the link. The limits are what the settings page lets a
 // pilot type: wide enough to tune with, narrow enough that a slip of the finger is refused.
 constexpr std::array kRows{
@@ -46,21 +55,21 @@ constexpr std::array kRows{
     Row{"angle.kp", "", 1.0F, 20.0F, FW_FIELD(angle.kp)},
     Row{"angle.max_rate_dps", "deg/s", 50.0F, 1000.0F, FW_FIELD(angle.max_rate_dps)},
     // The rate loop
-    Row{"rates.roll.kp", "", 0.0F, 0.05F, FW_FIELD(rates.roll.kp)},
-    Row{"rates.roll.ki", "", 0.0F, 0.05F, FW_FIELD(rates.roll.ki)},
-    Row{"rates.roll.kd", "", 0.0F, 0.001F, FW_FIELD(rates.roll.kd)},
+    Row{"rates.roll.kp", "", 0.0F, kMostKp, FW_FIELD(rates.roll.kp)},
+    Row{"rates.roll.ki", "", 0.0F, kMostKi, FW_FIELD(rates.roll.ki)},
+    Row{"rates.roll.kd", "", 0.0F, kMostKd, FW_FIELD(rates.roll.kd)},
     Row{"rates.roll.i_limit", "", 0.0F, 1.0F, FW_FIELD(rates.roll.i_limit)},
     Row{"rates.roll.output_limit", "", 0.0F, 1.0F, FW_FIELD(rates.roll.output_limit)},
     Row{"rates.roll.d_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(rates.roll.d_cutoff_hz)},
-    Row{"rates.pitch.kp", "", 0.0F, 0.05F, FW_FIELD(rates.pitch.kp)},
-    Row{"rates.pitch.ki", "", 0.0F, 0.05F, FW_FIELD(rates.pitch.ki)},
-    Row{"rates.pitch.kd", "", 0.0F, 0.001F, FW_FIELD(rates.pitch.kd)},
+    Row{"rates.pitch.kp", "", 0.0F, kMostKp, FW_FIELD(rates.pitch.kp)},
+    Row{"rates.pitch.ki", "", 0.0F, kMostKi, FW_FIELD(rates.pitch.ki)},
+    Row{"rates.pitch.kd", "", 0.0F, kMostKd, FW_FIELD(rates.pitch.kd)},
     Row{"rates.pitch.i_limit", "", 0.0F, 1.0F, FW_FIELD(rates.pitch.i_limit)},
     Row{"rates.pitch.output_limit", "", 0.0F, 1.0F, FW_FIELD(rates.pitch.output_limit)},
     Row{"rates.pitch.d_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(rates.pitch.d_cutoff_hz)},
-    Row{"rates.yaw.kp", "", 0.0F, 0.05F, FW_FIELD(rates.yaw.kp)},
-    Row{"rates.yaw.ki", "", 0.0F, 0.05F, FW_FIELD(rates.yaw.ki)},
-    Row{"rates.yaw.kd", "", 0.0F, 0.001F, FW_FIELD(rates.yaw.kd)},
+    Row{"rates.yaw.kp", "", 0.0F, kMostKp, FW_FIELD(rates.yaw.kp)},
+    Row{"rates.yaw.ki", "", 0.0F, kMostKi, FW_FIELD(rates.yaw.ki)},
+    Row{"rates.yaw.kd", "", 0.0F, kMostKd, FW_FIELD(rates.yaw.kd)},
     Row{"rates.yaw.i_limit", "", 0.0F, 1.0F, FW_FIELD(rates.yaw.i_limit)},
     Row{"rates.yaw.output_limit", "", 0.0F, 1.0F, FW_FIELD(rates.yaw.output_limit)},
     Row{"rates.yaw.d_cutoff_hz", "Hz", 0.0F, 500.0F, FW_FIELD(rates.yaw.d_cutoff_hz)},

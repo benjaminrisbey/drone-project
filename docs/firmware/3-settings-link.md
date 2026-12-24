@@ -105,7 +105,7 @@ LIVE's reply, field after field. Angles and rates have the signs on
 |---|---|---|
 | Time since start | `u32` | ms |
 | State | `u8` | 0 disarmed, 1 armed, 2 failsafe |
-| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list), 10 a part it can't fly without [didn't start](#what-didnt-start) (from version 3) |
+| Why it won't arm | `u8` | 0 nothing, 1 no radio link, 2 gyro calibrating, 3 ARM switch off, 4 throttle up, 5 ARM switch not turned off first, 6 a tool is talking, 7 tilted, 8 sensor fault, 9 disarmed by runaway takeoff prevention (7 to 9 from version 2 of the list), 10 [how it started](#what-didnt-start) stops it: a part it can't fly without didn't start, or its saved settings were lost (from version 3) |
 | Flags | `u8` | bit 0 radio link up, 1 angle mode, 2 sensor fault, 3 holds settings it hasn't saved, 4 writing a flight log (the flight log field below is then 3) |
 | Roll, pitch, yaw | 3 × `i16` | 0.1° |
 | Gyro roll, pitch, yaw | 3 × `i16` | 0.1 °/s |
@@ -213,10 +213,11 @@ The first field has a bit for each part, 1 if it didn't start:
 | 4 | The IMU's bus | No IMU readings: a sensor fault |
 | 5 | The IMU | It didn't answer as the chip it should be: a sensor fault |
 | 6 | The IMU's data-ready pin | No sample is ever announced: a sensor fault |
+| 7 | The clock | The chip isn't running at the board's speed from its crystal, so nothing is timed as it was tested: at the chip's own 64 MHz a control step takes longer than the time between two. **It won't arm:** LIVE's "why it won't arm" is 10 until a restart. From version 5 of the list |
 
-Only the motor outputs block arming by themselves. Each of the others already stops the quad
-in its own way, shown in the last column. The microSD card isn't here: a quad flies without
-one.
+Only the motor outputs and the clock block arming by themselves. Each of the others already
+stops the quad in its own way, shown in the last column. The microSD card isn't here: a quad
+flies without one.
 
 The second field says what became of the settings kept in flash:
 
@@ -225,11 +226,20 @@ The second field says what became of the settings kept in flash:
 | 0 | Loaded |
 | 1 | Nothing has been saved yet: the flash is erased. The defaults are in use |
 | 2 | A good record, saved by a firmware with a different list of settings, and none of it is for a setting this firmware has. The defaults are in use |
-| 3 | Damaged, or the flash couldn't be read. The defaults are in use |
+| 3 | Damaged, or the flash couldn't be read. The defaults are in use. **It won't arm** until a SAVE has worked in this run: LIVE's "why it won't arm" is 10 until then |
 | 4 | Partly loaded: a good record from a firmware with a different list. The settings it has values for are loaded, and the rest of this firmware's are at their defaults |
 
 Saved values go by each setting's name, so a firmware that adds a setting still loads the rest
 ([Worth knowing](index.md#worth-knowing)).
+
+**Damaged settings stop it arming** because the pilot didn't choose the defaults: the tune, the
+rates and the accelerometer's level are gone, and it would fly without them. The usual cause is
+the power going during a save, which erases the settings' part of the flash before writing it
+again. Saving, with the defaults or with a backup loaded, is the pilot choosing, and lets it
+arm. This field goes on saying 3 until the next start, since it is about how this run began.
+Two things it can't catch: a cut that leaves the flash wholly erased reads as 1, nothing saved
+yet, as a new board does; and a record for another list (2) is taken for a change of firmware,
+which the pilot made.
 
 The third field says why the chip restarted into this run, as the chip itself noted it:
 
@@ -253,7 +263,7 @@ from before records went by name loaded whole.
 
 The page shows a notice for any part that didn't start, for saved settings that are 2, 3 or 4,
 and for a restart by the watchdog or a brown-out. It stops with an error on a bit or a value it
-doesn't know.
+doesn't know, which is why the clock's bit made the list version 5.
 
 ## Faults
 
@@ -394,8 +404,8 @@ stops, and restarts the chip into the loader. `scripts/flash-dfu.sh` and
 - **Only on a board with such a loader on the settings link's cable.** A board says so in its
   `board.hpp` (`kHasLoader`). A board without one refuses LOADER.
 - **A firmware from before LOADER refuses it too,** as it does any message it doesn't know
-  (DIRECTION as well). So LOADER didn't change the list's version. (It is 2 because of a new
-  reason not to arm, which an older page would stop on.)
+  (DIRECTION as well). So LOADER didn't change the list's version. (That changes for what an
+  older page would stop on: a new reason not to arm, or a new part that didn't start.)
 - **Getting back** is starting a program from the loader: send one (`scripts/flash-dfu.sh`), or
   unplug the board and plug it in again.
 

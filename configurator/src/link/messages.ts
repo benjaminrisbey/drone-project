@@ -20,9 +20,9 @@ export const CALIBRATE = 0x5022
  * The version of the message list this code speaks. 2: LIVE's reason not to arm can be "tilted",
  * "sensor fault" or "runaway takeoff". 3: STARTUP, LIVE's reason not to arm can be "a part
  * didn't start", and LIVE says where the flight log is and counts what the log and the motor
- * outputs left out. 4: CALIBRATE.
+ * outputs left out. 4: CALIBRATE. 5: STARTUP's parts can include the clock.
  */
-export const LIST_VERSION = 4
+export const LIST_VERSION = 5
 
 export interface Hello {
   listVersion: number
@@ -62,7 +62,8 @@ const ARM_BLOCKS = [
   'tilted',
   'sensor fault',
   'runaway takeoff',
-  "a part didn't start",
+  // The motor outputs or the clock didn't start, or the saved settings were lost: STARTUP says.
+  'a start-up fault',
 ] as const
 
 /** Where the flight log is, in the order of LIVE's numbers for it. */
@@ -150,6 +151,7 @@ export const START_UP_PARTS = [
   "IMU's bus",
   'IMU',
   "IMU's data-ready pin",
+  'clock',
 ] as const
 
 const SAVED_SETTINGS = [

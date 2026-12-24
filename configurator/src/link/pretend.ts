@@ -359,13 +359,13 @@ function pretendSettings(): Setting[] {
   for (const axis of ['roll', 'pitch', 'yaw']) {
     const isYaw = axis === 'yaw'
     const isPitch = axis === 'pitch'
-    add(`rates.${axis}.kp`, '', 0, 0.05, isPitch ? 0.00151 : 0.00144)
+    add(`rates.${axis}.kp`, '', 0, 0.008, isPitch ? 0.00151 : 0.00144)
     add(`rates.${axis}.ki`, '', 0, 0.05, isPitch ? 0.0205 : 0.0196)
     add(
       `rates.${axis}.kd`,
       '',
       0,
-      0.001,
+      0.00013,
       isYaw ? 0 : isPitch ? 0.000018 : 0.000016,
     )
     add(`rates.${axis}.i_limit`, '', 0, 1, isYaw ? 0.32 : 0.4)

@@ -239,6 +239,9 @@ int main(int argc, char** argv) {
         } else if (arg == "--startup-partly") { // packets.txt's "startup reply partly"
             host.started.saved_settings = fw::SettingsLoad::Partly;
             host.started.restarted_by = fw::ResetCause::Software;
+        } else if (arg == "--startup-clock") { // packets.txt's "startup reply clock"
+            host.started.note(fw::StartUpPart::Clock, false);
+            host.started.saved_settings = fw::SettingsLoad::Damaged;
         } else {
             std::fputs("settings_link_bridge: unknown argument\n", stderr);
             return 2;
