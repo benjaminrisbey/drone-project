@@ -22,6 +22,26 @@ export function make<Tag extends keyof HTMLElementTagNameMap>(
   return element
 }
 
+/**
+ * Keeps a CSS variable of the whole page's at this element's height, in pixels, for a style
+ * sheet that has to place something beside or below it. Returns a function that stops it. In a
+ * browser with no ResizeObserver it does nothing, and the style sheet's own fallback stands.
+ */
+export function publishHeight(
+  element: HTMLElement,
+  variable: string,
+): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => {}
+  const observer = new ResizeObserver(() => {
+    document.documentElement.style.setProperty(
+      variable,
+      `${element.offsetHeight}px`,
+    )
+  })
+  observer.observe(element)
+  return () => observer.disconnect()
+}
+
 /** Hands the user a text file to save, the way a download link does. */
 export function saveTextFile(fileName: string, text: string): void {
   const link = make('a')

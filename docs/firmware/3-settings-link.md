@@ -44,8 +44,11 @@ Every message is one packet of MSP version 2:
   message, can't use the value (a setting that doesn't exist, a value that isn't a number,
   MOTORS without four values, DIRECTION for a fifth motor), or won't do it now. A packet that
   is a reply or a refusal gets no answer at all.
-- **No answer in 250 ms** and the page asks once more, then counts the link as broken. Saving
-  may take 3 s, and so may measuring the accelerometer.
+- **No answer in 250 ms** and the page asks once more, then counts the link as broken.
+  Measuring the accelerometer may take 3 s. Saving may take 15 s: the firmware answers when
+  the save has ended, whichever way, and its flash driver gives one up after about 11 s at the
+  very most. A page that asked again sooner, while the save still ran, would be refused for
+  that, and the save stored all the same.
 - **Every request is safe to send twice.** A message sets a value; it never adds to one.
 - **HELLO first.** The page stops if that's refused or the version isn't one it knows.
 - **Changes are in memory until saved.** A changed setting takes effect at once, and is kept

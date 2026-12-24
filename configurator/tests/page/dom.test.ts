@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { byId, make, saveTextFile } from '../../src/page/dom.ts'
+import { byId, make, publishHeight, saveTextFile } from '../../src/page/dom.ts'
 
 beforeEach(() => {
   document.body.innerHTML = '<button id="write">Write</button><p id="note"></p>'
@@ -41,6 +41,82 @@ describe('make', () => {
 
   it('takes the text as text, not as HTML', () => {
     expect(make('td', '<b>bold</b>').children).toHaveLength(0)
+  })
+})
+
+describe('publishHeight', () => {
+  /** Stands in for the browser's ResizeObserver, which jsdom doesn't have. */
+  function stubResizeObserver() {
+    const observers: {
+      resized: () => void
+      watched: Element[]
+      stopped: boolean
+    }[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly record
+        constructor(resized: () => void) {
+          this.record = { resized, watched: [] as Element[], stopped: false }
+          observers.push(this.record)
+        }
+        observe(element: Element) {
+          this.record.watched.push(element)
+        }
+        disconnect() {
+          this.record.stopped = true
+        }
+      },
+    )
+    return observers
+  }
+
+  function heightIs(element: HTMLElement, pixels: number): void {
+    Object.defineProperty(element, 'offsetHeight', {
+      configurable: true,
+      value: pixels,
+    })
+  }
+
+  afterEach(() => {
+    document.documentElement.style.removeProperty('--note-height')
+  })
+
+  it('keeps the variable at the element’s height, each time its size changes', () => {
+    const observers = stubResizeObserver()
+    const note = byId('note', HTMLElement)
+    publishHeight(note, '--note-height')
+    expect(observers).toHaveLength(1)
+    expect(observers[0]?.watched).toEqual([note])
+
+    heightIs(note, 146)
+    observers[0]?.resized()
+    expect(
+      document.documentElement.style.getPropertyValue('--note-height'),
+    ).toBe('146px')
+
+    heightIs(note, 236)
+    observers[0]?.resized()
+    expect(
+      document.documentElement.style.getPropertyValue('--note-height'),
+    ).toBe('236px')
+  })
+
+  it('stops when the function it returned is called', () => {
+    const observers = stubResizeObserver()
+    const stop = publishHeight(byId('note', HTMLElement), '--note-height')
+    expect(observers[0]?.stopped).toBe(false)
+    stop()
+    expect(observers[0]?.stopped).toBe(true)
+  })
+
+  it('does nothing in a browser with no ResizeObserver', () => {
+    expect(typeof ResizeObserver).toBe('undefined')
+    const stop = publishHeight(byId('note', HTMLElement), '--note-height')
+    expect(
+      document.documentElement.style.getPropertyValue('--note-height'),
+    ).toBe('')
+    expect(() => stop()).not.toThrow()
   })
 })
 
