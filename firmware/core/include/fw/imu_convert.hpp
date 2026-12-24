@@ -8,8 +8,10 @@
 
 #include <fc/types.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace fw {
 
@@ -67,6 +69,20 @@ inline constexpr AxisMap kChipFlatXForward{.from = {Axis::X, Axis::Y, Axis::Z},
 // A 16-bit number sent high byte first, as both IMUs send theirs.
 [[nodiscard]] constexpr std::int16_t be_i16(std::uint8_t high, std::uint8_t low) noexcept {
     return static_cast<std::int16_t>(static_cast<std::uint16_t>((high << 8U) | low));
+}
+
+// Whether the bytes read from an IMU's data registers (its temperature, accelerometer and gyro,
+// in one go) can be a reading at all. With the chip's data line loose, or its supply gone, the
+// bus still clocks bytes in, and every bit of them is the same: all 0xFF or all 0x00. Decoded,
+// either is a gyro within a count of 0 on every axis, "not turning", which the controller would
+// fly on. A real reading can't be either. Its accelerometer has gravity in it somewhere, and for
+// the rest to be alike too, the temperature and every axis of the gyro would have to read the
+// same count at once. The driver fails a read of such bytes, which is a sensor fault.
+[[nodiscard]] constexpr bool imu_bytes_plausible(std::span<const std::uint8_t> bytes) noexcept {
+    const auto all_are = [bytes](std::uint8_t value) {
+        return std::ranges::all_of(bytes, [value](std::uint8_t byte) { return byte == value; });
+    };
+    return !bytes.empty() && !all_are(0xFF) && !all_are(0x00);
 }
 
 } // namespace fw

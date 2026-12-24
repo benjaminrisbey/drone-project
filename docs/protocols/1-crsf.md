@@ -118,14 +118,22 @@ payload is, all big-endian:
 | 4 to 6 | The mAh drawn | 0, for the same reason |
 | 7 | What is left, in % | From the voltage, between 3.3 and 4.3 V a cell |
 
-`crsf_pack_battery()` writes it, and `fw::BatteryGauge` works out the numbers. It counts the
-cells, as Betaflight does, as the voltage over 4.3 V plus one, once the voltage has settled after
-the pack goes in. On USB alone the pin reads a volt or two, which counts as no pack: 0 %.
+`crsf_pack_battery()` writes it, and `fw::BatteryGauge` works out the numbers. What is left
+goes by the pack's cells, which the board says: `kBatteryCells` in its `board.hpp`, 6 on the
+Lucid. On USB alone the pin reads a volt or two, which counts as no pack: 0 %.
+
+A board that says 0 cells has them counted, as Betaflight does by default: the voltage over
+4.3 V plus one, once the voltage has settled after the pack goes in. That is only right for a
+pack that goes in nearly full. A 6-cell pack plugged in at 21.4 V or less, one already flown,
+counts as 5 cells: Bat% then reads 98 where 26 is right, and still 66 with the pack empty. The
+other way round, a smaller pack than the board says reads 0 %.
 
 The firmware sends it at most ten times a second, and only just after a frame of channels has
 come in, so none goes out while the link is down. EdgeTX shows it as the sensors **RxBt** (the
 voltage), **Curr**, **Capa** and **Bat%**, once Telemetry → Discover new has found them. A
-low-battery alarm is then set on the radio: our quad has no beeper.
+low-battery alarm is then set on the radio: our quad has no beeper. Set it on **RxBt**, the
+voltage, which is measured and doesn't depend on how many cells anything thinks the pack has:
+21.0 V is 3.5 V a cell on 6 cells.
 
 ## Not done yet
 

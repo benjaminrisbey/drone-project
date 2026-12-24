@@ -152,7 +152,9 @@ bool Icm42688::init() {
 bool Icm42688::read(fw::ImuRaw& raw) {
     // 14 bytes: temperature, accel X, Y, Z, gyro X, Y, Z; each 16 bits, high byte first.
     std::array<std::uint8_t, 14> b{};
-    if (!spi_.read_regs(kTempData1, b)) {
+    // The bus timing out fails it, and so do bytes that are all alike: a data line that has come
+    // loose reads as "lying still" otherwise (fw::imu_bytes_plausible).
+    if (!spi_.read_regs(kTempData1, b) || !fw::imu_bytes_plausible(b)) {
         return false;
     }
     for (std::size_t i = 0; i < 3; ++i) {

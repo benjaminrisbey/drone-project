@@ -51,6 +51,11 @@ controller treats each as a sensor fault: it flies on the last good reading for 
 stops the motors, and the ARM switch and failsafe keep working. The IMU takes over again with
 its next sample.
 
+A reading whose bytes are all `0xFF`, or all `0x00`, is a sensor fault too. That is what the
+bus reads when the IMU's data line has come loose or its supply has gone, and decoded it would
+be a gyro at rest on every axis, which the controller would otherwise fly on
+(`fw::imu_bytes_plausible`, called by the IMU's driver).
+
 Each step feeds the chip's **watchdog**. If no step runs for 250 ms, the watchdog restarts the
 chip, which comes back disarmed with the motors stopped. Nothing else feeds it. A save is taken
 a step at a time and never waits for the flash. The loop reads the microSD card for 75 ms a
@@ -72,14 +77,16 @@ happens in the loop, so nothing in the flight controller has to be safe against 
    full speed, then `hal::time_init()` starts the microsecond counter and the millisecond tick.
 3. **Motors.** The outputs start, sending "stop", so the ESC sees a valid signal early. Whether
    this part and each one below started is kept, for the settings page to ask about
-   ([What didn't start](3-settings-link.md#what-didnt-start)).
+   ([What didn't start](3-settings-link.md#what-didnt-start)). So is whether step 2 got the
+   chip to the board's full speed, from its crystal: if not, the firmware runs on, to say so,
+   but won't arm.
 4. **What the last run left.** If it ended in a [crash](#when-the-program-crashes), the fault
    handler's record is taken from RAM, for the settings page to ask about. And the chip's own
    note of why it restarted is taken, which is all a watchdog restart leaves.
 5. **Settings.** The saved settings are read from flash. If there are none, or they were saved by
    a firmware with none of this list's settings, or they are damaged, the defaults are used.
    If they were saved from a different list, the settings both have are loaded. Which of those
-   it was is kept too.
+   it was is kept too. Damaged, it won't arm until settings have been saved again.
 6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
    volume found, and the first log readied, a fifth of a second in all (half a second at most:
    the loop finishes what is left). Then **the IMU:** its
@@ -139,7 +146,7 @@ When something new first works on the bench, change this table.
 | On | Armed |
 | Fast flicker | Failsafe: the radio link is lost |
 | Two short blinks a second | No IMU readings: none answered at start-up, or it has stopped |
-| Three short blinks a second | The motor outputs didn't start, so it won't arm; or the settings port didn't, so the page can't say what is wrong |
+| Three short blinks a second | It won't arm because of how it started: the motor outputs or the clock didn't start, or the saved settings were found damaged and none have been saved since ([What didn't start](3-settings-link.md#what-didnt-start)). Or the settings port didn't start, so the page can't say what is wrong |
 
 ## The flight log
 

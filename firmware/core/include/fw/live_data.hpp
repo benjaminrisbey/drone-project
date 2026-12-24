@@ -27,8 +27,9 @@ enum class LiveArmBlock : std::uint8_t {
     Tilted = 7,
     SensorFault = 8,
     RunawayTakeoff = 9, // disarmed by runaway takeoff prevention: switch ARM off
-    StartUpFault = 10,  // a part it can't fly without didn't start (fw/start_up.hpp): the
-                        // firmware's own too, and nothing but a restart ends it
+    StartUpFault = 10,  // how it started stops it (fw::StartUp::blocks_arming): a part it can't
+                        // fly without didn't start, which only a restart ends, or its saved
+                        // settings were lost, which a save ends. The firmware's own, too
 };
 
 // fc::ArmBlock's reason as the link numbers it.

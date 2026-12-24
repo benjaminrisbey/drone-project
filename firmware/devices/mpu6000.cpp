@@ -68,7 +68,8 @@ bool Mpu6000::init() {
 bool Mpu6000::read(fw::ImuRaw& raw) {
     // 14 bytes: accel X, Y, Z, temperature, gyro X, Y, Z; each 16 bits, high byte first.
     std::array<std::uint8_t, 14> b{};
-    if (!spi_.read_regs(kAccelXoutH, b)) {
+    // As the ICM-42688's: bytes that are all alike are a loose data line, not a reading.
+    if (!spi_.read_regs(kAccelXoutH, b) || !fw::imu_bytes_plausible(b)) {
         return false;
     }
     for (std::size_t i = 0; i < 3; ++i) {

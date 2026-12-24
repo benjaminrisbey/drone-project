@@ -36,7 +36,8 @@ public:
     // with the identity it should (unplugged, miswired, or a different chip).
     virtual bool init() = 0;
 
-    // Reads the latest sample. Returns false if the bus failed.
+    // Reads the latest sample. Returns false if the bus failed, or if what came back can't be
+    // a reading (fw::imu_bytes_plausible): the firmware then counts a sensor fault.
     virtual bool read(fw::ImuRaw& raw) = 0;
 
     [[nodiscard]] virtual std::string_view name() const = 0;

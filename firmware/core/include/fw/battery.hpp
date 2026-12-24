@@ -63,16 +63,28 @@ public:
     static constexpr float kSteadyMv = 100.0F;
     static constexpr std::uint32_t kSteadyMs = 1000;
 
+    // Counts the cells from the voltage, as Betaflight does by default: see cells().
+    constexpr BatteryGauge() noexcept = default;
+    // For a quad that always flies the same size of pack: `pack_cells` is its cells, and none are
+    // counted (Betaflight's force_battery_cell_count). 0 counts them.
+    explicit constexpr BatteryGauge(std::uint8_t pack_cells) noexcept : pack_cells_{pack_cells} {}
+
     // Takes the pack's voltage, BatteryReadings', at now_ms. 0 is "not measured": on a board
     // that can't, before the first reading, and while the readings have stopped. The voltage
     // and what is left are then 0 too, so the radio shows no voltage, not the last one there
-    // was. The cells counted are kept: when the readings come back it is the same pack.
+    // was. The cells are kept: when the readings come back it is the same pack.
     void update(std::uint16_t pack_mv, std::uint32_t now_ms) noexcept;
 
     // The smoothed voltage, in millivolts: 0 until the first reading.
     [[nodiscard]] std::uint32_t millivolts() const noexcept;
-    // The cells counted when the pack was found: its voltage over 4.3 V, plus one, as Betaflight
-    // counts them. 0 with no pack, as on USB alone, when the pin reads a volt or two.
+    // The pack's cells, once one has been found: the number the gauge was told, or else counted
+    // then, as its voltage over 4.3 V, plus one, which is how Betaflight counts them. 0 with no
+    // pack, as on USB alone, when the pin reads a volt or two.
+    //
+    // Counting is only right for a pack that goes in nearly full. A 6-cell pack plugged in at
+    // 21.4 V or less (3.57 V a cell: one already flown) counts as 5 cells, and percent() then
+    // says 98 where 26 is right, and still 66 with the pack empty. So a board that knows its
+    // pack says so.
     [[nodiscard]] std::uint8_t cells() const noexcept;
     // What is left, 0 to 100: where the voltage is between 3.3 and 4.3 V a cell. 0 with no pack.
     [[nodiscard]] std::uint8_t percent() const noexcept;
@@ -83,6 +95,7 @@ private:
     std::uint32_t last_ms_{};
     float steady_mv_{};
     std::uint32_t steady_since_ms_{};
+    std::uint8_t pack_cells_{}; // what it was told: 0 to count them
     std::uint8_t cells_{};
 };
 
