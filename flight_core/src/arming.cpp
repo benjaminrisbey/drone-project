@@ -50,11 +50,14 @@ ArmBlock Arming::block_for(const RcInput& rc, bool ready, bool sensor_ok,
     if (runaway_) {
         return ArmBlock::RunawayTakeoff;
     }
-    if (!ready) {
-        return ArmBlock::NotCalibrated;
-    }
+    // The sensor before the calibration: a calibration can't finish without good readings, so a
+    // sensor that never gives one would read "calibrating" for ever, and keeping the quad still,
+    // which is what that asks for, would never put it right.
     if (!sensor_ok) {
         return ArmBlock::SensorFault;
+    }
+    if (!ready) {
+        return ArmBlock::NotCalibrated;
     }
     if (!level) {
         return ArmBlock::Tilted;

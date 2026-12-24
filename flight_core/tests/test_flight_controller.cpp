@@ -1077,6 +1077,22 @@ TEST_CASE("flight controller: won't arm while the IMU's readings are failing",
     CHECK(ctrl.state().arm_state == fc::ArmState::Armed);
 }
 
+TEST_CASE("flight controller: an IMU that never gives a good reading is the reason it won't arm",
+          "[flight_controller]") {
+    // Not "calibrating": the calibration never gets a reading to count, so that would stay up
+    // for as long as the quad was on.
+    fc::FlightController ctrl;
+    run(ctrl, with_value(0, kNaN), sticks(false), 3 * kCalibrationSamples);
+    CHECK_FALSE(ctrl.state().calibrated);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::SensorFault);
+    // The readings come good: now it is calibrating, and then nothing is in the way but ARM.
+    ctrl.update(still(), sticks(false), kDt);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::NotCalibrated);
+    run(ctrl, still(), sticks(false), kCalibrationSamples);
+    CHECK(ctrl.state().calibrated);
+    CHECK(ctrl.state().arm_block == fc::ArmBlock::SwitchOff);
+}
+
 TEST_CASE("flight controller: with motor_idle 0 an armed motor is never told 0, which is stop",
           "[flight_controller]") {
     fc::Config cfg;
