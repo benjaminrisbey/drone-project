@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # What the scripts that reach the Lucid H7 through its USB socket share (flash-dfu.sh and
 # run-selftest-dfu.sh): how to find the board, how to get it into its loader, and how to send it a
 # program. Sourced by them, not run.

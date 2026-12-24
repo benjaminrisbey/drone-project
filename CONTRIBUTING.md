@@ -9,8 +9,9 @@ first: see [Getting set up](README.md#getting-set-up).
    labelled `good first issue` are small and well explained.
 2. **Branch from `main`.** Name it `<type>/<short-description>`, e.g. `feat/crsf-parser`,
    `fix/gyro-axis-sign`, `docs/setup-windows`.
-3. **Commit small, working steps.** The pre-commit hooks format the C++ and check each commit
-   message. They don't format the settings page's TypeScript: run `npm run format` there.
+3. **Commit small, working steps.** The pre-commit hooks format the C++, lint the shell scripts
+   (shellcheck) and the Python ones (ruff), and check each commit message. They don't format
+   the settings page's TypeScript: run `npm run format` there.
 4. **Open a pull request early**, as a draft if it isn't ready, and fill in the template. Keep it
    small: a few hundred lines is easy to review, two thousand is not.
 5. **CI must pass.** Only the checks for the folders you changed run, so a docs change doesn't

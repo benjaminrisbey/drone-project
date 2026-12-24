@@ -46,7 +46,7 @@ def motors(fd, tenths, quiet=False):
 
 def live_motors(fd):
     """What LIVE says the motors are getting, in percent, and why the quad won't arm."""
-    direction, d, ms = link.ask(fd, link.LIVE)
+    _, d, _ = link.ask(fd, link.LIVE)
     return [m / 10 for m in struct.unpack_from("<4H", d, 25)], d[5]
 
 
@@ -101,7 +101,7 @@ def run_motors(fd):
     results.append(check("all zeros: replied zeros", kept == [0, 0, 0, 0]))
 
     # Data cut short: refused.
-    direction, d, ms = link.ask(fd, MOTORS, struct.pack("<3H", 50, 0, 0))
+    direction, _, _ = link.ask(fd, MOTORS, struct.pack("<3H", 50, 0, 0))
     results.append(check(f"three values only: refused ({direction})", direction == "!"))
     print(f"{sum(results)} of {len(results)} passed")
     return all(results)
@@ -112,7 +112,7 @@ def run_motors_save(fd):
     motors(fd, [80, 80, 80, 80])
     seen, _ = live_motors(fd)
     results.append(check(f"spinning before SAVE: {seen}", seen == [8.0] * 4))
-    direction, d, ms = link.ask(fd, link.SAVE, timeout=3.0)
+    direction, _, ms = link.ask(fd, link.SAVE, timeout=3.0)
     print(f"SAVE {direction}  [{ms:.0f} ms]")
     seen, _ = live_motors(fd)
     results.append(check(f"SAVE ended the test at once: {seen}", seen == [0.0] * 4))

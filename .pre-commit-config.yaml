@@ -30,6 +30,21 @@ repos:
         language: system
         types_or: [c, c++]
 
+  # The scripts' linters, from your PATH for the same reason: shellcheck for the shell scripts,
+  # ruff for the Python ones. Their settings are .shellcheckrc and ruff.toml.
+  - repo: local
+    hooks:
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck
+        language: system
+        types: [shell]
+      - id: ruff
+        name: ruff
+        entry: ruff check
+        language: system
+        types: [python]
+
   # Our own check of the links the wiki's build doesn't check: the READMEs', CONTRIBUTING.md's,
   # and the wiki's links to files in this repository on GitHub. It runs on every commit, not only
   # when Markdown changes, because moving a file breaks the links to it.
