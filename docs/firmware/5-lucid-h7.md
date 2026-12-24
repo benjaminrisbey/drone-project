@@ -1238,8 +1238,18 @@ scripts/flash-dfu.sh build/firmware-lucid-release/firmware/drone_firmware.bin
 ```
 
 The BOOT button still works whatever is on the board: it is the way in when the firmware
-doesn't answer. `flash-dfu.sh` won't send a file that isn't a program's `.bin`, or one long
+doesn't answer. Neither script will send a file that isn't a program's `.bin`, or one long
 enough to reach the settings' sector.
+
+Every STM32's loader looks the same to USB: a radio's or another flight controller's is
+`0483:df11` too. So before either script sends anything, it checks that one STM32 is in its
+loader, not more, and that its flash is this chip's: 16 sectors of 128 KiB. Two boards with the
+same chip it can't tell apart, so it refuses them both: plug in one at a time. And one script has
+the board at a time. A second, started meanwhile by anyone on the computer, says who has it and
+sends nothing.
+
+`scripts/tests/run.sh` runs both scripts from end to end with no board, against a pretend
+`dfu-util`, mostly with the wrong thing plugged in. CI runs it.
 
 ### The firmware on the board
 

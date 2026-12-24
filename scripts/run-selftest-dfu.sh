@@ -55,10 +55,18 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-program="${1:-}"
-if [ -n "$program" ] && [ ! -r "$program" ]; then
-    echo "error: can't read $program" >&2
+if [ $# -gt 1 ]; then
+    echo "error: one program at most, and options go before it: $2 would have been ignored." >&2
+    echo "usage: $0 [--try-saving] [--try-usb] [drone_selftest.bin]" >&2
     exit 2
+fi
+program="${1:-}"
+if [ -n "$program" ]; then
+    if [ ! -r "$program" ]; then
+        echo "error: can't read $program" >&2
+        exit 2
+    fi
+    check_program "$program" || exit 2
 fi
 if ! command -v dfu-util >/dev/null; then
     echo "error: dfu-util isn't installed" >&2
@@ -72,6 +80,7 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+take_the_board || exit 2
 # With a program to send, a board that is running the firmware is asked for its loader. With
 # none, the board's own program is the one to run or to have run, so it must be there already.
 if [ -n "$program" ]; then
@@ -79,7 +88,10 @@ if [ -n "$program" ]; then
 fi
 before="$(loader_number)"
 if [ -z "$before" ]; then
-    if [ -n "$(serial_port_path)" ]; then
+    if loader_refused; then
+        echo "error: a board is in its loader, but this computer won't let you open it." >&2
+        echo "       scripts/udev/70-drone-project.rules says how to allow it." >&2
+    elif [ -n "$(serial_port_path)" ]; then
         echo "error: the board is running the firmware, not the self-test. Give this the" >&2
         echo "       self-test to send: drone_selftest.bin, from the build." >&2
     else
@@ -87,6 +99,7 @@ if [ -z "$before" ]; then
     fi
     exit 2
 fi
+check_loader || exit 2
 
 if [ "$try_saving" -eq 1 ]; then
     # The loader erases the sector to write this, so whatever was saved there is gone from here.
