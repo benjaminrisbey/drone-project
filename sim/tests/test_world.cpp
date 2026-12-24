@@ -9,6 +9,7 @@
 #include "flight_helpers.hpp"
 #include <sim/quad.hpp>
 #include <sim/simulation.hpp>
+#include <sim/step_clock.hpp>
 #include <sim/world.hpp>
 
 #include <algorithm>
@@ -27,6 +28,8 @@ namespace {
 constexpr float kDt = 0.001F;
 constexpr double kR = sim::kQuadRadiusM;
 constexpr double kG = 9.80665;
+// Where a collision leaves the quad: this far short of just touching (sim::kContactSlopM).
+constexpr double kSlop = sim::kContactSlopM;
 
 // The 12 triangles of the box from corner `lo` to corner `hi`.
 std::vector<sim::Triangle> box(fc::Vec3 lo, fc::Vec3 hi) {
@@ -101,6 +104,41 @@ TEST_CASE("world: the nearest point of a triangle is on its face, an edge or a c
     check_vec(sim::closest_point(t, {.x = 3.0F, .y = 0.0F, .z = 0.0F}), 2.0, 0.0, 0.0, 1e-6);
     // Beside the long edge bc: its middle.
     check_vec(sim::closest_point(t, {.x = 2.0F, .y = 2.0F, .z = 0.0F}), 1.0, 1.0, 0.0, 1e-6);
+    // Beyond corner c, along ac and off to one side of it: the corner.
+    check_vec(sim::closest_point(t, {.x = 0.0F, .y = 3.0F, .z = 0.0F}), 0.0, 2.0, 0.0, 1e-6);
+    check_vec(sim::closest_point(t, {.x = -1.0F, .y = 3.0F, .z = 1.0F}), 0.0, 2.0, 0.0, 1e-6);
+    // Beside edge ac: onto the edge.
+    check_vec(sim::closest_point(t, {.x = -1.0F, .y = 0.5F, .z = 0.0F}), 0.0, 0.5, 0.0, 1e-6);
+}
+
+TEST_CASE("world: a triangle with no area is the line or the point it is", "[world]") {
+    // Two corners the same, all three the same, or all three in a line: a map made by a program
+    // can have such triangles. The nearest point used to come out as "not a number".
+    const fc::Vec3 o{.x = 1.0F, .y = 1.0F, .z = -1.0F};
+    const fc::Vec3 e{.x = 3.0F, .y = 1.0F, .z = -1.0F};      // 2 m north of o
+    const fc::Vec3 beside{.x = 2.0F, .y = 4.0F, .z = -1.0F}; // beside the middle of the line o-e
+    const fc::Vec3 beyond{.x = 5.0F, .y = 2.0F, .z = -1.0F}; // past e
+    // The same line, with the doubled corner in each place.
+    const std::array<sim::Triangle, 3> lines{sim::Triangle{.a = o, .b = o, .c = e},
+                                             sim::Triangle{.a = o, .b = e, .c = o},
+                                             sim::Triangle{.a = e, .b = o, .c = o}};
+    for (const sim::Triangle& line : lines) {
+        check_vec(sim::closest_point(line, beside), 2.0, 1.0, -1.0, 1e-6);
+        check_vec(sim::closest_point(line, beyond), 3.0, 1.0, -1.0, 1e-6);
+    }
+    // Three corners in a line, the middle one in each place: the line from end to end.
+    const fc::Vec3 far_end{.x = 7.0F, .y = 1.0F, .z = -1.0F};
+    const std::array<sim::Triangle, 3> in_a_line{sim::Triangle{.a = o, .b = e, .c = far_end},
+                                                 sim::Triangle{.a = e, .b = o, .c = far_end},
+                                                 sim::Triangle{.a = o, .b = far_end, .c = e}};
+    for (const sim::Triangle& line : in_a_line) {
+        check_vec(sim::closest_point(line, beside), 2.0, 1.0, -1.0, 1e-6);
+        check_vec(sim::closest_point(line, beyond), 5.0, 1.0, -1.0, 1e-6);
+        check_vec(sim::closest_point(line, {.x = 9.0F, .y = 0.0F, .z = 0.0F}), 7.0, 1.0, -1.0,
+                  1e-6);
+    }
+    // A point.
+    check_vec(sim::closest_point({.a = o, .b = o, .c = o}, beside), 1.0, 1.0, -1.0, 1e-6);
 }
 
 TEST_CASE("world: the floor is left out, every other surface kept", "[world]") {
@@ -114,6 +152,43 @@ TEST_CASE("world: the floor is left out, every other surface kept", "[world]") {
     const sim::World world(map);
     // The wall's 12 triangles, less the two of its bottom face: that lies on the floor too.
     CHECK(world.size() == 10);
+}
+
+TEST_CASE("world: a triangle with no area is left out, and takes no contact away from the wall "
+          "beside it",
+          "[world]") {
+    // The wall, and lying on its south face a triangle with two corners the same: the quad meets
+    // both at once. The wall's contact used to be lost to the other's "not a number", and the
+    // quad flew through.
+    std::vector<sim::Triangle> triangles = wall_ahead();
+    const fc::Vec3 low{.x = 10.0F, .y = -1.0F, .z = -1.0F};
+    const fc::Vec3 high{.x = 10.0F, .y = 1.0F, .z = -3.0F};
+    triangles.push_back({.a = low, .b = low, .c = high});
+    triangles.push_back({.a = low, .b = high, .c = high});
+    triangles.push_back({.a = high, .b = low, .c = high});
+    triangles.push_back({.a = low, .b = low, .c = low});
+    const sim::World world(triangles);
+    CHECK(world.size() == sim::World(wall_ahead()).size()); // the wall's own, and no more
+
+    const std::optional<sim::Contact> contact =
+        world.deepest_contact({.x = 9.9F, .y = 0.0F, .z = -2.0F}, 0.15F);
+    REQUIRE(contact);
+    CHECK_THAT(contact->depth_m, WithinAbs(0.05, 1e-5));
+    check_vec(contact->normal, -1.0, 0.0, 0.0, 1e-5);
+
+    // Flown at it at 2 m/s for two seconds: it is stopped at the wall, and never gets past it.
+    sim::QuadState s = flying({.x = 8.0F, .y = 0.0F, .z = -2.0F}, {.x = 2.0F});
+    float furthest_north_m = s.position_m.x;
+    const sim::QuadParams p;
+    const std::array<float, 4> hover{sim::hover_thrust_n(p), sim::hover_thrust_n(p),
+                                     sim::hover_thrust_n(p), sim::hover_thrust_n(p)};
+    for (int i = 0; i < 2 * sim::kStepHz; ++i) {
+        sim::step_body(s, p, hover, sim::kStepDt);
+        sim::collide(s, p, world, sim::kStepDt);
+        furthest_north_m = std::max(furthest_north_m, s.position_m.x);
+    }
+    CHECK(static_cast<double>(furthest_north_m) < 10.0 - kR + 0.01);
+    CHECK(std::isfinite(s.position_m.x));
 }
 
 TEST_CASE("world: far from every surface there is no contact", "[world]") {
@@ -161,10 +236,10 @@ TEST_CASE("world: a long wall is found all along it, whichever grid cells it cro
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("world: flying gently into a wall bounces the quad back off it", "[world]") {
     // Hovering, 2 m/s north and 1 m/s east: drag has slowed it to about 1.7 m/s north when it
-    // meets the wall, 0.46 s later. The wall pushes it out to just touching and sends 30 % of that
-    // back. Friction can take 0.65 times that speed (half the push) off its eastward speed: all of
-    // it here. Acting on its north side, friction yaws it anticlockwise, as fast as a hit can.
-    // Then it drifts back south.
+    // meets the wall, 0.46 s later. The wall pushes it out to half a millimetre short of just
+    // touching and sends 30 % of that back. Friction can take 0.65 times that speed (half the push)
+    // off its eastward speed: all of it here. Acting on its north side, friction yaws it
+    // anticlockwise, as fast as a hit can. Then it drifts back south.
     const sim::World world(wall_ahead());
     const sim::QuadParams p;
     const float t = sim::hover_thrust_n(p);
@@ -181,7 +256,7 @@ TEST_CASE("world: flying gently into a wall bounces the quad back off it", "[wor
     REQUIRE(s.velocity_mps.x < 0.0F);
     CHECK_THAT(before.x, WithinAbs(1.7, 0.05));
     CHECK_FALSE(hard_hit); // not over 3 m/s
-    CHECK_THAT(s.position_m.x, WithinAbs(10.0 - kR, 1e-5));
+    CHECK_THAT(s.position_m.x, WithinAbs(10.0 - kR + kSlop, 1e-5));
     CHECK_THAT(s.velocity_mps.x, WithinAbs(-0.3 * static_cast<double>(before.x), 1e-5));
     CHECK_THAT(s.velocity_mps.y, WithinAbs(std::max(static_cast<double>(before.y) -
                                                         (0.65 * static_cast<double>(before.x)),
@@ -225,6 +300,73 @@ TEST_CASE("world: a quad dropped gently onto a roof sits on it, its acceleromete
     CHECK_THAT(-s.position_m.z, WithinAbs(4.2 + kR, 1e-3));
     CHECK_THAT(s.velocity_mps.z, WithinAbs(0.0, 1e-3));
     check_vec(s.specific_force_mps2, 0.0, 0.0, -kG, 1e-3);
+}
+
+TEST_CASE("world: sitting on a roof the quad reads a steady 1 g, however high or far off the "
+          "roof is",
+          "[world]") {
+    // At the simulator's own step, 125 us. A quad left exactly touching a roof isn't touching it
+    // as far as the next step can tell, and it fell until its position could show the fall: 100 m
+    // up that took 25 steps. Then it landed with 25 steps' worth of speed, which the
+    // accelerometer read as a jolt of 25 g, over and over, where it should read 1 g all along.
+    const float height_m = GENERATE(4.2F, 50.0F, 100.0F, 1000.0F);
+    const float north_m = GENERATE(0.0F, 1000.0F);
+    CAPTURE(height_m, north_m);
+    const sim::World world(box({.x = north_m - 5.0F, .y = -5.0F, .z = -height_m},
+                               {.x = north_m + 5.0F, .y = 5.0F, .z = 0.2F - height_m}));
+    // Dropped from 5 cm above touching it, it lands at 1 m/s, bounces once and settles.
+    sim::QuadState s =
+        flying({.x = north_m, .y = 0.0F, .z = -(height_m + sim::kQuadRadiusM + 0.05F)}, {});
+    const sim::QuadParams p;
+    const std::array<float, 4> no_thrust{};
+    for (int i = 0; i < sim::kStepHz; ++i) { // a second to settle
+        sim::step_body(s, p, no_thrust, sim::kStepDt);
+        sim::collide(s, p, world, sim::kStepDt);
+    }
+    double least_g = 1.0;
+    double most_g = 1.0;
+    double most_sideways_g = 0.0;
+    for (int i = 0; i < sim::kStepHz; ++i) { // and a second sitting there
+        sim::step_body(s, p, no_thrust, sim::kStepDt);
+        sim::collide(s, p, world, sim::kStepDt);
+        const double up_g = static_cast<double>(-s.specific_force_mps2.z) / kG;
+        least_g = std::min(least_g, up_g);
+        most_g = std::max(most_g, up_g);
+        most_sideways_g = std::max(
+            most_sideways_g,
+            static_cast<double>(std::hypot(s.specific_force_mps2.x, s.specific_force_mps2.y)) / kG);
+    }
+    CHECK(least_g > 0.99);
+    CHECK(most_g < 1.01);
+    CHECK(most_sideways_g < 0.01);
+    CHECK_THAT(static_cast<double>(-s.position_m.z),
+               WithinAbs(static_cast<double>(height_m) + kR, 1e-3));
+    CHECK_THAT(fc::length(s.velocity_mps), WithinAbs(0.0, 2e-3));
+}
+
+TEST_CASE("world: flown into a corner, both walls stop the quad in the same step", "[world]") {
+    // Two walls meeting at a right angle: one faces south at 10 m north, the other faces west
+    // at 3 m east. The quad is 1 cm into the first and 5 mm into the second, moving into both,
+    // fast enough along the first that its friction can't stop the slide. One step's collisions
+    // settle the two.
+    std::vector<sim::Triangle> triangles =
+        box({.x = 10.0F, .y = -5.0F, .z = -4.0F}, {.x = 10.2F, .y = 5.0F, .z = 0.0F});
+    const std::vector<sim::Triangle> east_wall =
+        box({.x = 0.0F, .y = 3.0F, .z = -4.0F}, {.x = 10.0F, .y = 3.2F, .z = 0.0F});
+    triangles.insert(triangles.end(), east_wall.begin(), east_wall.end());
+    const sim::World world(triangles);
+    const float radius = sim::kQuadRadiusM;
+    sim::QuadState s =
+        flying({.x = 10.0F - radius + 0.01F, .y = 3.0F - radius + 0.005F, .z = -2.0F},
+               {.x = 0.6F, .y = 2.0F, .z = 0.0F});
+    sim::collide(s, sim::QuadParams{}, world, sim::kStepDt);
+    // Bounced off the second, and no longer moving into the first: the second's friction took
+    // the little speed its bounce off the first had left it.
+    CHECK(s.velocity_mps.x <= 0.0F);
+    CHECK(s.velocity_mps.y < 0.0F);
+    // Out of both, to within a millimetre.
+    CHECK(static_cast<double>(s.position_m.x) < 10.0 - kR + 1e-3);
+    CHECK(static_cast<double>(s.position_m.y) < 3.0 - kR + 1e-3);
 }
 
 TEST_CASE("world: a quad dropped onto a roof from 2 m would have crashed a real quad: it's "

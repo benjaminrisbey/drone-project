@@ -8,6 +8,7 @@
 #include <fc/vec3.hpp>
 
 #include <sim/quad.hpp>
+#include <sim/step_clock.hpp>
 
 #include <array>
 #include <cmath>
@@ -122,6 +123,41 @@ TEST_CASE("a quad whose total thrust equals its weight doesn't accelerate", "[qu
     CHECK_THAT(s.position_m.z, WithinAbs(-10.0, 1e-3));
     CHECK_THAT(fc::length(s.velocity_mps), WithinAbs(0.0, 1e-3));
     CHECK_THAT(fc::length(s.rate_rps), WithinAbs(0.0, 1e-6));
+}
+
+TEST_CASE("far from the take-off point, a quad still covers the distance its speed says",
+          "[quad]") {
+    // At the simulator's own step, 125 us, where a float runs short. 100 m out, the smallest
+    // change a position can show is 7.6 um, and a quad drifting at 2 cm/s moves 2.5 um a step:
+    // added a step at a time, that rounded to no movement at all, and at 1 km 0.3 m/s rounded
+    // up to 0.49 m/s. What it should cover is its velocity summed over the steps, added up here
+    // in doubles.
+    const float start_m = GENERATE(100.0F, 300.0F, 1000.0F, 4000.0F);
+    const float speed_mps = GENERATE(0.02F, 0.1F, 0.3F, 3.0F);
+    CAPTURE(start_m, speed_mps);
+    const sim::QuadParams p = no_drag();
+    sim::QuadState s = airborne();
+    s.position_m.x = start_m;
+    s.position_m.y = -start_m;
+    s.velocity_mps = {.x = speed_mps, .y = -speed_mps / 2.0F, .z = 0.0F};
+
+    double north_m = 0.0;
+    double east_m = 0.0;
+    const int steps = 10 * sim::kStepHz; // 10 s
+    for (int i = 0; i < steps; ++i) {
+        sim::step_body(s, p, equal(sim::hover_thrust_n(p)), sim::kStepDt);
+        north_m += static_cast<double>(s.velocity_mps.x) * static_cast<double>(sim::kStepDt);
+        east_m += static_cast<double>(s.velocity_mps.y) * static_cast<double>(sim::kStepDt);
+    }
+
+    // To within two of the smallest changes a position that far out can show.
+    const float furthest_m = std::max(std::fabs(s.position_m.x), std::fabs(s.position_m.y));
+    const double grain_m =
+        2.0 * static_cast<double>(std::nextafter(furthest_m, 1.0e9F) - furthest_m);
+    CHECK_THAT(static_cast<double>(s.position_m.x) - static_cast<double>(start_m),
+               WithinAbs(north_m, grain_m));
+    CHECK_THAT(static_cast<double>(s.position_m.y) + static_cast<double>(start_m),
+               WithinAbs(east_m, grain_m));
 }
 
 TEST_CASE("a hovering quad's accelerometer reads 1 g up", "[quad]") {
@@ -368,6 +404,28 @@ TEST_CASE("a quad on the ground stays there with a little less thrust than its w
     run(s, p, equal(sim::hover_thrust_n(p) * 0.99F), 1.0F);
     CHECK(s.position_m.z == 0.0F);
     CHECK(s.on_ground);
+}
+
+TEST_CASE("coming down gently with enough thrust to fly, the quad stops at the ground and "
+          "doesn't sink into it",
+          "[quad]") {
+    // 1 cm up, coming down at 0.3 m/s, too slowly to bounce, with 1 % more thrust than its
+    // weight: it reaches the ground in 33 ms, and the ground has to stop it. It isn't resting
+    // there, because its thrust can lift it: half a second later it is on its way up again.
+    const sim::QuadParams p;
+    sim::QuadState s = airborne();
+    s.position_m.z = -0.01F;
+    s.velocity_mps.z = 0.3F;
+    float lowest_z_m = s.position_m.z; // z points down: the most is the lowest
+    const int steps = sim::kStepHz / 2;
+    for (int i = 0; i < steps; ++i) {
+        CHECK_FALSE(sim::step_body(s, p, equal(sim::hover_thrust_n(p) * 1.01F), sim::kStepDt));
+        lowest_z_m = std::max(lowest_z_m, s.position_m.z);
+    }
+    CHECK(lowest_z_m == 0.0F); // it touched the ground, and never went below it
+    CHECK(s.velocity_mps.z < 0.0F);
+    CHECK(s.position_m.z < 0.0F);
+    CHECK_FALSE(s.on_ground);
 }
 
 TEST_CASE("enough thrust lifts a quad off the ground", "[quad]") {

@@ -31,11 +31,37 @@ std::uint64_t cell_key(int x, int y, int z) noexcept {
     return (pack(x) << (2 * kCellBits)) | (pack(y) << kCellBits) | pack(z);
 }
 
+// The point of the line from `from` to `to` nearest to p. The two may be the same point.
+fc::Vec3 closest_on_side(fc::Vec3 from, fc::Vec3 to, fc::Vec3 p) noexcept {
+    const fc::Vec3 along = to - from;
+    const float length_squared = fc::dot(along, along);
+    if (length_squared <= 0.0F) {
+        return from;
+    }
+    return from + (along * std::clamp(fc::dot(p - from, along) / length_squared, 0.0F, 1.0F));
+}
+
 } // namespace
+
+bool has_area(const Triangle& t) noexcept {
+    const fc::Vec3 across = fc::cross(t.b - t.a, t.c - t.a); // twice the area long
+    return fc::dot(across, across) > 0.0F;
+}
 
 // Real-Time Collision Detection (Ericson), section 5.1.5: find which region of the triangle
 // (a corner, an edge or the face) p projects onto, using the barycentric coordinates.
 fc::Vec3 closest_point(const Triangle& t, fc::Vec3 p) noexcept {
+    if (!has_area(t)) {
+        // A line or a point, which the method below would divide by nothing for: the nearest
+        // point of its three sides, each of which is safe by itself.
+        fc::Vec3 nearest = closest_on_side(t.a, t.b, p);
+        for (const fc::Vec3 other : {closest_on_side(t.b, t.c, p), closest_on_side(t.c, t.a, p)}) {
+            if (fc::length(p - other) < fc::length(p - nearest)) {
+                nearest = other;
+            }
+        }
+        return nearest;
+    }
     const fc::Vec3 ab = t.b - t.a;
     const fc::Vec3 ac = t.c - t.a;
     const fc::Vec3 ap = p - t.a;
@@ -74,7 +100,8 @@ fc::Vec3 closest_point(const Triangle& t, fc::Vec3 p) noexcept {
 
 World::World(const std::vector<Triangle>& triangles, float cell_m) : cell_m_(cell_m) {
     for (const Triangle& t : triangles) {
-        if (is_floor(t)) {
+        // A triangle with no area has no face to hit, and no way out to push the quad along.
+        if (is_floor(t) || !has_area(t)) {
             continue;
         }
         const auto index = static_cast<std::uint32_t>(triangles_.size());
@@ -131,7 +158,8 @@ std::optional<Contact> World::deepest_contact(fc::Vec3 centre, float radius_m) c
         const Triangle& t = triangles_[i];
         const fc::Vec3 away = centre - closest_point(t, centre);
         const float distance = fc::length(away);
-        if (distance >= radius_m) {
+        // Written this way round so that a distance that isn't a number is no contact either.
+        if (!(distance < radius_m)) {
             continue;
         }
         const float depth = radius_m - distance;
@@ -157,7 +185,7 @@ std::optional<HardHit> collide(QuadState& s, const QuadParams& p, const Surfaces
         if (!contact) {
             break;
         }
-        s.position_m += contact->normal * contact->depth_m;
+        move(s, contact->normal * std::max(contact->depth_m - kContactSlopM, 0.0F));
         const float into_mps = -fc::dot(s.velocity_mps, contact->normal);
         hardest = harder(hardest, hard_hit(HardHit::What::Surface, into_mps));
         bounce(s, p, contact->normal, radius_m, dt);

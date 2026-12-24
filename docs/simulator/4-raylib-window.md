@@ -15,7 +15,8 @@ window only reads the radio and the keys, and draws.
 ./build/host-debug/sim/raylib/drone_sim
 ```
 
-It needs a window, so not the dev container. Without a radio it opens, but
+It needs a window, so not the dev container: started with no screen, it says so and stops.
+Without a radio it opens, but
 [the quad won't arm](3-using-it.md#the-radio); the radio mappings are Linux only so far. The
 [README](https://github.com/benjaminrisbey/drone-project/blob/main/sim/raylib/README.md) covers
 the radio set-up, the keys, the screen and the files.
@@ -38,7 +39,7 @@ raylib stays in these: `sim_core` has [no window code](7-changing-it.md).
 | Part | What it answers for |
 |---|---|
 | `main.cpp` | Opens the window and runs each frame |
-| `input/` | Reading the radio: the first joystick that isn't part of the laptop (a game controller plugged in first wins) |
+| `input/` | Reading the radio: the joystick named as the radio, or else the first that isn't part of the laptop |
 | `scene/` | The 3D view from the quad's camera, the [test level](#the-test-level) and the [frame](#from-our-axes-to-raylibs) it draws in |
 | `hud/` | The numbers, the sticks and the keys over the view |
 

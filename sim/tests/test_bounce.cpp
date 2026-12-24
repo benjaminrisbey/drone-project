@@ -36,6 +36,9 @@ constexpr float kDt = 0.001F;
 constexpr double kDtS = kDt; // the same, for working out expected values
 constexpr double kR = sim::kQuadRadiusM;
 constexpr double kG = sim::kStandardGravity;
+// Where a collision leaves the quad: this far short of just touching (sim::kContactSlopM), so
+// that it is still touching at the next step.
+constexpr double kSlop = sim::kContactSlopM;
 
 // Everything beyond the plane through `point` is solid; `normal` is its way out.
 class Plane final : public sim::Surfaces {
@@ -117,9 +120,10 @@ TEST_CASE("bounce: a hit sends 30 % of the speed into a surface back, a touch un
     sim::QuadState s = at_the_wall({.x = into_mps, .y = 0.0F, .z = 0.0F});
     const std::optional<sim::HardHit> hit = sim::collide(s, sim::QuadParams{}, wall, kDt);
     CHECK_THAT(s.velocity_mps.x, WithinAbs(-back_mps, 1e-5));
-    CHECK_THAT(s.position_m.x, WithinAbs(10.0 - kR, 1e-5)); // pushed back out, just touching
-    CHECK(fc::length(s.rate_rps) == 0.0F);                  // head-on: nothing turns it
-    CHECK(hit.has_value() == (into_mps > 3.0F));            // only 10 m/s is a hard hit
+    // Pushed back out, to half a millimetre short of just touching.
+    CHECK_THAT(s.position_m.x, WithinAbs(10.0 - kR + kSlop, 1e-5));
+    CHECK(fc::length(s.rate_rps) == 0.0F);       // head-on: nothing turns it
+    CHECK(hit.has_value() == (into_mps > 3.0F)); // only 10 m/s is a hard hit
 }
 
 TEST_CASE("bounce: friction slows the slide along a surface by half the push, at most",
@@ -235,16 +239,24 @@ TEST_CASE("bounce: scraping along a wall, friction slows the quad but doesn't tu
     s.attitude = fc::from_euler({.roll_rad = 0.0F, .pitch_rad = -lean, .yaw_rad = 0.0F});
     const float t = sim::hover_thrust_n(p) / std::cos(lean);
     const std::array<float, 4> thrust{t, t, t, t};
-    double farthest_m = 0.0; // from touching the wall, either way
+    double off_the_wall_m = 0.0;  // the furthest it got from touching the wall
+    double into_the_wall_m = 0.0; // and the furthest past touching it
+    float fastest_mps = 0.0F;     // across the wall, into it or away
     for (int i = 0; i < 1000; ++i) {
         sim::step_body(s, p, thrust, kDt);
         sim::collide(s, p, wall, kDt);
-        farthest_m =
-            std::max(farthest_m, std::fabs(static_cast<double>(s.position_m.x) - (10.0 - kR)));
+        const double past_touching_m = static_cast<double>(s.position_m.x) - (10.0 - kR);
+        off_the_wall_m = std::max(off_the_wall_m, -past_touching_m);
+        into_the_wall_m = std::max(into_the_wall_m, past_touching_m);
+        fastest_mps = std::max(fastest_mps, std::fabs(s.velocity_mps.x));
     }
     CHECK_THAT(s.velocity_mps.y,
                WithinAbs(2.0 - (0.5 * kG * std::tan(20.0 * std::numbers::pi / 180.0)), 1e-3));
-    CHECK(farthest_m < 1e-5); // against the wall all along: no rebound, no jitter
+    // Against the wall all along, no rebound and no jitter: never off it, never further in than
+    // a collision leaves it, and never moving across it at all.
+    CHECK(off_the_wall_m < 1e-5);
+    CHECK(into_the_wall_m < kSlop + 1e-5);
+    CHECK(fastest_mps == 0.0F);
     CHECK(fc::length(s.rate_rps) == 0.0F);
     CHECK_THAT(s.velocity_mps.z, WithinAbs(0.0, 1e-4));
 }
@@ -261,17 +273,21 @@ TEST_CASE("bounce: resting against a wall in angle mode, the quad doesn't jitter
     rc.pitch = 0.5F;
     flight_test::run(s, rc, 1.0F);
     const float height_m = -q.position_m.z;
-    double farthest_m = 0.0;
+    double off_the_wall_m = 0.0;  // the furthest it got from touching the wall
+    double into_the_wall_m = 0.0; // and the furthest past touching it
     float fastest_mps = 0.0F;
     int hard_hits = 0;
     const int steps = flight_test::steps_in(1.0F);
     for (int i = 0; i < steps; ++i) {
         hard_hits += sim::step(s, rc, flight_test::kDt) ? 1 : 0;
-        farthest_m =
-            std::max(farthest_m, std::fabs(static_cast<double>(q.position_m.x) - (1.5 - kR)));
+        const double past_touching_m = static_cast<double>(q.position_m.x) - (1.5 - kR);
+        off_the_wall_m = std::max(off_the_wall_m, -past_touching_m);
+        into_the_wall_m = std::max(into_the_wall_m, past_touching_m);
         fastest_mps = std::max(fastest_mps, std::fabs(q.velocity_mps.x));
     }
-    CHECK(farthest_m < 1e-5);
+    // Never off the wall, and never further into it than a collision leaves it.
+    CHECK(off_the_wall_m < 1e-5);
+    CHECK(into_the_wall_m < kSlop + 1e-5);
     CHECK(fastest_mps < 1e-3F);
     CHECK_THAT(-q.position_m.z, WithinAbs(height_m, 0.05));
     CHECK(hard_hits == 0);
