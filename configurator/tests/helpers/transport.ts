@@ -10,6 +10,7 @@ export class TestTransport implements Transport {
   /** Set to make writing fail, as on a port that has gone. */
   broken = false
   private listener: (bytes: Uint8Array) => void = () => {}
+  private lostListener: () => void = () => {}
 
   write(bytes: Uint8Array): Promise<void> {
     if (this.broken) return Promise.reject(new Error('the port has gone'))
@@ -21,9 +22,18 @@ export class TestTransport implements Transport {
     this.listener = listener
   }
 
+  onLost(listener: () => void): void {
+    this.lostListener = listener
+  }
+
   close(): Promise<void> {
     this.closed = true
     return Promise.resolve()
+  }
+
+  /** The transport goes by itself, as a USB port does when its cable is pulled. */
+  lose(): void {
+    this.lostListener()
   }
 
   /** Bytes arrive from the flight controller. */

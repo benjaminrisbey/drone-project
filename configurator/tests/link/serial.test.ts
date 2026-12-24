@@ -89,6 +89,60 @@ describe('serialTransport', () => {
     expect(state.closed).toBe(true)
   })
 
+  it('tells the link when the port is unplugged, once', async () => {
+    const { port, fromBoard } = testPort()
+    const transport = serialTransport(port)
+    let lost = 0
+    transport.onLost?.(() => lost++)
+
+    fromBoard.enqueue(Uint8Array.of(1))
+    await settle()
+    expect(lost).toBe(0)
+
+    fromBoard.error(new Error('The device has been lost.'))
+    await settle()
+    expect(lost).toBe(1)
+
+    await transport.close()
+    expect(lost).toBe(1)
+  })
+
+  it('tells a link that starts listening only after the port has gone', async () => {
+    const { port, fromBoard } = testPort()
+    const transport = serialTransport(port)
+    fromBoard.error(new Error('The device has been lost.'))
+    await settle()
+
+    let lost = 0
+    transport.onLost?.(() => lost++)
+    expect(lost).toBe(1)
+    await transport.close()
+  })
+
+  it('tells the link when the port’s reading ends without an error, too', async () => {
+    const { port, fromBoard } = testPort()
+    const transport = serialTransport(port)
+    let lost = 0
+    transport.onLost?.(() => lost++)
+
+    fromBoard.close()
+    await settle()
+    expect(lost).toBe(1)
+    await transport.close()
+  })
+
+  it('does not call the port lost when the page closes it', async () => {
+    const { port, state } = testPort()
+    const transport = serialTransport(port)
+    let lost = 0
+    transport.onLost?.(() => lost++)
+
+    await transport.close()
+    await settle()
+    expect(state.closed).toBe(true)
+    expect(lost).toBe(0)
+  })
+
   it('still closes after the port is unplugged', async () => {
     const { port, state, fromBoard } = testPort()
     const transport = serialTransport(port)

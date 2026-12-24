@@ -8,6 +8,11 @@ export interface Transport {
   write(bytes: Uint8Array): Promise<void>
   /** Sets the one function that is given each piece of bytes that arrives. */
   onBytes(listener: (bytes: Uint8Array) => void): void
+  /**
+   * Sets the one function that is told when the transport has gone by itself and nothing more
+   * will arrive, as when a USB cable is pulled. One that can't tell leaves this out.
+   */
+  onLost?(listener: () => void): void
   close(): Promise<void>
 }
 
@@ -42,20 +47,28 @@ export class Link {
   private waiting: ((packet: Packet) => void) | null = null
   /** The newest ask. The next one starts when it has finished. */
   private newest: Promise<unknown> = Promise.resolve()
-  /** A request went unanswered. Every ask from then on fails at once. */
+  /** A request went unanswered, or the transport was lost. Every ask from then on fails at once. */
   private broken = false
+  /** Ends the wait for the answer to the request that is out, as if its time were up. */
+  private endWait: () => void = () => {}
 
   constructor(transport: Transport) {
     this.transport = transport
     transport.onBytes((bytes) => {
       for (const packet of this.reader.read(bytes)) this.waiting?.(packet)
     })
+    // No answer can come any more, to the request that is out or to any after it. Waiting its
+    // time out, and then a second try's, would only hold the page still for that long.
+    transport.onLost?.(() => {
+      this.broken = true
+      this.endWait()
+    })
   }
 
   /**
    * Sends a request and resolves with its reply's data. Rejects with a LinkError if the
-   * flight controller refuses, or hasn't answered after two tries. An ask made while another
-   * is waiting takes its turn.
+   * flight controller refuses, or hasn't answered after two tries, or the transport is lost
+   * first. An ask made while another is waiting takes its turn.
    */
   ask(
     message: number,
@@ -106,12 +119,14 @@ export class Link {
       const finish = (answer: Packet | null) => {
         clearTimeout(timer)
         this.waiting = null
+        this.endWait = () => {}
         resolve(answer)
       }
       const timer = setTimeout(() => finish(null), timeoutMs)
       this.waiting = (packet) => {
         if (isAnswer(packet)) finish(packet)
       }
+      this.endWait = () => finish(null)
       // A port that has gone can't be written to. That shows up as no answer.
       this.transport.write(request).catch(() => {})
     })

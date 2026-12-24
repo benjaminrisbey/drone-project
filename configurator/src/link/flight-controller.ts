@@ -38,8 +38,16 @@ import {
 } from './messages.ts'
 import { NO_DATA } from './msp.ts'
 
-/** Storing the settings in the chip's flash may take this long. */
-const SAVE_TIMEOUT_MS = 3000
+/**
+ * How long SAVE's answer may take. The firmware answers when the save has ended, whichever way,
+ * and its flash driver (firmware/chip/stm32h7/system.cpp) gives up a save only after 5 s of
+ * waiting for the flash to be free, 5 s of erasing, and 0.1 s for each of the record's flash
+ * words. This is longer than all of those together, so the page never asks again while a save
+ * is still running. With 3 s here, a save that took longer was asked for a second time, which
+ * the firmware refuses while one runs: the page said "refused", and the first save was stored
+ * all the same. A test holds this to the firmware's numbers.
+ */
+export const SAVE_TIMEOUT_MS = 15_000
 /** Measuring the accelerometer takes a second: its answer may take this long. */
 const CALIBRATE_TIMEOUT_MS = 3000
 
