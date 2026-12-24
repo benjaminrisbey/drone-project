@@ -189,9 +189,9 @@ void AttitudeEstimator::update(Vec3 gyro_dps, Vec3 accel_raw_g, float dt, bool f
         if (!fast && length(error) < cfg_.ki_max_error) {
             const float max_rps = cfg_.max_bias_dps / kDegPerRad;
             integral_rps_ += error * (cfg_.ki * dt);
-            integral_rps_ = {.x = std::clamp(integral_rps_.x, -max_rps, max_rps),
-                             .y = std::clamp(integral_rps_.y, -max_rps, max_rps),
-                             .z = std::clamp(integral_rps_.z, -max_rps, max_rps)};
+            integral_rps_ = {.x = held_within(integral_rps_.x, max_rps),
+                             .y = held_within(integral_rps_.y, max_rps),
+                             .z = held_within(integral_rps_.z, max_rps)};
         }
         rate_rps += error * (fast ? cfg_.kp_fast : cfg_.kp);
     }

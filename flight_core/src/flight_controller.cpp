@@ -37,6 +37,12 @@ FlightController::FlightController(const Config& cfg) noexcept
 }
 
 MotorOutputs FlightController::update(const ImuSample& imu, const RcInput& rc, float dt) noexcept {
+    // A step takes some time. One that isn't a positive number is taken as the step the controller
+    // was set up for: added to them as it came, it would stop failsafe's timer and the sensor
+    // fault's from ever running out, and a NaN would stay in the estimate for good.
+    if (!(dt > 0.0F) || std::isinf(dt)) { // `!(a > b)` is also true for a NaN
+        dt = cfg_.loop_dt;
+    }
     state_.imu_fault = !finite(imu.gyro_dps) || !finite(imu.accel_g);
     if (!state_.imu_fault) {
         last_good_ = imu;
@@ -98,6 +104,9 @@ void FlightController::update_arming(const RcInput& rc, float dt) noexcept {
         arming_.update(rc, state_.calibrated, dt, tilt_deg, /*sensor_ok=*/!state_.imu_fault);
     if (before == ArmState::Disarmed && state_.arm_state == ArmState::Armed) {
         runaway_.on_arm();
+        // The sticks' smoothing starts again from where they are now. The throttle could have
+        // been anywhere a moment ago, and the smoothed one would still be on its way down.
+        sticks_.restart();
     }
     state_.arm_block = arming_.blocked_by();
     state_.failsafe_s = arming_.failsafe_time_s();
@@ -139,24 +148,31 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
             attitude_command_from_rates(shaped.rate_dps, shaped.throttle, cfg_.angle, cfg_.rates);
     }
     if (state_.arm_state == ArmState::Disarmed) {
-        past_takeoff_throttle_ = false;
+        highest_throttle_ = 0.0F;
         stop_motors();
         return;
     }
-    const float throttle = state_.command.throttle;
-    if (throttle >= cfg_.angle.takeoff_throttle) {
-        past_takeoff_throttle_ = true; // until it disarms
-    }
+    // Until the throttle is first raised it is below arming.throttle_low at the radio, or the
+    // quad wouldn't have armed, and the smoothing started again from there (update_arming), so
+    // the smoothed throttle is below it too. It is held to it all the same, as the last word:
+    // nothing the stick did before arming may reach the motors, or count as a take-off.
+    const float throttle = state_.throttle_raised
+                               ? state_.command.throttle
+                               : std::min(state_.command.throttle, cfg_.arming.throttle_low);
+    highest_throttle_ = std::max(highest_throttle_, throttle); // until it disarms
+    const bool past_takeoff_throttle = highest_throttle_ >= cfg_.angle.takeoff_throttle;
 
     // Angle mode's loop sets the rates from the estimate; in acro the sticks set them.
     if (state_.mode == Mode::Angle) {
         Vec3 setpoint =
             angle_rate_setpoint_dps(state_.command, to_euler(state_.attitude), cfg_.angle);
         // Until the throttle has first reached the take-off throttle, only a share of the
-        // levelling: see AngleConfig::takeoff_throttle.
-        const float share = past_takeoff_throttle_
+        // levelling: see AngleConfig::takeoff_throttle. Failsafe's own throttle is down whatever
+        // the quad was doing, so its share goes by the highest there has been.
+        const float earned = failsafe ? highest_throttle_ : throttle;
+        const float share = past_takeoff_throttle
                                 ? 1.0F
-                                : std::clamp(throttle / cfg_.angle.takeoff_throttle, 0.0F, 1.0F);
+                                : std::clamp(earned / cfg_.angle.takeoff_throttle, 0.0F, 1.0F);
         setpoint.x *= share;
         setpoint.y *= share;
         state_.rate_setpoint_dps = setpoint;
@@ -166,8 +182,9 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
     // `!(a > b)` is also true for a NaN idle, which the mixer would take as 0.
     const float idle = !(cfg_.motor_idle > kLowestRunning) ? kLowestRunning : cfg_.motor_idle;
     if (!state_.throttle_raised) {
-        // Still on the ground: every motor at the idle (or the throttle, if that is higher),
-        // whatever the gyro reads, and the rate loop kept fresh for the take-off.
+        // Still on the ground: every motor at the idle (or the throttle, if arming.throttle_low
+        // lets that be higher), whatever the gyro reads, and the rate loop kept fresh for the
+        // take-off.
         rates_.reset();
         state_.pid = {};
         state_.motors =
@@ -178,7 +195,7 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
     // Betaflight's are until its air mode starts (fc/core.c). Armed on the ground with the
     // throttle part way up, they grow with nothing to put right: the quad can't move. Brought
     // back down, the throttle then lets go of what they gathered, and the take-off starts clean.
-    if (!past_takeoff_throttle_ && throttle < cfg_.rates.i_throttle_min) {
+    if (!past_takeoff_throttle && throttle < cfg_.rates.i_throttle_min) {
         rates_.clear_i();
     }
     const Vec3 demand =
@@ -200,7 +217,7 @@ void FlightController::update_loops(const RcInput& rc, float dt) noexcept {
         state_.arm_block = arming_.blocked_by();
         state_.failsafe_s = 0.0F;
         state_.throttle_raised = false;
-        past_takeoff_throttle_ = false;
+        highest_throttle_ = 0.0F;
         stop_motors();
         return;
     }

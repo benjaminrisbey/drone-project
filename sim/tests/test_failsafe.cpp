@@ -103,6 +103,31 @@ TEST_CASE("failsafe: losing the link levels the quad with the throttle down, the
     CHECK(s.controller.state().arm_state == fc::ArmState::Disarmed);
 }
 
+TEST_CASE("failsafe: a quad that has only flown below the take-off throttle is levelled too",
+          "[failsafe]") {
+    // Angle mode's levelling goes by the throttle until it first reaches angle.takeoff_throttle
+    // (flight_controller.hpp), and failsafe flies with the throttle down. Here that setting is
+    // above this quad's hover, as it is for a quad with more power than the setting allows for:
+    // it has flown, and never got there.
+    fc::Config cfg = sim::controller_config();
+    cfg.angle.takeoff_throttle = 0.6F;
+    sim::SimState s;
+    s.controller = fc::FlightController{cfg};
+    fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 50.0F);
+    REQUIRE(rc.throttle < cfg.angle.takeoff_throttle - 0.2F); // hovering well under it
+    rc.roll = 0.3F;
+    flight_test::run(s, rc, 0.2F); // tilted, in acro
+    const float tilt_at_loss_deg = tilt_deg(s);
+    REQUIRE(tilt_at_loss_deg > 10.0F);
+
+    rc.link_ok = false;
+    flight_test::run(s, rc, 0.8F);
+    CHECK(s.controller.state().arm_state == fc::ArmState::Failsafe);
+    INFO("tilted " << tilt_at_loss_deg << " degrees when the link went, " << tilt_deg(s)
+                   << " after 0.8 s");
+    CHECK(tilt_deg(s) < 5.0F);
+}
+
 TEST_CASE("failsafe: the link back within a second gives the pilot control again", "[failsafe]") {
     sim::SimState s;
     fc::RcInput rc = flight_test::take_off(s, fc::Mode::Acro, 50.0F);

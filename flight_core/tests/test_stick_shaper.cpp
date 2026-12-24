@@ -455,3 +455,67 @@ TEST_CASE("stick shaper: yaw's feedforward also holds a push while a turn is new
     other.run(sticks(), 1.0F);
     CHECK(std::fabs(other.run(sticks(0.3F), 0.06F).rate_change_dps_per_s.x) < 0.1F * at_60_ms);
 }
+
+// ---------------------------------------------------------------------------
+// Starting again, as the flight controller does when it arms
+// ---------------------------------------------------------------------------
+
+TEST_CASE("stick shaper: restart starts the smoothing again at the sticks as they are",
+          "[stick shaper]") {
+    Radio radio(53);
+    radio.run(sticks(0.5F, 1.0F), 1.0F);
+    radio.shaper.restart();
+    // Not eased down from the full throttle and the half roll it had: this step.
+    const fc::ShapedSticks out = radio.shaper.update(sticks(-0.2F, 0.03F), radio.rates, kDt);
+    CHECK_THAT(out.rate_dps.x, WithinAbs(-200.0, 1e-3));
+    CHECK_THAT(out.throttle, WithinAbs(0.03, 1e-6));
+    CHECK(out.rate_change_dps_per_s.x == 0.0F);
+}
+
+TEST_CASE("stick shaper: restart drops the feedforward of a stick that was moving",
+          "[stick shaper]") {
+    Radio radio(53);
+    radio.run(sticks(), 1.0F);
+    fc::ShapedSticks out;
+    for (int i = 0; i < 1600; ++i) {
+        out = radio.step(sticks(moving(static_cast<float>(i) * kDt, 3.0F, 1.0F)));
+    }
+    REQUIRE(out.rate_change_dps_per_s.x > 2500.0F);
+    const fc::RcInput held = radio.sent; // the stick, where the radio last said it was
+    radio.shaper.restart();
+    // Gone at once, not eased away, and with the stick held there nothing brings it back.
+    for (int i = 0; i < 800; ++i) {
+        REQUIRE(radio.step(held).rate_change_dps_per_s.x == 0.0F);
+    }
+}
+
+TEST_CASE("stick shaper: restart keeps the measure of how often the radio's frames come",
+          "[stick shaper]") {
+    Radio radio(32); // 250 a second
+    radio.run(sticks(), 1.0F);
+    const float frames_hz = radio.shaper.frames_hz();
+    const float cutoff_hz = radio.shaper.cutoff_hz();
+    REQUIRE_THAT(frames_hz, WithinRel(250.0, 0.01));
+    radio.shaper.restart();
+    CHECK(radio.shaper.frames_hz() == frames_hz);
+    CHECK(radio.shaper.cutoff_hz() == cutoff_hz);
+    radio.run(sticks(), 0.1F);
+    CHECK_THAT(radio.shaper.frames_hz(), WithinRel(250.0, 0.01));
+}
+
+TEST_CASE("stick shaper: after a restart, until a reading is taken, the sticks are centred and "
+          "the throttle is down",
+          "[stick shaper]") {
+    Radio radio(53);
+    radio.run(sticks(0.5F, 1.0F), 1.0F);
+    radio.shaper.restart();
+    const fc::RcInput bad = sticks(std::numeric_limits<float>::quiet_NaN(), 1.0F);
+    for (int i = 0; i < 400; ++i) {
+        const fc::ShapedSticks out = radio.shaper.update(bad, radio.rates, kDt);
+        REQUIRE(out.rate_dps.x == 0.0F);
+        REQUIRE(out.throttle == 0.0F);
+    }
+    // The first good one is where the smoothing starts.
+    CHECK_THAT(radio.shaper.update(sticks(0.2F, 0.4F), radio.rates, kDt).throttle,
+               WithinAbs(0.4, 1e-6));
+}

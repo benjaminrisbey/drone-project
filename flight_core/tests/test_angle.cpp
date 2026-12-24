@@ -155,6 +155,25 @@ TEST_CASE("angle loop holds a command beyond the tilt limit to the limit", "[ang
     CHECK_THAT(sp.y, WithinAbs(0.0, 1e-3));
 }
 
+TEST_CASE("angle loop with a tilt limit below 0 aims for level, and with a rate limit below 0 "
+          "asks for nothing",
+          "[angle]") {
+    // Limits the wrong way round, which nothing sets today, mustn't turn into commands.
+    fc::AngleConfig no_tilt = kCfg;
+    no_tilt.max_tilt_deg = -25.0F;
+    const fc::Vec3 level =
+        fc::angle_rate_setpoint_dps(command(40.0F, -40.0F), attitude_deg(10.0F, -10.0F), no_tilt);
+    CHECK_THAT(level.x, WithinAbs(static_cast<double>(-10.0F * kCfg.kp), 1e-3));
+    CHECK_THAT(level.y, WithinAbs(static_cast<double>(10.0F * kCfg.kp), 1e-3));
+
+    fc::AngleConfig no_rate = kCfg;
+    no_rate.max_rate_dps = -300.0F;
+    const fc::Vec3 none =
+        fc::angle_rate_setpoint_dps(command(25.0F, -25.0F), attitude_deg(-60.0F, 60.0F), no_rate);
+    CHECK(none.x == 0.0F);
+    CHECK(none.y == 0.0F);
+}
+
 TEST_CASE("angle loop rights an upside-down quad the short way round", "[angle]") {
     // Rolled to 170 degrees, aiming for -25: 165 degrees on through 180, or 195 back through 0.
     // The short way is to keep rolling right.
