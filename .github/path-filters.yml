@@ -85,3 +85,8 @@ docs:
   - *tooling
   - "docs/**"
   - "zensical.toml"
+
+# The dev container: its own files. The install script it runs is among the shared tooling.
+devcontainer:
+  - *tooling
+  - ".devcontainer/**"

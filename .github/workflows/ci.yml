@@ -31,6 +31,7 @@ jobs:
       link: ${{ steps.filter.outputs.link }}
       flightlog: ${{ steps.filter.outputs.flightlog }}
       docs: ${{ steps.filter.outputs.docs }}
+      devcontainer: ${{ steps.filter.outputs.devcontainer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: filter
@@ -195,6 +196,34 @@ jobs:
       - name: Run the page's code against the firmware's
         run: scripts/check-settings-link.sh
 
+  # The dev container is the one setup no other job goes through. Each of them runs the install
+  # script for its own groups only, on GitHub's runner, which already holds much of what the
+  # script installs (its own CMake, for one, newer than Ubuntu's). This builds the container
+  # itself, every group at once on a bare Ubuntu image, then starts each tool as the user the
+  # container runs as. It does so on both kinds of processor the script knows: arm64 is what
+  # the container is on an Apple Silicon Mac, and no other job runs the script there.
+  dev-container:
+    name: Dev container (${{ matrix.processor }})
+    needs: changes
+    if: needs.changes.outputs.devcontainer == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - processor: x86-64
+            runner: ubuntu-24.04
+          - processor: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build the container
+        run: docker build --file .devcontainer/Dockerfile --tag drone-project-dev .
+      - name: Start every tool in it, as the container's user
+        run: >-
+          docker run --rm --volume "$PWD/.devcontainer:/check:ro" drone-project-dev
+          /check/check-tools.sh
+
   flight-log:
     name: Flight log (decoded by Betaflight's decoder)
     needs: changes
@@ -295,6 +324,7 @@ jobs:
         configurator,
         settings-link,
         flight-log,
+        dev-container,
         wiki,
       ]
     runs-on: ubuntu-24.04

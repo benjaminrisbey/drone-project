@@ -37,6 +37,7 @@ files each one cares about. A change to the shared tooling (CI's files, `flake.n
 | Settings page | `npm run format:check`, `npm test`, `npm run build` |
 | Settings link | `scripts/check-settings-link.sh`, when either side changes |
 | Flight log | `scripts/check-flight-log.sh`: a simulated flight logged onto a FAT32 image, checked by `fsck.fat` and decoded by Betaflight's `blackbox_decode` |
+| Dev container | Builds `.devcontainer/Dockerfile` on x86-64 and on arm64, then starts every tool in it as its user (`.devcontainer/check-tools.sh`) |
 | Wiki | `zensical build --strict`, the built wiki kept for download; on `main`, published |
 | CI ok | Passes when every job above passed or was skipped |
 
