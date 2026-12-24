@@ -63,7 +63,8 @@ ArmBlock Arming::block_for(const RcInput& rc, bool ready, bool sensor_ok,
         return ArmBlock::SwitchOff;
     }
     // The throttle before the switch: ARM is cycled once the throttle is down, so ask for it first.
-    if (rc.throttle >= cfg_.throttle_low) {
+    // (`!(a < b)` is also true for a throttle that isn't a number: that isn't down.)
+    if (!(rc.throttle < cfg_.throttle_low)) {
         return ArmBlock::ThrottleHigh;
     }
     if (!switch_seen_off_) {

@@ -36,6 +36,10 @@ struct AngleConfig {
     // attitude, so a quad that lifts off sooner flies, levelling more gently. 0 means full force
     // at once. In either mode, until then the rate loop's I terms are also cleared while the
     // throttle is below rates.i_throttle_min, as they are in Betaflight before its air mode starts.
+    //
+    // Failsafe flies with the throttle down, so there the share goes by the highest throttle
+    // since arming instead: a quad in the air has had its hover throttle at least. Keep this
+    // below the throttle the quad hovers at, and both level in full from the take-off on.
     float takeoff_throttle{0.25F};
 };
 

@@ -73,6 +73,13 @@ TEST_CASE("arming: the throttle must be down", "[arming]") {
     CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
 }
 
+TEST_CASE("arming: a throttle that isn't a number isn't down", "[arming]") {
+    fc::Arming a;
+    a.update(rc(false), true, kDt);
+    CHECK(a.update(rc(true, std::nanf("")), true, kDt) == fc::ArmState::Disarmed);
+    CHECK(a.blocked_by() == fc::ArmBlock::ThrottleHigh);
+}
+
 TEST_CASE("arming: a flip the throttle blocked doesn't count when the throttle comes down",
           "[arming]") {
     // The switch was seen off first, but it went on with the throttle up. Lowering the throttle

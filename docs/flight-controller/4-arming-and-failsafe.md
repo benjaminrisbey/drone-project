@@ -72,6 +72,11 @@ says which side of that the quad is on.
 - **The 5 % is `arming.throttle_low`,** the same line the throttle must be under to arm.
 - **Disarming starts it again:** the next time it is armed, the motors idle until the throttle
   is raised.
+- **Nothing the throttle did before arming carries in.** The sticks are
+  [smoothed](3-settings.md#the-sticks), and a throttle cut a moment before ARM is switched on
+  is still on its way down in the smoothing. So the smoothing starts again at arming, from
+  where the sticks are then: a throttle that was up a moment ago can't spin the motors up, or
+  count as a take-off.
 
 ## Disarming
 
@@ -117,6 +122,15 @@ When the radio link is lost while armed:
 
 Lost [on the ground](#armed-on-the-ground), before the throttle was ever raised, the loops stay
 off too: the motors just idle for that second.
+
+**How hard it levels goes by the highest throttle since arming.** Angle mode's levelling
+[starts gently](#arming), by the throttle, until the throttle first reaches
+`angle.takeoff_throttle`, 25 %. Failsafe's own throttle is down, so by that it would never
+level a quad whose whole flight stayed under 25 %. It goes by the highest throttle the flight
+has had instead: in full once that reached 25 %, and in proportion below it, so 80 % of the
+force for a quad that hovers at 20 %. A quad still on the ground gets no more than it had
+under the pilot's hand. Keep `angle.takeoff_throttle` below the throttle your quad hovers at,
+and a quad in the air always levels in full.
 
 The 1 s is `arming.failsafe_hold_s` in the [settings](3-settings.md#arming). On the
 firmware the link counts as lost after 250 ms without the radio, which is about when Betaflight

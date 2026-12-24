@@ -64,6 +64,25 @@ void StickShaper::set_config(const StickConfig& cfg) noexcept {
     retune();
 }
 
+void StickShaper::restart() noexcept {
+    has_reading_ = false; // take() starts the smoothing at the next reading, as at the first
+    target_rate_dps_ = {};
+    target_throttle_ = 0.0F;
+    for (Pt3Filter& f : rate_lpf_) {
+        f.reset();
+    }
+    throttle_lpf_.reset();
+    last_stick_move_ = {};
+    speed_ = {};
+    speed_change_ = {};
+    last_feedforward_ = {};
+    has_last_feedforward_ = false;
+    feedforward_ = {};
+    for (Pt3Filter& f : feedforward_lpf_) {
+        f.reset();
+    }
+}
+
 float StickShaper::frames_hz() const noexcept {
     return frames_hz_;
 }

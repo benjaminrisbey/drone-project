@@ -1,5 +1,7 @@
 #include "fc/pid.hpp"
 
+#include "fc/math.hpp"
+
 #include <algorithm>
 
 namespace fc {
@@ -10,7 +12,7 @@ Pid::Pid(const PidGains& gains) noexcept {
 
 void Pid::set_gains(const PidGains& gains) noexcept {
     gains_ = gains;
-    integral_ = std::clamp(integral_, -gains_.i_limit, gains_.i_limit);
+    integral_ = held_within(integral_, gains_.i_limit);
 }
 
 float Pid::update(float setpoint, float measurement, float dt, const PidStep& step) noexcept {
@@ -20,8 +22,7 @@ float Pid::update(float setpoint, float measurement, float dt, const PidStep& st
 
     // `!(a > b)` is also true for a share that isn't a number, which then adds nothing.
     const float share = !(step.i_share > 0.0F) ? 0.0F : std::min(step.i_share, 1.0F);
-    integral_ =
-        std::clamp(integral_ + (gains_.ki * error * dt * share), -gains_.i_limit, gains_.i_limit);
+    integral_ = held_within(integral_ + (gains_.ki * error * dt * share), gains_.i_limit);
     terms_.i = integral_;
 
     terms_.d = 0.0F;
