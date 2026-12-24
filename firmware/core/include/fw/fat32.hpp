@@ -12,7 +12,8 @@
 // found while disarmed: so where its data goes needs no reading while it flies. LogFileWriter
 // writes it in the background, a run of sectors at a time, and every second brings the FAT and
 // the folder up to what has been written, data first: so a power cut leaves a file a second or
-// so short, never one that claims more than is there.
+// so short, never one that claims more than is there. Once a second has gone, that comes before
+// more data, however much is waiting, so that a slow card's file is kept up too.
 //
 // A write the card doesn't take is sent again: the same sectors, which leaves the card as if
 // the first had worked. After LogFileWriter::kMostRetries failures in a row the log has failed.
@@ -21,8 +22,9 @@
 // Reading waits for the card, a millisecond or two a sector. What is on the card decides how
 // many sectors that is, and a card may hold anything, so nothing here reads without a limit:
 // a folder is at most kMostFolderSectors long, a file's chain at most the volume's clusters.
-// And getting the next log ready, which the loop does by itself after every flight, is done a
-// sector at a time (LogPlanner, LogFileWriter::prepare_step), so the loop goes round in between.
+// And finding the volume and getting the next log ready, which the loop does by itself when a
+// card is started and after every flight, are done a sector at a time (VolumeFinder, LogPlanner,
+// LogFileWriter::prepare_step), so the loop goes round in between.
 #pragma once
 
 #include <array>
@@ -98,9 +100,53 @@ struct Fat32 {
     }
 };
 
-// Finds the FAT32 volume: one filling the card, or the first partition of the card's partition
-// table, with `buffer` as scratch. Nothing if there is none, or it isn't FAT32 with
-// 512-byte sectors. Three sectors read at most.
+// Finds the FAT32 volume a sector at a time: one filling the card, or the first partition of
+// the card's partition table. Each step() reads one sector, three at most in all, and keeps
+// nothing in `buffer` from one step to the next. There is no volume if the card has none, if it
+// isn't FAT32 with 512-byte sectors, if its FATs aren't kept alike with the second the one in
+// use (we read the first), or if a sector couldn't be read.
+class VolumeFinder {
+public:
+    enum class State : std::uint8_t {
+        Idle,    // nothing asked for
+        Working, // step() it
+        Done,    // volume() is the card's
+        Failed,  // no volume
+    };
+
+    void start() noexcept;
+    // Moves the finding on by one sector, if it is Working. Returns the new state.
+    State step(SectorDevice& dev, SectorBuffer buffer) noexcept;
+    // Nothing asked for any more, whatever it was doing: Idle. For when the card has gone.
+    void stop() noexcept {
+        state_ = State::Idle;
+    }
+
+    [[nodiscard]] State state() const noexcept {
+        return state_;
+    }
+    // The volume, once Done.
+    [[nodiscard]] const Fat32& volume() const noexcept {
+        return fs_;
+    }
+
+private:
+    enum class Stage : std::uint8_t { First, Partition, FsInfo };
+
+    void first_sector(SectorBuffer buffer) noexcept;
+    void boot_sector(SectorBuffer buffer) noexcept;
+    // Takes the volume's first sector, in `buffer`: false if it isn't one we can use.
+    bool take_boot_sector(SectorBuffer buffer) noexcept;
+
+    State state_{State::Idle};
+    Stage stage_{Stage::First};
+    std::uint32_t start_{};  // the volume's first sector
+    std::uint32_t fsinfo_{}; // FSInfo's sector within the volume, or 0 for none
+    Fat32 fs_{};
+};
+
+// Finds the volume in one go, waiting for every sector: a VolumeFinder, stepped until it is
+// done. For the tests and the tools; the firmware's loop steps a VolumeFinder itself.
 [[nodiscard]] std::optional<Fat32> fat32_mount(SectorDevice& dev, SectorBuffer buffer) noexcept;
 
 // The longest a folder can be: FAT32 allows one 65 536 entries, 16 to a sector. A folder that
@@ -167,11 +213,22 @@ public:
     // same sector reads nothing. A file whose size, first cluster or chain can't be right for
     // the volume is an error, not a longer read. After an error it keeps its place in the chain,
     // so asking again goes on from there.
+    //
+    // One call follows the chain kMostChainSteps clusters at most, and is an error past that:
+    // so does asking again go on from there. Following a chain inside a FAT sector that is
+    // already held reads nothing, so no limit on reading stops it, and a chain that leads back
+    // into itself, with a size to match, could be followed for a second and more.
     [[nodiscard]] std::optional<std::size_t> read(SectorDevice& dev, std::uint32_t offset,
                                                   std::span<std::uint8_t> out, SectorBuffer sector,
                                                   SectorBuffer fat_buffer) noexcept;
+    // 128 MiB of a file with a real card's 32 KiB clusters: reading straight through takes a
+    // step a cluster, so only a read from far beyond the last one comes near it.
+    static constexpr std::uint32_t kMostChainSteps = 4096;
 
 private:
+    bool follow_chain(SectorDevice& dev, std::uint32_t want, SectorBuffer fat_buffer,
+                      std::uint32_t& steps) noexcept;
+
     Fat32 fs_{};
     LogFile file_{};
     std::uint32_t cluster_index_{}; // where in the chain `cluster_` is
@@ -349,9 +406,10 @@ public:
     static constexpr std::uint32_t kMostRetries = 3;
 
 private:
-    // A record: the FAT's sectors from the one with the last cluster recorded to the one with the
-    // new last (each copy of the FAT), then the folder's sector, then FSInfo's. One write at a
-    // time, data first; the next is chosen as the last is done.
+    // A record: the FAT's sectors from the one with the new last cluster down to the one with
+    // the last cluster recorded (each copy of the FAT), then the folder's sector, then FSInfo's.
+    // One write at a time, of data that is already on the card; the next is chosen as the last
+    // is done.
     enum class Stage : std::uint8_t { None, Fat, Dir, FsInfo };
 
     void start_record(bool final) noexcept;
@@ -401,7 +459,7 @@ private:
     std::uint32_t target_clusters_{};
     std::uint32_t fat_sector_{}; // the FAT sector being written, and its copy
     std::uint8_t fat_copy_{};
-    std::uint32_t fat_end_{}; // the last FAT sector the record writes
+    std::uint32_t fat_end_{}; // the last FAT sector the record writes: its lowest
 
     // The write in flight: data of `in_flight_sectors_` sectors, or the record's current stage.
     bool in_flight_{};
