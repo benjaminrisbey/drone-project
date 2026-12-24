@@ -260,7 +260,8 @@ inline constexpr std::uint32_t kLeastRunClusters = 256;
 // log number, then the FAT, from `from_cluster` on, for a run of free clusters. Each step() reads
 // one sector, and keeps nothing in `buffer` from one step to the next, so the buffer may be used
 // for other things in between. At most kMostFolderSectors of the folder (and a FAT sector for
-// each of its clusters) and 1024 of the FAT, whatever the card holds.
+// each of its clusters), and then the FAT once through at most: it stops at the first run that
+// is long enough, and a card with none takes a sector more than its FAT has.
 class LogPlanner {
 public:
     enum class State : std::uint8_t {
