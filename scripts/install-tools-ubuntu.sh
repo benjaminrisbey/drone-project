@@ -6,8 +6,8 @@
 #   sudo scripts/install-tools-ubuntu.sh base cpp   only some groups
 #
 # Groups:
-#   base   git, curl, Python, pipx, clang-format, pre-commit, and the scripts' linters,
-#          shellcheck and ruff (always installed)
+#   base   git, curl, Python, pipx, clang-format, pre-commit, and the scripts' two linters,
+#          ruff and shellcheck (always installed)
 #   cpp       C++ compiler, CMake, Ninja, clang-tidy, what raylib needs to build the simulator,
 #             and dosfstools (mkfs.fat, fsck.fat) for scripts/check-flight-log.sh
 #   firmware  the Arm compiler (Arm's own release, the one Nix uses), CMake, Ninja, and OpenOCD
@@ -35,8 +35,8 @@ CLANG_TIDY_VERSION=21.1.6
 PRE_COMMIT_VERSION=4.7.0
 ZENSICAL_VERSION=0.1.2 # same version as flake.nix (nixpkgs)
 # The scripts' linters, from PyPI for the same reason, at the versions nixpkgs has in flake.lock.
-# shellcheck-py is shellcheck's own release in a Python package: its first three numbers are
-# shellcheck's version.
+# PyPI's shellcheck-py is shellcheck's own release in a Python package: its first three numbers
+# are shellcheck's version.
 SHELLCHECK_PY_VERSION=0.11.0.1
 RUFF_VERSION=0.17.4
 
