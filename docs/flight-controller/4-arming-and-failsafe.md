@@ -90,23 +90,79 @@ frame, doesn't lift off when the throttle comes up: it tips and races off, and e
 makes it worse. Betaflight disarms it then, and so does ours, with Betaflight's numbers
 (`runaway.hpp`, `runaway` in `fc::Config`):
 
-- **It disarms** when the rate loop's push on any axis (P + I + D, before its limit) has been
+- **It looks** when the rate loop's push on any axis (P + I + D, before its limit) has been
   past 0.6 for 75 ms without a break, with the quad turning faster than 15°/s in roll or pitch
   or 50°/s in yaw. Held still on the bench, propellers off, the push can grow as large as it
-  likes, but the quad doesn't turn, so it doesn't count. After it, `arm_block` is
-  `RunawayTakeoff` until ARM is switched off.
+  likes, but the quad doesn't turn, so it doesn't count.
+- **What the quad has done about the push decides it** ([why](#a-hard-stick-move-isnt-a-runaway)).
+  The axes that count are those pushed past 0.6 for at least half of the 75 ms, and what counts
+  is how far each one's rate moved while it was pushed:
+    - every one by 10°/s or more the way it was pushed (`runaway.answer_dps`): the quad is
+      answering, and is let off. The clock starts again, and a push that goes on has to go on
+      being answered;
+    - any one by 25°/s or more the other way (`runaway.against_dps`): a runaway, and it
+      disarms;
+    - otherwise it has hardly moved: it gets one more 75 ms, once, and then disarms unless it
+      has answered.
+
+    After a disarm, `arm_block` is `RunawayTakeoff` until ARM is switched off.
 - **It stands down** once the quad has flown steadily for half a second in all: the throttle
   at 40 % or more, or at 20 % with a stick at least 15 % from the centre, and the push under
   0.1 on every axis. A quarter of a second is enough at 75 % throttle. Then it stays down until
-  the controller starts again (on the quad, at power-up), so hard flying never sets it off.
+  the controller starts again (on the quad, at power-up), and nothing sets it off after that.
 
 Hovering at under 40 % throttle with the sticks centred doesn't count as flying steadily, as on
-Betaflight: move the sticks a little after take-off.
+Betaflight: move the sticks a little after take-off. Until then it is still on watch.
 
-The 0.6 is Betaflight's, set for its gains. At our [default gains](3-settings.md#the-rate-loop)
-a push that big needs the quad turning at about 375°/s in roll or pitch, with the I term at its
-limit; on Betaflight's tune, about 140°/s. A quad racing off gets past either in a moment, but
-it trips sooner on Betaflight's.
+The 0.6 is Betaflight's, set for its gains, which are our
+[default gains](3-settings.md#the-rate-loop) too. A push that big needs the quad about 140°/s
+away from the rate asked of it in roll or pitch with the I term at its limit, and about 400°/s
+on P alone. A quad racing off gets past either in a moment.
+
+### A hard stick move isn't a runaway
+
+Betaflight disarms when the 75 ms are up, whatever the quad is doing. Going by which way it
+turns is ours. A sound quad answering a hard stick move pushes as hard as a runaway does. Roll
+and pitch get there in less than 75 ms. Yaw, the slow axis, doesn't: in the simulator, under
+Betaflight's rule alone, a full yaw flick from a gentle hover (one that hadn't yet stood the
+check down) switched the motors off in the air, half a second in.
+
+What tells the two apart is which way the quad goes:
+
+- **A sound quad's rate moves the way it is pushed.** That is what the push is for.
+- **A runaway's moves the other way,** which is why it runs away, or the push lands on another
+  axis, as with the IMU a quarter turn round in the frame. Then the axis being pushed isn't the
+  one that answers, and nothing is let off.
+- **A quad that has hardly moved could be either.** After a full reversal the motors take a few
+  hundredths of a second to come round, and at their limit they have nothing left for one axis
+  while they serve another. So it gets the 75 ms once more, to show which it is.
+
+In the simulator on 23 December 2026, with the check on watch the whole time
+(`sim/tests/test_runaway_in_flight.cpp` flies a part of this in every build):
+
+- **A sound quad stays armed.** Full yaw flicks and reversals, in acro and angle mode, at 12 %
+  to 90 % throttle: none of 28 flights was disarmed, where Betaflight's rule disarms 22 of
+  them. Every stick thrown about at random for 8 s: none of 80, where Betaflight's rule disarms
+  all 80.
+- **So does one that answers more slowly than ours.** The real quad's yaw hasn't been measured,
+  so the same flights were made with the commands reaching the motors 3 and 5 ms late, with
+  two and three times the inertia about yaw, with half the yaw torque, and with the quad half
+  as heavy again: 1 of the 480 random flights was disarmed, and none of the flicks. With motors
+  half as quick it was 2 of 80. Only with motors that slow on a quad that heavy, 5 ms late, was
+  it often: 22 of 80.
+- **A quad put together wrong is still caught.** Every pair of motors swapped, the motors one
+  place round, every motor turning the wrong way, and the IMU turned 90°, 180° or 270° or read
+  backwards on an axis: 832 take-offs on our quad and on each of the slower ones, and every one
+  that Betaflight's rule disarms is still disarmed, which on our quad is all of them. With the
+  sticks left alone it is on the same step as under Betaflight's rule, on all but the heavier
+  quad, where it can be one 75 ms later. With the pilot fighting it, it can be 75 ms later on
+  our quad and up to 0.4 s later on the slowest. On average it is 1 to 6 ms later.
+
+`runaway.answer_dps` 0 lets nothing off and gives no more time, which is Betaflight's rule. On
+the bench, propellers off, the check still trips on a quad turned by hand with a stick held
+over: at once if it is turned the other way from the stick, and a moment later than it used to
+if it is turned steadily, since a steady turn is "hardly moved" and gets its 75 ms more. None
+of this has been flown on the real quad yet.
 
 ## Failsafe
 
