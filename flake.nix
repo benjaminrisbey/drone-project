@@ -32,6 +32,11 @@
             llvmPackages_21.clang-tools
             pre-commit
 
+            # The scripts' linters, which pre-commit runs: shellcheck for the shell scripts and
+            # ruff for the Python ones (scripts/install-tools-ubuntu.sh pins the same versions)
+            shellcheck
+            ruff
+
             # The firmware: the Arm compiler (scripts/install-tools-ubuntu.sh pins the same
             # release), OpenOCD to flash the board, and dfu-util to flash the Lucid H7 through
             # its USB socket (on Linux it also needs scripts/udev/70-drone-project.rules)
