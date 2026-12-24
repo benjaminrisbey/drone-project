@@ -42,6 +42,10 @@ jobs:
         run: sudo scripts/install-tools-ubuntu.sh base
       - name: pre-commit (formatting, whitespace, file checks)
         run: pre-commit run --all-files --show-diff-on-failure
+      # They send a program to whatever is in an STM32's loader, so what they refuse is tested:
+      # both scripts from end to end against a pretend dfu-util, with no board.
+      - name: The flash scripts' tests
+        run: scripts/tests/run.sh
 
   # Each part adds its jobs here when it moves in, with `needs: changes` and
   # `if: needs.changes.outputs.<group> == 'true'`, and lists them under `needs` below.
