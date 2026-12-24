@@ -2,6 +2,9 @@
 
 #include "proto/crc.hpp"
 
+#include <algorithm>
+#include <cstddef>
+
 namespace proto {
 
 namespace {
@@ -12,45 +15,63 @@ constexpr std::uint8_t kMinLength = 2; // the type and the CRC
 
 } // namespace
 
+void CrsfParser::drop(std::size_t n) noexcept {
+    std::copy(buffer_.begin() + static_cast<std::ptrdiff_t>(n),
+              buffer_.begin() + static_cast<std::ptrdiff_t>(count_), buffer_.begin());
+    count_ -= n;
+}
+
 bool CrsfParser::push(std::uint8_t byte, std::uint32_t now_us) noexcept {
     // A pause in the middle of a frame: a byte of it was lost. Drop what there is, and take this
     // byte afresh, since it is most likely the next frame's address.
     if (count_ > 0 && now_us - last_us_ > kCrsfMaxPauseUs) {
         count_ = 0;
+        finding_place_ = false;
     }
     last_us_ = now_us;
-    if (count_ == 0) {
-        // Wait for the address that starts a frame; anything else is junk between frames.
-        if (byte == kCrsfAddressFlightController) {
-            buffer_[count_++] = byte;
-        }
-        return false;
-    }
-    if (count_ == 1) {
-        if (byte < kMinLength || byte > kCrsfMaxFrame - 2) {
-            // Not a frame after all. This byte might be the next frame's address.
-            count_ = 0;
-            return push(byte, now_us);
-        }
-        buffer_[count_++] = byte;
-        return false;
-    }
-
     buffer_[count_++] = byte;
-    const std::size_t total = static_cast<std::size_t>(buffer_[1]) + 2;
-    if (count_ < total) {
-        return false;
+
+    // Each pass returns or gives up at least one of the bytes held, so there are never more
+    // passes than kCrsfMaxFrame.
+    for (;;) {
+        // The address that starts a frame; anything before it is junk between frames.
+        const std::span<const std::uint8_t> held{buffer_.data(), count_};
+        const auto address = std::ranges::find(held, kCrsfAddressFlightController);
+        drop(static_cast<std::size_t>(address - held.begin()));
+        if (count_ == 0) {
+            finding_place_ = false; // nothing left of what a bad CRC dropped
+        }
+        if (count_ < 2) {
+            return false;
+        }
+        const std::uint8_t length = buffer_[1];
+        if (length < kMinLength || length > kCrsfMaxFrame - 2) {
+            // Not a frame after all. Its length byte might be the next frame's address.
+            drop(1);
+            continue;
+        }
+        const std::size_t total = static_cast<std::size_t>(length) + 2;
+        if (count_ < total) {
+            return false;
+        }
+        const std::span<const std::uint8_t> frame{buffer_.data(), total};
+        // The CRC covers the type and the payload: everything after the length, before the CRC.
+        if (crc8_dvb_s2(frame.subspan(2, total - 3)) == frame[total - 1]) {
+            std::ranges::copy(frame, held_.begin());
+            frame_.type = held_[2];
+            frame_.payload = std::span<const std::uint8_t>{held_}.subspan(3, total - 4);
+            drop(total);
+            finding_place_ = false;
+            return true;
+        }
+        if (!finding_place_) {
+            ++crc_errors_;
+            finding_place_ = true;
+        }
+        // That address didn't start a frame, or the frame was damaged. Either way the next
+        // one may start among the bytes after it: give up the address alone, and look again.
+        drop(1);
     }
-    count_ = 0;
-    const std::span<const std::uint8_t> frame{buffer_.data(), total};
-    // The CRC covers the type and the payload: everything after the length, before the CRC.
-    if (crc8_dvb_s2(frame.subspan(2, total - 3)) != frame[total - 1]) {
-        ++crc_errors_;
-        return false;
-    }
-    frame_.type = frame[2];
-    frame_.payload = frame.subspan(3, total - 4);
-    return true;
 }
 
 bool crsf_unpack_channels(std::span<const std::uint8_t> payload,
