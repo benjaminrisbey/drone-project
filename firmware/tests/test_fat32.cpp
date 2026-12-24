@@ -144,6 +144,18 @@ std::size_t feed(fw::LogFileWriter& w, SlowCard& slow, const std::vector<std::ui
     return sent;
 }
 
+// Polls the writer, a millisecond apart, until `done` says so or `most` polls have gone. Returns
+// how many polls it took.
+template <typename Done>
+int poll_until(fw::LogFileWriter& w, SlowCard& slow, std::uint32_t& now, int most,
+               const Done& done) {
+    int polls = 0;
+    for (; !done() && polls < most; ++polls) {
+        w.poll(slow, ++now);
+    }
+    return polls;
+}
+
 std::vector<std::uint8_t> read_back(MemoryCard& card, const fw::Fat32& fs, const fw::LogFile& f,
                                     Buffers& b, std::size_t chunk = 120) {
     fw::FileReader r;
@@ -788,15 +800,32 @@ TEST_CASE("FAT32: the ring fills while the card is slow, and empties once it isn
     REQUIRE(fs);
     const auto plan = fw::fat32_plan_log(card, *fs, fs->next_free_hint, b.sector);
     REQUIRE(plan);
-    SlowCard stalled{card, 1'000'000};
+    // A card that takes a second over every write, at the loop's poll a millisecond.
+    constexpr int kWritePolls = 1000;
+    SlowCard slow{card, kWritePolls};
     fw::LogFileWriter w{b.ring, b.meta};
     REQUIRE(w.prepare(card, *fs, *plan));
     w.begin(0);
     CHECK(w.room() == b.ring.size());
     const auto bytes = pattern(b.ring.size(), 4);
     w.append(bytes);
-    w.poll(stalled, 1); // starts the first write, which never ends
+    std::uint32_t now = 1;
+    w.poll(slow, now); // starts the first write
     CHECK(w.room() == 0);
+    // No room comes back until the card has finished that write.
+    constexpr int kMostPolls = 1000 * kWritePolls;
+    CHECK(poll_until(w, slow, now, kMostPolls, [&] { return w.room() > 0; }) > kWritePolls);
+    // Then all of it does, as the writes go on.
+    (void)poll_until(w, slow, now, kMostPolls, [&] { return w.room() == b.ring.size(); });
+    CHECK(w.room() == b.ring.size());
+    // And what the ring held is on the card, every byte.
+    w.end();
+    const auto ended = [&] { return w.state() == fw::LogFileWriter::State::Done; };
+    (void)poll_until(w, slow, now, kMostPolls, ended);
+    REQUIRE(ended());
+    std::array<fw::LogFile, 1> logs{};
+    REQUIRE(fw::fat32_logs(card, *fs, logs, b.sector) == std::optional<std::size_t>{1});
+    CHECK(read_back(card, *fs, logs[0], b) == bytes);
 }
 
 TEST_CASE("FAT32: a log stops taking bytes at the end of its run") {

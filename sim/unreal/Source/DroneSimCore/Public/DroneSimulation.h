@@ -66,7 +66,7 @@ public:
     fc::Vec3 MotorPositionM(int32 Motor) const;
 
     // The sticks from a joystick's axes, each -1 .. +1, as Layout says which axis is which
-    // (sim::rc_input_from_axes). link_ok is left false: the caller knows whether there's a radio.
+    // (sim::rc_input_from_axes). link_ok comes back true: a caller with no radio sets it false.
     static fc::RcInput SticksFromAxes(TConstArrayView<float> Axes, const sim::AxisLayout& Layout);
 
     // For tests of what the quad hits: a disarmed quad, its motors off, starting at StartM and

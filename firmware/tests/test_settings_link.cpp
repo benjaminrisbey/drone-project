@@ -244,6 +244,18 @@ TEST_CASE("SAVE stores the settings in use, and they are no longer unsaved") {
     CHECK_FALSE(f.link.unsaved());
 }
 
+TEST_CASE("SAVE is refused while armed, and asks for nothing to be stored") {
+    Fixture f;
+    (void)send(f.link, test::packet("set request"));
+    f.host.disarmed = false;
+    const auto answer = send(f.link, test::packet("save request"));
+    REQUIRE(answer.size() == 9);
+    CHECK(answer[2] == '!');
+    CHECK(f.host.save_requests == 0);
+    CHECK(f.host.saves == 0);
+    CHECK(f.link.unsaved());
+}
+
 TEST_CASE("SAVE is refused if storing fails, and the settings stay unsaved") {
     Fixture f;
     (void)send(f.link, test::packet("set request"));
@@ -382,6 +394,18 @@ TEST_CASE("RESET puts every setting back at its default, in memory only") {
     CHECK(f.host.cfg.rates.roll.kp == fc::Config{}.rates.roll.kp);
     CHECK(f.host.cfg.gyro_cutoff_hz == fc::Config{}.gyro_cutoff_hz);
     CHECK(f.host.saves == 0);
+}
+
+TEST_CASE("RESET is refused while armed, and changes nothing") {
+    Fixture f;
+    f.host.cfg.rates.roll.kp = 0.02F;
+    f.host.disarmed = false;
+    const auto answer = send(f.link, test::packet("reset request"));
+    REQUIRE(answer.size() == 9);
+    CHECK(answer[2] == '!');
+    CHECK(f.host.cfg.rates.roll.kp == 0.02F);
+    CHECK(f.host.applied == 0);
+    CHECK(f.link.unsaved()); // still: the changed gain is not what is stored
 }
 
 TEST_CASE("LIVE's reply matches the example, with the unsaved flag from the link") {

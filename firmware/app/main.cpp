@@ -569,7 +569,8 @@ public:
         return g_motor_test.request(values, hal::millis());
     }
 
-    // The main loop sends the change's frames, one a step. PWM has no commands to send it with.
+    // The main loop sends the change's frames, one a millisecond. PWM has no commands to send
+    // it with.
     bool set_motor_direction(std::size_t motor, bool reversed) override {
         if (board::kMotorProtocol == hal::MotorProtocol::Pwm ||
             !g_motor_direction.start(motor, reversed)) {

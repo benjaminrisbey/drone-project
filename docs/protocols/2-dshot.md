@@ -153,7 +153,7 @@ frame, goes out only while disarmed, and while the IMU's readings have been bad 
 - **Anything that isn't above 0 stops the motor,** NaN included, so a fault can't spin one.
 - **48 is the lowest throttle.** Whether a motor turns at all that low depends on the ESC, which
   is why the idle sits above it.
-- **The ESC sees stop frames from start-up,** before the loop starts, then every step while
+- **The ESC sees a stop frame at start-up,** before the loop starts, then one every step while
   disarmed, when the flight controller's commands are all 0 (the
   [motor test](../firmware/3-settings-link.md#the-motor-test) and a
   [change of direction](#commands) aside). An ESC won't turn a motor until it has had a steady

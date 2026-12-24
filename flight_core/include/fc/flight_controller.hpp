@@ -36,8 +36,8 @@ namespace fc {
 
 // Every gain and limit, in one place.
 struct Config {
-    // The step the gyro filter is set up for. 1 kHz here and in the simulator; the firmware sets
-    // its IMU's rate, 8 kHz on our board, and calibration.samples to go with it.
+    // The step the gyro filter is set up for. 1 kHz here; the simulator sets its own step and
+    // the firmware its IMU's rate, both 8 kHz, and calibration.samples to go with it.
     float loop_dt{0.001F};
     float gyro_cutoff_hz{60.0F}; // the gyro's low-pass filter; 0 means none
     RateConfig rates{};          // acro rates, the rate PIDs and their D-term filters

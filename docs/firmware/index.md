@@ -17,7 +17,7 @@ The code is in
 
 ```mermaid
 flowchart LR
-    imu["IMU"] -->|"SPI, 1000 samples a second"| step["One step:<br>FlightController"]
+    imu["IMU"] -->|"SPI, 8000 samples a second"| step["One step:<br>FlightController"]
     receiver["Receiver"] -->|CRSF| step
     step -->|DShot| esc["ESC"]
     page["Settings page"] <-->|MSP| step
@@ -90,7 +90,7 @@ happens in the loop, so nothing in the flight controller has to be safe against 
 6. **Serial ports,** then **the battery,** then **the microSD card:** it is started, its FAT32
    volume found, and the first log readied, a fifth of a second in all (half a second at most:
    the loop finishes what is left). Then **the IMU:** its
-   identity is checked and it is set up for 1000 samples a second.
+   identity is checked and it is set up for 8000 samples a second.
 
 ## Where things are
 
