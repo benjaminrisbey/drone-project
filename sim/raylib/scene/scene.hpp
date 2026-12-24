@@ -17,9 +17,9 @@ namespace sim {
 // ahead of its middle, with a wide lens.
 [[nodiscard]] Camera3D fpv_camera(const QuadState& s);
 
-// The ground: one grey, marked out in tiles a metre square by lighter lines, out past where the
-// camera stops drawing. It lives on the graphics card, so make it once the window is open and let
-// it go before the window closes.
+// The ground: one grey, marked out in tiles a metre square by lighter lines, out to where the
+// camera stops drawing, wherever the camera is. It lives on the graphics card, so make it once the
+// window is open and let it go before the window closes.
 class GroundTiles {
 public:
     GroundTiles();
@@ -29,7 +29,8 @@ public:
     GroundTiles(GroundTiles&&) = delete;
     GroundTiles& operator=(GroundTiles&&) = delete;
 
-    void draw() const;
+    // Draws it for a camera at `eye`, raylib's axes: it reaches as far as that camera draws.
+    void draw(Vector3 eye) const;
 
 private:
     Texture2D tiles_{};

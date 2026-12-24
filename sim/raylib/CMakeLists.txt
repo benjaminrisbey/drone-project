@@ -6,6 +6,14 @@
 
 set(BUILD_EXAMPLES OFF CACHE BOOL "Do not build the raylib examples" FORCE)
 FetchContent_MakeAvailable(raylib)
+# raylib looks at the first 4 joysticks only, unless it is built to look at more, and a laptop's
+# own keyboard, touchpad and touch screen can take three of those places ahead of the radio
+# (input/joystick.cpp). 16 is as many as GLFW, which raylib reads them through, can list. Only a
+# raylib built here can be told: one found on the computer keeps the number it was built with.
+get_target_property(raylib_is_imported raylib IMPORTED)
+if(NOT raylib_is_imported)
+  target_compile_definitions(raylib PRIVATE MAX_GAMEPADS=16)
+endif()
 
 add_executable(
   drone_sim

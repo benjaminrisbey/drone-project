@@ -104,7 +104,9 @@ bool FAcroStepMatchesCatch2Test::RunTest(const FString& Parameters) {
             continue;
         }
         const double Difference = FMath::Abs(Number.value - *Theirs);
-        if (Difference > Number.tolerance) {
+        // Written this way round so that a number that isn't one fails too: nothing is "more
+        // than" it, so the other way round let it pass.
+        if (!(Difference <= Number.tolerance)) {
             AddError(FString::Printf(TEXT("%s: %.9g from Unreal's build, %.9g from Catch2's, more "
                                           "than %g apart."),
                                      *Name, Number.value, *Theirs, Number.tolerance));
