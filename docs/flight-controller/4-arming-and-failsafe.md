@@ -34,8 +34,8 @@ While disarmed, `state().arm_block` says what's in the way:
 | `arm_block` | What it means |
 |---|---|
 | `NoLink` | The radio link is down |
-| `NotCalibrated` | The gyro is still calibrating: keep the quad still |
 | `SensorFault` | The IMU's last reading was bad ([below](#a-bad-sensor-reading)) |
+| `NotCalibrated` | The gyro is still calibrating: keep the quad still |
 | `Tilted` | More than `arming.max_tilt_deg` from level: set it down level, then switch ARM off and on |
 | `SwitchOff` | Nothing is wrong: lower the throttle and switch ARM on |
 | `ThrottleHigh` | ARM is on but the throttle is up: lower it, then switch ARM off and on |
@@ -208,6 +208,9 @@ sensor that keeps failing keeps them stopped.
   to switch ARM off and on.
 - **Once the motors have stopped, the rate loop is reset,** so the I terms start again from 0.
 - **The radio side still runs:** switching ARM off disarms, and the failsafe timer counts.
-- **It won't arm** while the last reading was bad (`SensorFault`).
+- **It won't arm** while the last reading was bad (`SensorFault`). That is the reason shown
+  even before the gyro is calibrated: the calibration counts only good readings, so with a
+  sensor that gives none it never ends, and "calibrating" would ask the pilot to keep still
+  a quad that needs its sensor seen to.
 - **A bad reading never reaches the calibration,** the gyro filter or the estimate.
 - `state().imu_fault` says it happened.
