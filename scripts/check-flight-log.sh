@@ -57,11 +57,13 @@ check_log() {
     local stats
     stats="$("$tools/obj/blackbox_decode" "$log" 2>&1)"
     echo "$stats" | grep -E "^(Frames|I frames|P frames)"
-    if ! echo "$stats" | grep -qE "^Frames +$frames "; then
+    # Not "echo | grep -q": grep stops at the first match, which can cut echo off while it's still
+    # writing, and pipefail would then turn a match into "not found".
+    if ! grep -qE "^Frames +$frames " <<<"$stats"; then
         echo "error: $log: expected $frames frames" >&2
         fail=1
     fi
-    if echo "$stats" | grep -qiE "corrupt|error|failed"; then
+    if grep -qiE "corrupt|error|failed" <<<"$stats"; then
         echo "error: $log: the decoder found damage" >&2
         fail=1
     fi
