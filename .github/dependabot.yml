@@ -22,5 +22,11 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    # @types/node describes the Node the page's tools run on, so it stays on the major version
+    # that scripts/install-tools-ubuntu.sh and flake.nix install: 24. A newer one would let the
+    # page's tools use what that Node doesn't have. Move all three together.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: build(configurator)

@@ -14,7 +14,7 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^24.19.5",
     "jsdom": "^31.0.1",
     "prettier": "^3.10.2",
     "typescript": "~7.0.2",
