@@ -361,6 +361,57 @@ TEST_CASE("Interfaces: each has the one setting") {
           Reply::Refuse);
 }
 
+// Configured, with all three endpoints halted.
+UsbSerialControl all_halted() {
+    UsbSerialControl usb = configured();
+    for (const std::uint8_t endpoint :
+         {proto::kUsbSerialOut, proto::kUsbSerialIn, proto::kUsbSerialNotify}) {
+        REQUIRE(usb.on_setup({.type = kToEndpoint, .request = 3, .value = 0, .index = endpoint})
+                    .effect == Effect::Halt);
+    }
+    return usb;
+}
+
+// The computer starts its own end of an interface's endpoints from DATA0 when it chooses the
+// interface's setting, so the device must too: its endpoints, and not the other interface's.
+TEST_CASE("Choosing the data interface's setting again starts both of its endpoints afresh") {
+    UsbSerialControl usb = all_halted();
+    const auto answer = usb.on_setup({.type = kToInterface, .request = 11, .value = 0, .index = 1});
+    CHECK(answer.reply == Reply::Done);
+    CHECK(answer.effect == Effect::Resume);
+    CHECK(answer.endpoint == proto::kUsbSerialOut);
+    CHECK(answer.also == proto::kUsbSerialIn);
+    CHECK_FALSE(usb.halted(proto::kUsbSerialOut));
+    CHECK_FALSE(usb.halted(proto::kUsbSerialIn));
+    CHECK(usb.halted(proto::kUsbSerialNotify));
+}
+
+TEST_CASE("Choosing the communications interface's setting again starts its one endpoint afresh") {
+    UsbSerialControl usb = all_halted();
+    const auto answer = usb.on_setup({.type = kToInterface, .request = 11, .value = 0, .index = 0});
+    CHECK(answer.reply == Reply::Done);
+    CHECK(answer.effect == Effect::Resume);
+    CHECK(answer.endpoint == proto::kUsbSerialNotify);
+    CHECK(answer.also == 0);
+    CHECK_FALSE(usb.halted(proto::kUsbSerialNotify));
+    CHECK(usb.halted(proto::kUsbSerialOut));
+    CHECK(usb.halted(proto::kUsbSerialIn));
+}
+
+TEST_CASE("A setting an interface doesn't have, or a request with data, changes nothing") {
+    UsbSerialControl usb = configured();
+    REQUIRE(usb.on_setup({.type = kToEndpoint, .request = 3, .value = 0, .index = 0x81}).effect ==
+            Effect::Halt);
+    const auto other = usb.on_setup({.type = kToInterface, .request = 11, .value = 1, .index = 1});
+    CHECK(other.reply == Reply::Refuse);
+    CHECK(other.effect == Effect::None);
+    const auto with_data =
+        usb.on_setup({.type = kToInterface, .request = 11, .value = 0, .index = 1, .length = 1});
+    CHECK(with_data.reply == Reply::Refuse);
+    CHECK(with_data.effect == Effect::None);
+    CHECK(usb.halted(proto::kUsbSerialIn));
+}
+
 // Catch2's checks count as branches for clang-tidy's complexity measure, and this has many.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("An endpoint can be halted and resumed") {
