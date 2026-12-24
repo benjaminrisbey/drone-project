@@ -1,4 +1,4 @@
-// The settings form: a number box for each setting the flight controller lists.
+// The settings form: a box for each setting the flight controller lists.
 
 import { make } from './dom.ts'
 import type { Setting } from '../link/messages.ts'
@@ -88,20 +88,26 @@ function settingRow(setting: Setting, labelText: string): HTMLElement {
   const label = make('label', labelText)
   label.htmlFor = id
 
+  // A text box, not a number box. At an arrow key or a turn of the mouse wheel a number box
+  // steps by 1 and stops at its limits, so one press took a gain of 0.00144 to 0, as a change
+  // to send. What can't be sent is said by the page's own check (readTyped) instead.
   const input = make('input')
   input.id = id
-  input.type = 'number'
+  input.type = 'text'
+  // Which keys a phone shows. Its number pad has no minus sign, so only where none is needed.
+  input.setAttribute('inputmode', setting.lowest < 0 ? 'text' : 'decimal')
+  input.setAttribute('autocomplete', 'off')
+  input.setAttribute('spellcheck', 'false')
   input.name = setting.name
-  input.step = 'any'
-  input.min = showValue(setting.lowest)
-  input.max = showValue(setting.highest)
   input.value = showValue(setting.value)
   input.setAttribute('aria-describedby', `${id}-facts ${id}-problem`)
 
+  const lowest = showValue(setting.lowest)
+  const highest = showValue(setting.highest)
   const unit = setting.unit === '' ? '' : ` ${setting.unit}`
   const facts = make(
     'span',
-    `${input.min} to ${input.max}${unit}, default ${showValue(setting.default)}`,
+    `${lowest} to ${highest}${unit}, default ${showValue(setting.default)}`,
   )
   facts.id = `${id}-facts`
   facts.className = 'facts'
