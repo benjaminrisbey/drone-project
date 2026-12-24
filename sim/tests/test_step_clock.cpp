@@ -143,14 +143,15 @@ TEST_CASE("the step clock never hands out more time than it was given", "[step_c
     // is a tenth of a step, for float rounding built up over thousands of frames.
     sim::StepClock clock;
     double given = 0.0;
+    const double margin = static_cast<double>(sim::kStepDt) / 10.0;
     for (int i = 0; i < 2000; ++i) {
         const float frame_time = static_cast<float>((i * 7) % 23) * 0.0013F;
         clock.advance(frame_time);
         given += static_cast<double>(frame_time);
         const double handed_out = clock.total_steps() * static_cast<double>(sim::kStepDt);
         CAPTURE(i, given, clock.total_steps());
-        CHECK(handed_out <= given + 1e-4);
-        CHECK(given - handed_out < static_cast<double>(sim::kStepDt) + 1e-4);
+        CHECK(handed_out <= given + margin);
+        CHECK(given - handed_out < static_cast<double>(sim::kStepDt) + margin);
     }
 }
 

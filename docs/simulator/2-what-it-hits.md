@@ -18,14 +18,18 @@ There are two kinds:
 
 - **`World` (`world.hpp`):** triangles, with no floors or foliage, for the raylib window and the
   tests. Flat triangles within 1 cm of the pad's height are dropped: the body handles the
-  [flat ground](1-the-quad.md#the-flat-ground).
+  [flat ground](1-the-quad.md#the-flat-ground). So are triangles with no area (two corners the
+  same, or all three in a line), which have no face to hit.
 - **An Unreal level's own collision (`FUnrealSurfaces`):** with floors and foliage
   ([The Unreal simulator](5-unreal.md#the-game-module)).
 
 ## On contact
 
 After the body moves, `collide()` (`world.hpp`) pushes the quad out of each contact, up to four
-a step, and `bounce()` (`quad.hpp`) does the rest:
+a step, and `bounce()` (`quad.hpp`) does the rest. The push stops half a millimetre short of
+all the way out. A quad left exactly touching a roof isn't touching it as far as the next step
+can tell: it fell for a few steps, landed again, and the accelerometer read a jolt each time.
+Left a little way in, it is held up every step:
 
 - **A hit,** faster than 0.5 m/s into the surface, sends 30 % of that speed back.
 - **A touch,** slower, only stops it, so the quad can rest against a wall or on a roof without

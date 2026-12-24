@@ -6,7 +6,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "CoreMinimal.h"
 #include "DroneSimSubsystem.h"
-#include "Editor.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
@@ -14,7 +13,6 @@
 #include "MeshDescription.h"
 #include "Misc/AutomationTest.h"
 #include "StaticMeshAttributes.h"
-#include "Tests/AutomationEditorCommon.h"
 #include "UObject/Package.h"
 #include "UnrealSurfaces.h"
 
@@ -25,6 +23,14 @@ THIRD_PARTY_INCLUDES_START
 THIRD_PARTY_INCLUDES_END
 
 #include <optional>
+
+// The editor's own headers. A game built without the editor has no UnrealEd to find them in
+// (DroneSim.Build.cs adds it for editor builds only), and couldn't be built while these were
+// among the others. Everything that uses them is under the same condition, below.
+#if WITH_EDITOR
+#include "Editor.h"
+#include "Tests/AutomationEditorCommon.h"
+#endif
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 

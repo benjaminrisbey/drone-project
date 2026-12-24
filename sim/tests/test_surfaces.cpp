@@ -81,26 +81,30 @@ std::vector<sim::HardHit> run(sim::QuadState& s, const sim::Surfaces& surfaces, 
 
 } // namespace
 
-TEST_CASE("surfaces: a World answers through the Surfaces interface as it does itself",
+TEST_CASE("surfaces: through the Surfaces interface a World answers as a map of triangles "
+          "should",
           "[surfaces]") {
+    // One triangle standing at 10 m north, and a ball 10 cm south of it: 5 cm into it, and the
+    // way out is south. A World has no floors and no leaves.
     const sim::World world({{.a = {.x = 10.0F, .y = -5.0F, .z = -4.0F},
                              .b = {.x = 10.0F, .y = 5.0F, .z = -4.0F},
                              .c = {.x = 10.0F, .y = 0.0F, .z = 0.0F}}});
     const sim::Surfaces& surfaces = world;
     const fc::Vec3 centre{.x = 9.9F, .y = 0.0F, .z = -2.0F};
-    const std::optional<sim::Contact> direct = world.deepest_contact(centre, sim::kQuadRadiusM);
-    const std::optional<sim::Contact> via = surfaces.deepest_contact(centre, sim::kQuadRadiusM);
-    REQUIRE(direct);
-    REQUIRE(via);
-    CHECK(via->depth_m == direct->depth_m);
-    CHECK(via->normal.x == direct->normal.x);
-    CHECK(via->normal.y == direct->normal.y);
-    CHECK(via->normal.z == direct->normal.z);
+    const std::optional<sim::Contact> contact = surfaces.deepest_contact(centre, sim::kQuadRadiusM);
+    REQUIRE(contact);
+    CHECK_THAT(contact->depth_m, WithinAbs(kR - 0.1, 1e-6));
+    CHECK_THAT(contact->normal.x, WithinAbs(-1.0, 1e-6));
+    CHECK_THAT(contact->normal.y, WithinAbs(0.0, 1e-6));
+    CHECK_THAT(contact->normal.z, WithinAbs(0.0, 1e-6));
+    CHECK_FALSE(surfaces.floor_under(centre, sim::kQuadRadiusM));
+    CHECK(surfaces.foliage(centre, sim::kQuadRadiusM) == 0.0F);
 }
 
 TEST_CASE("surfaces: collide() bounces a slow quad off any kind of surface", "[surfaces]") {
-    // As in test_world.cpp's gentle flight into a wall: pushed out to just touching, 30 % of its
-    // northward speed sent back, and all of its eastward speed taken by friction.
+    // As in test_world.cpp's gentle flight into a wall: pushed out to half a millimetre short of
+    // just touching (sim::kContactSlopM), 30 % of its northward speed sent back, and all of its
+    // eastward speed taken by friction.
     const Wall wall(10.0F);
     const sim::QuadParams p;
     const float t = sim::hover_thrust_n(p);
@@ -116,7 +120,8 @@ TEST_CASE("surfaces: collide() bounces a slow quad off any kind of surface", "[s
     }
     REQUIRE(s.velocity_mps.x < 0.0F);
     CHECK_FALSE(hard_hit);
-    CHECK_THAT(s.position_m.x, WithinAbs(10.0 - kR, 1e-5));
+    CHECK_THAT(s.position_m.x,
+               WithinAbs(10.0 - kR + static_cast<double>(sim::kContactSlopM), 1e-5));
     CHECK_THAT(s.velocity_mps.x, WithinAbs(-0.3 * static_cast<double>(before.x), 1e-5));
     CHECK_THAT(s.velocity_mps.y, WithinAbs(0.0, 1e-5));
 }

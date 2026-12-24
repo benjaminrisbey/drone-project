@@ -72,6 +72,15 @@ std::optional<HardHit> harder(const std::optional<HardHit>& a,
     return a;
 }
 
+void move(QuadState& s, fc::Vec3 by_m) noexcept {
+    // Compensated summation (Kahan's): what the sum was too coarse to take of this movement is
+    // worked out and kept, and goes with the next one.
+    const fc::Vec3 wanted_m = by_m + s.position_carry_m;
+    const fc::Vec3 moved_to_m = s.position_m + wanted_m;
+    s.position_carry_m = wanted_m - (moved_to_m - s.position_m);
+    s.position_m = moved_to_m;
+}
+
 void bounce(QuadState& s, const QuadParams& p, fc::Vec3 normal, float lever_m, float dt) noexcept {
     const float into_mps = -fc::dot(s.velocity_mps, normal);
     if (into_mps <= 0.0F) {
@@ -133,7 +142,7 @@ std::optional<HardHit> step_body(QuadState& s, const QuadParams& p,
     const fc::Vec3 drag_world = fc::rotate(s.attitude, drag_body_n(p, v_body, total_thrust_n));
     const fc::Vec3 specific_force_world = (thrust_world + drag_world) / p.mass_kg;
     s.velocity_mps += (specific_force_world + kGravity) * dt;
-    s.position_m += s.velocity_mps * dt;
+    move(s, s.velocity_mps * dt);
 
     // Rotation, in the body frame: J dw/dt = tau - w x J w.
     const fc::Vec3 angular_momentum = fc::elementwise_product(p.inertia_kgm2, s.rate_rps);

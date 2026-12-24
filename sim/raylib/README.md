@@ -34,6 +34,11 @@ lost, and the quad won't arm.
   USB order (as the Bluetooth line does). Leave `kLayout` alone: both of the Boxer's lines share
   it. raylib only reads joysticks it has a mapping for.
 
+A laptop's own keyboard, touchpad or touch screen can count as joysticks too, ahead of the radio.
+The sim looks at the first 16 the computer lists, which is all there can be, and picks the one
+named as the radio. (With a raylib that came with the computer, not the one this project builds,
+it is the first 4.)
+
 To fly:
 
 - **Arm:** ARM switch off, then on, with the throttle down. The text says what's stopping it if it

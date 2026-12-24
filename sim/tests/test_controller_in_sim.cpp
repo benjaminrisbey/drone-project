@@ -164,15 +164,53 @@ FlownAt fly_at(float dt) {
 
 } // namespace
 
+TEST_CASE("controller in the sim: the simulation's radio sends a new frame 150 times a second",
+          "[controller_in_sim]") {
+    // The controller takes the sticks in once a frame, as it does a real radio's: the frames
+    // are counted from 1, one at a time, and a second of steps sees 150 of them.
+    sim::SimState s;
+    const fc::RcInput rc{};
+    sim::step(s, rc, sim::kStepDt);
+    CHECK(s.rc_sent.frame == 1);
+    std::uint32_t last = s.rc_sent.frame;
+    int new_frames = 0;
+    for (int i = 1; i < sim::kStepHz; ++i) {
+        sim::step(s, rc, sim::kStepDt);
+        if (s.rc_sent.frame != last) {
+            REQUIRE(s.rc_sent.frame == last + 1);
+            ++new_frames;
+            last = s.rc_sent.frame;
+        }
+    }
+    // The 150th comes at the very end of the second, give or take a step's rounding.
+    CHECK(new_frames >= 149);
+    CHECK(new_frames <= 150);
+}
+
+TEST_CASE("controller in the sim: with its radio's rate at 0, the simulation passes on the "
+          "caller's own frame count",
+          "[controller_in_sim]") {
+    // For a window that knows when it read the sticks, and counts the frames itself.
+    sim::SimState s;
+    s.radio_hz = 0.0F;
+    fc::RcInput rc{};
+    rc.frame = 41;
+    sim::step(s, rc, sim::kStepDt);
+    CHECK(s.rc_sent.frame == 41);
+    rc.frame = 42;
+    sim::step(s, rc, sim::kStepDt);
+    CHECK(s.rc_sent.frame == 42);
+}
+
 TEST_CASE("controller in the sim: at 8 kHz the gyro's calibration still takes a second",
-          "[controller in sim]") {
+          "[controller_in_sim]") {
     const FlownAt fast = fly_at(sim::kStepDt);
     CHECK_FALSE(fast.calibrated_early);
     CHECK(fast.calibrated);
 }
 
 TEST_CASE("controller in the sim: flown at 8 kHz it hovers and rolls as it does at 1 kHz",
-          "[controller in sim]") {
+          "[controller_in_sim]") {
     // Nothing in the controller counts steps for time: every filter and timer is given the
     // step. So the same settings fly the same at either rate.
     const FlownAt slow = fly_at(0.001F);
