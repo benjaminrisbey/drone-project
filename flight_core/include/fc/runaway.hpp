@@ -5,13 +5,25 @@
 // has been past trigger_pid_sum for trigger_s, with the quad turning faster than a hand turns it
 // on the bench. Once the quad has flown steadily for stand_down_s it stands down, until the
 // controller is started again (in Betaflight, until the battery is changed), so hard flying
-// never sets it off.
+// never sets it off after that.
+//
+// One thing is ours, not Betaflight's. A sound quad answering a hard stick move pushes as hard
+// as a runaway does, and yaw, the slow axis, can take longer than trigger_s to get there: a full
+// yaw flick made before the guard has stood down would disarm it in the air. What tells the two
+// apart is which way the quad goes. A sound quad's rate moves the way it is pushed. A runaway's
+// moves the other way, which is why it runs away, or the push lands on another axis. So when
+// trigger_s is up the guard looks at how far each pushed axis has turned, and which way:
+//   - by answer_dps the way it was pushed: it is answering, and is let off;
+//   - by against_dps the other way: a runaway, disarmed as before;
+//   - hardly at all (motors still coming round, or at their limit): one more trigger_s to show
+//     which it is, and only one.
 #pragma once
 
 #include "fc/pid.hpp"
 #include "fc/types.hpp"
 
 #include <array>
+#include <cstdint>
 
 namespace fc {
 
@@ -25,6 +37,21 @@ struct RunawayConfig {
     float trigger_rp_dps{15.0F};
     float trigger_yaw_dps{50.0F};
     float trigger_s{0.075F};
+
+    // When trigger_s is up, what the quad has done about the push decides it. The axes that
+    // count are those pushed past trigger_pid_sum for at least half of that time, and what
+    // counts for each is how far its rate moved the way it was pushed, while it was pushed that
+    // hard.
+    //   - Every one of them by answer_dps or more: let off. The clock starts again, and a push
+    //     that goes on has to go on being answered.
+    //   - Any of them by against_dps or more the other way: disarmed.
+    //   - Otherwise it has hardly moved: one more trigger_s, once, at the end of which it is
+    //     disarmed unless it has answered.
+    // If no axis was pushed for half the time (the push went from one to another), it is
+    // disarmed. With answer_dps 0 or less nothing is let off or given longer, which is
+    // Betaflight's rule.
+    float answer_dps{10.0F};
+    float against_dps{25.0F};
 
     // What counts as flying steadily: the throttle at stable_throttle or more with a stick
     // (roll, pitch or yaw) at least stable_stick from the centre, or the throttle at twice
@@ -55,9 +82,30 @@ public:
     [[nodiscard]] bool watching() const noexcept;
 
 private:
+    // What the quad has done about the push since the trigger's clock started.
+    enum class Verdict : std::uint8_t {
+        Answering, // turning the way it is pushed
+        Unclear,   // hardly turning either way
+        Runaway,   // turning the other way, or pushed on no one axis for long enough to tell
+    };
+
+    // Starts the trigger's clock, and what is kept to tell an answering quad from a runaway.
+    void start_clock(Vec3 gyro_dps) noexcept;
+    // Adds one step to what is kept: for each axis pushed past the trigger, the time, and how
+    // far its rate moved the way of the push.
+    void note_step(const std::array<PidTerms, 3>& pid, Vec3 gyro_dps, float dt) noexcept;
+    // Judges the axes pushed for at least half the clock's time: see RunawayConfig::answer_dps.
+    [[nodiscard]] Verdict verdict() const noexcept;
+
     RunawayConfig cfg_;
     bool triggering_{};
     float trigger_time_s_{};
+    bool given_longer_{}; // it has had its one more trigger_s, and hasn't answered since
+    // Since the trigger's clock last started, for each axis (roll, pitch, yaw): how long it was
+    // pushed past the trigger, and how far its rate moved the way of the push in that time.
+    std::array<float, 3> pushed_s_{};
+    std::array<float, 3> answered_dps_{};
+    Vec3 last_gyro_dps_{};
     float stable_time_s_{};
     bool stood_down_{};
 };
