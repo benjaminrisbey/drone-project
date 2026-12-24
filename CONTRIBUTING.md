@@ -30,7 +30,7 @@ files each one cares about. A change to the shared tooling (CI's files, `flake.n
 
 | Job | What it does |
 |---|---|
-| Format and file checks | Every pre-commit hook, on every file |
+| Format and file checks | Every pre-commit hook, on every file; then `scripts/tests/run.sh`, the flash scripts against a pretend board |
 | C++ lint | `scripts/run-clang-tidy.sh` |
 | Host build and tests | `host-debug` and `host-asan` on Linux, `host-msvc` on Windows: build, then `ctest` |
 | Firmware | The Lucid H7's two presets; the sizes in the job summary, and the Lucid H7's release build kept for download |

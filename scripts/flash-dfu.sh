@@ -35,40 +35,15 @@ if ! command -v dfu-util >/dev/null; then
     exit 2
 fi
 
-# A program is the .bin the build makes: its first two words are where its stack starts, in the
-# chip's RAM, and where its code does, in the flash. An .elf or a .hex has neither.
-word() {
-    local value=0 shift_by=0 byte
-    for byte in $(od -An -v -tu1 -j"$1" -N4 "$program"); do
-        value=$((value + (byte << shift_by)))
-        shift_by=$((shift_by + 8))
-    done
-    printf '%s\n' "$value"
-}
+check_program "$program" || exit 2
 size="$(wc -c <"$program")"
-stack_top=$(($(word 0) >> 24)) # 0x20 and 0x24 are where the chip has RAM for a stack
-entry="$(word 4)"
-looks_right=1
-[ "$size" -ge 8 ] || looks_right=0
-[ "$stack_top" -eq $((0x20)) ] || [ "$stack_top" -eq $((0x24)) ] || looks_right=0
-[ $((entry >> 24)) -eq $((flash >> 24)) ] || looks_right=0
-[ $((entry & 1)) -eq 1 ] || looks_right=0 # code addresses are odd on this CPU
-if [ "$looks_right" -eq 0 ]; then
-    echo "error: $program doesn't look like a program for this chip." >&2
-    echo "       Give it the .bin the build makes, not the .elf or the .hex." >&2
-    exit 2
-fi
-# And it ends before the settings' sector. The copy of the whole flash made before the first
-# flash doesn't: "Keeping a way back" on the wiki's Lucid page says how to put that one back.
-if [ "$size" -gt $((settings - flash)) ]; then
-    echo "error: $program is $size bytes, which would reach the settings' sector." >&2
-    exit 2
-fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+take_the_board || exit 2
 enter_loader || exit 2
+check_loader || exit 2
 before="$(loader_number)"
 
 echo "Sending $(basename "$program") ($size bytes)..."
