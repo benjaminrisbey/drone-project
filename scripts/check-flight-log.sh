@@ -26,7 +26,9 @@ if [ ! -x "$tools/obj/blackbox_decode" ]; then
 fi
 
 if [ ! -f "build/$preset/build.ninja" ]; then
-    cmake --preset "$preset"
+    # In CI, with warnings as errors, as everything else there is built (CONTRIBUTING.md): only
+    # this script builds the program, so nothing else would hold it to that.
+    cmake --preset "$preset" ${CI:+-DDRONE_WARNINGS_AS_ERRORS=ON}
 fi
 cmake --build --preset "$preset" --target flight_log_example
 example="$root/build/$preset/tests/flight_log_example"
